@@ -11,6 +11,10 @@
 .books-refund-for button { min-height: 44px; }
 .books-refund-for .hint { margin: 0; flex: 1 1 240px; }
 .books-transfer .books-transfer-out { flex-basis: 100%; }
+/* Any member's (2026-12-31), at the foot of 返金待ち. */
+.books-refund-any { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 12px; }
+.books-refund-any .hint { margin: 0; flex: 1 1 240px; }
+.books-refund-any button { min-height: 44px; }
 /* 返金待ち (2026-12-28): the day, the account and the bank's file under the list; the bar kept in view is one row. */
 .books-payback-how { display: grid; gap: 8px; margin: 16px 0 12px; padding: 12px; border-top: 1px solid var(--line); }
 .books-payback-how p { margin: 0; }

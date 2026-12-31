@@ -33,7 +33,8 @@ class DomainTests(unittest.TestCase):
     def test_tags_are_validated_and_ordered(self):
         self.assertEqual(D.clean_tags(["koho", "企画課", "koho"]), ("kikaku", "koho"))
         self.assertEqual(D.clean_tags("内務部、渉外課"), ("naimu", "shogai"))
-        for bad in ([], "", ["unknown"], None, ["yakuin", "soumu", "kaikei", "system", "naimu", "kikaku"]):
+        self.assertEqual(D.clean_tags(list(D.DEPARTMENTS)), tuple(D.DEPARTMENTS))   # 全部の部局に付けてよい
+        for bad in ([], "", ["unknown"], None):
             with self.assertRaises(D.TaskError):
                 D.clean_tags(bad)
 

@@ -169,7 +169,7 @@ export function registerAdminTools({ server, run, read }: AdminToolDeps): void {
           ...(f.unreadable ? { problem: f.unreadable } : {}),
           line: f.line
             ? {
-                monthlyLimit: { value: f.line.monthlyLimit.value, max: f.line.monthlyLimit.max, ...(f.line.monthlyLimit.problem ? { problem: f.line.monthlyLimit.problem } : {}), ...by(f.line.monthlyLimit) },
+                monthlyLimit: { value: f.line.monthlyLimit.value, fromFile: f.line.monthlyLimit.file, ...(f.line.monthlyLimit.problem ? { problem: f.line.monthlyLimit.problem } : {}), ...by(f.line.monthlyLimit) },
                 groupSending: { allowed: f.line.groups.allowed, ...(f.line.groups.problem ? { problem: f.line.groups.problem } : {}), ...by(f.line.groups) },
               }
             : null,

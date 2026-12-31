@@ -59,7 +59,7 @@ class InputTests(unittest.TestCase):
     def test_image_default_aspect_and_limit(self):
         self.assertEqual(L.image_input({"prompt": "ポスター"})["aspect"], "1:1")
         with self.assertRaises(L.InputError):
-            L.image_input({"prompt": "x" * 1001})
+            L.image_input({"prompt": "x" * (L.IMAGE_PROMPT_MAX + 1)})
         with self.assertRaises(L.InputError):
             L.image_input({"prompt": "x", "aspect": "2:1"})
 
@@ -103,19 +103,6 @@ class InputTests(unittest.TestCase):
 
 
 class RuleTests(unittest.TestCase):
-    REM = {"creator_id": 1, "target_id": 2}
-
-    def test_complete_allows_creator_target_or_admin_only(self):
-        self.assertTrue(L.may_complete(1, False, self.REM))
-        self.assertTrue(L.may_complete(2, False, self.REM))
-        self.assertTrue(L.may_complete(9, True, self.REM))
-        self.assertFalse(L.may_complete(9, False, self.REM))
-
-    def test_delete_allows_creator_or_admin_not_target(self):
-        self.assertTrue(L.may_delete(1, False, self.REM))
-        self.assertFalse(L.may_delete(2, False, self.REM))
-        self.assertTrue(L.may_delete(9, True, self.REM))
-
     def test_file_type_rules(self):
         self.assertEqual(L.sniff_image_mime(b"\x89PNG\r\n\x1a\n...."), "image/png")
         self.assertEqual(L.sniff_image_mime(b"\xff\xd8\xff\xe0...."), "image/jpeg")
@@ -169,7 +156,15 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.assistant.enabled)
         self.assertEqual(cfg.assistant.share_channel_id, 1000000000000000001)
         self.assertEqual(cfg.assistant.reminder_channel_ids, [1000000000000000002])
-        self.assertEqual((cfg.assistant.poll_sec, cfg.assistant.max_active_per_user), (2, 3))
+        self.assertEqual(cfg.assistant.poll_sec, 2)
+
+    def test_a_retired_limit_in_the_settings_is_ignored(self):
+        # 1 人の同時受付の上限はやめた。前の版の設定が残っていても起動できること
+        store = (self.dir / "ops" / "jobs.sqlite3").as_posix()
+        files = (self.dir / "ops" / "files").as_posix()
+        cfg = C.load_config(self.write(self.assistant_block(store, files, max_active_per_user="3")))
+        self.assertTrue(cfg.assistant.enabled)
+        self.assertFalse(hasattr(cfg.assistant, "max_active_per_user"))
 
     def test_invalid_sections_exit_with_a_message(self):
         ok_store = (self.dir / "ops" / "j.sqlite3").as_posix()
@@ -239,7 +234,7 @@ class ConfigTests(unittest.TestCase):
         image = cfg.image
         self.assertTrue(image.enabled)
         self.assertEqual((image.model, image.effort, image.render_python), ("opus", "low", ""))
-        self.assertEqual((image.render_timeout_sec, image.daily_limit_per_user, image.max_concurrent), (60, 20, 1))
+        self.assertEqual((image.render_timeout_sec, image.daily_limit_per_user, image.max_concurrent), (60, None, 2))
         self.assertEqual(image.font_dir, (self.dir / "fonts").resolve())
         python = (self.dir / "venv" / "bin" / "python").as_posix()
         cfg = C.load_config(self.write(self.image_block(model='"sonnet"', effort='"medium"',

@@ -37,7 +37,7 @@ export function decisionTextsOf(text: string): { title: string; body: string } {
   const title = oneLineText(text, DECISION_LIMITS.title);
   const flat = text.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
   const rest = flat.slice(title.length).trim();
-  return { title, body: rest.slice(0, DECISION_LIMITS.body) };
+  return { title, body: rest };
 }
 
 export interface MeetingForDecision {

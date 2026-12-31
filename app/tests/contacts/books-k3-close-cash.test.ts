@@ -17,7 +17,7 @@ import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
 // - K3: up to which month a close goes (GET ?month=, POST month): the months up to it close at once, the checks are
 //   the chosen month's and hold what is left of the months before it, the first close offers the month before
 //   today's, the next one the month after the last close; a 解除 opens the months closed at once; 現金の実査 without a
-//   count stops the close or (cash settings' closeRule 'manual') is 手で確認, with the last day counted shown.
+//   count is left (and kept in the record of the close), with the last day counted shown.
 // - N5: a count's difference put in the book from the count (POST cash/entries with countId), counted again inside
 //   the write against the book of that day now.
 // - N8: 預かっているお金 (GET cash: held) by 相手先, and which 科目 are 預り金・仮受金 or 仮払金.
@@ -58,7 +58,7 @@ async function demoApp(on: string[] = ['month-close']) {
   const books = demo.ledger;
   // The demo's own statement is taken back: the checks start from no statement line.
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -100,28 +100,24 @@ async function demoApp(on: string[] = ['month-close']) {
   const count = (countedYen: number, more: Record<string, unknown> = {}) =>
     call(EDITOR, 'POST', '/api/books/ledger/cash/counts', { clientToken: newToken(), count: { accountId: cash, countedOn: TODAY, countedYen, denominations: null, witnessId: null, reason: '合成の差の理由', ...more } });
   const screen = async () => (await call(VIEWER, 'GET', '/api/books/ledger/cash')).json;
-  const settings = async (s: Record<string, unknown>, persona = EDITOR) => {
-    const now = (await call(EDITOR, 'GET', '/api/books/ledger/cash')).json.settings;
-    return call(persona, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: now.version, settings: { checkYen: now.checkYen, accountIds: [cash], ...s } });
-  };
-  return { books, ledger, call, view, check, cash, bank, entry, count, screen, settings };
+  return { books, ledger, call, view, check, cash, bank, entry, count, screen };
 }
 
 describe('K3: up to which month a close goes', () => {
   it('closes January to July at once, names the months in the record, and opens them again at once', async () => {
     const d = await demoApp();
     const v = await d.view('2026-07');
-    expect(v.target).toMatchObject({ month: '2026-07', firstMonth: '2026-01', rangeLabel: '2026年1月〜7月', rangeShortLabel: '1月〜7月', months: 7, from: '2026-01-01', to: '2026-07-31', ended: true, ready: true });
+    expect(v.target).toMatchObject({ month: '2026-07', firstMonth: '2026-01', rangeLabel: '2026年1月〜7月', rangeShortLabel: '1月〜7月', months: 7, from: '2026-01-01', to: '2026-07-31', ended: true });
     const closed = await d.call(EDITOR, 'POST', BASE, { month: '2026-07', expected: null });
     expect(closed.status).toBe(200);
     expect(d.ledger.closedThrough()).toBe('2026-07-31');
     // June's 55,000 is not in 弥生: 手で確認, named in the record with the months.
-    expect(d.ledger.revisions('closed', 'ledger', 1)[0]).toMatchObject({ before: { closedThrough: null }, after: { closedThrough: '2026-07-31' }, reason: '2026年1月〜7月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致・弥生への未反映（並走中）' });
+    expect(d.ledger.revisions('closed', 'ledger')[0]).toMatchObject({ before: { closedThrough: null }, after: { closedThrough: '2026-07-31' }, reason: '2026年1月〜7月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致・弥生への未反映（並走中）' });
     expect(closed.json.last).toMatchObject({ month: '2026-07', firstMonth: '2026-01', rangeLabel: '2026年1月〜7月', rangeShortLabel: '1月〜7月', reopensTo: null });
     // The next close starts at August and offers it first; the sheets are there for each month.
     expect(closed.json).toMatchObject({ defaultMonth: '2026-08', target: { month: '2026-08', firstMonth: '2026-08', months: 1 } });
     expect(closed.json.choices.map((c: { month: string }) => c.month)).toEqual(['2026-08', '2026-09']);
-    expect(closed.json.closedMonths.map((c: { month: string }) => c.month)).toEqual(['2026-07', '2026-06', '2026-05', '2026-04', '2026-03', '2026-02', '2026-01']);
+    expect(closed.json.sheetMonths.filter((c: { closed: boolean }) => c.closed).map((c: { month: string }) => c.month)).toEqual(['2026-07', '2026-06', '2026-05', '2026-04', '2026-03', '2026-02', '2026-01']);
     expect((await d.call(VIEWER, 'GET', `${BASE}/sheet?month=2026-03`)).status).toBe(200);
     // A day inside the months closed is refused, as with one month.
     const tx = await d.call(EDITOR, 'POST', '/api/books/ledger/tx', {
@@ -133,10 +129,10 @@ describe('K3: up to which month a close goes', () => {
     const back = await d.call(EDITOR, 'POST', `${BASE}/reopen`, { month: '2026-07', expected: '2026-07-31', reason: '合成の理由' });
     expect(back.status).toBe(200);
     expect(d.ledger.closedThrough()).toBeNull();
-    expect(d.ledger.revisions('closed', 'ledger', 1)[0]).toMatchObject({ reason: '2026年1月〜7月の締めを解除（合成の理由）', after: { closedThrough: null } });
+    expect(d.ledger.revisions('closed', 'ledger')[0]).toMatchObject({ reason: '2026年1月〜7月の締めを解除（合成の理由）', after: { closedThrough: null } });
   });
 
-  it('counts what is left of every month up to the one chosen, and refuses the close while it is left', async () => {
+  it('counts what is left of every month up to the one chosen, and keeps it in the record of the close', async () => {
     const d = await demoApp(['month-close', 'statements']);
     const bank = d.bank;
     const rows = [
@@ -148,10 +144,7 @@ describe('K3: up to which month a close goes', () => {
     // Up to March: both lines (January's and March's) are 未処理.
     let v = await d.view('2026-03');
     expect(d.check(v, 'statements').parts).toContainEqual({ name: '普通預金', state: 'open', text: '未処理 2 件（3/31 までの日付）' });
-    expect(v.target.ready).toBe(false);
-    const refused = await d.call(EDITOR, 'POST', BASE, { month: '2026-03', expected: null });
-    expect(refused.status).toBe(409);
-    expect(refused.json.message).toContain('が済んでいないため、2026年1月〜3月は締められません');
+    expect(d.check(v, 'statements').left).toBe('普通預金 2 件');
     // Up to September: also the claim of 08-20 waiting for its check.
     v = await d.view('2026-09');
     expect(d.check(v, 'claims')).toMatchObject({ state: 'open' });
@@ -160,6 +153,9 @@ describe('K3: up to which month a close goes', () => {
     v = await d.view('2026-07');
     expect(d.check(v, 'claims')).toMatchObject({ state: 'ok' });
     expect(d.ledger.closedThrough()).toBeNull();
+    expect((await d.call(EDITOR, 'POST', BASE, { month: '2026-09', expected: null })).status).toBe(200);
+    expect(d.ledger.closedThrough()).toBe('2026-09-30');
+    expect(d.ledger.revisions('closed', 'ledger')[0]!.reason).toContain('2026年1月〜9月の締め（やること・月の締め）。残ったまま締めた項目：未処理の明細（口座ごと） 普通預金 2 件、確認待ちの立替 1 件。');
   });
 
   it('answers a month that cannot be chosen with the one offered, and refuses to close a month not over', async () => {
@@ -176,7 +172,7 @@ describe('K3: up to which month a close goes', () => {
     expect((await d.call(EDITOR, 'PUT', '/api/books/ledger/closed-through', { closedThrough: '2026-09-30', expected: null, reason: '合成の理由' })).status).toBe(200);
     const v = await d.view();
     expect(v.choices).toEqual([{ month: '2026-10', label: '2026年10月' }]);
-    expect(v.target).toMatchObject({ month: '2026-10', ended: false, ready: false });
+    expect(v.target).toMatchObject({ month: '2026-10', ended: false });
   });
 
   it('starts after a 締めの日 set by hand inside a month, and its 解除 puts that day back', async () => {
@@ -196,37 +192,17 @@ describe('K3: up to which month a close goes', () => {
 });
 
 describe('K3: 現金の実査 for the close', () => {
-  it('shows the last day counted and the movements since; stops the close, or leaves it to 手で確認 by the setting', async () => {
+  it('shows the last day counted and the movements since, and is kept in the record of a close without a count', async () => {
     const d = await demoApp(['month-close', 'cash']);
     let v = await d.view('2026-03');
     expect(d.check(v, 'cash')).toMatchObject({ state: 'open', parts: [{ name: '現金', state: 'open', text: 'まだ数えていません（3/31 までの出し入れ 0 件）' }] });
-    expect(d.check(v, 'cash').text).toContain('会計設定 › 記帳のルール › 現金の設定で選べます');
+    expect(d.check(v, 'cash').text).toBe('3/1 以降に数えた記録の無い現金の口座があります。「現金（金庫）› 金種実査」で数えられます。');
     // Counted in January: March has no count since its first day; the movements after it up to 3/31 are counted.
     expect((await d.count(moneyBalance(d.ledger, d.cash, '2026-01-15'), { countedOn: '2026-01-15', reason: '' })).status).toBe(201);
     v = await d.view('2026-03');
     expect(d.check(v, 'cash').parts).toEqual([{ name: '現金', state: 'open', text: '3/1 以降の実査がありません（最後に数えた日 2026-01-15・その翌日から 3/31 までの出し入れ 0 件）' }]);
-    expect(v.target.ready).toBe(false);
-    // The setting: only 会計の確定, with the version, one of the two rules.
-    expect((await d.settings({ closeRule: 'manual' }, VIEWER)).status).toBe(403);
-    const bad = await d.settings({ closeRule: 'sometimes' });
-    expect([bad.status, bad.json.details?.field]).toEqual([422, 'closeRule']);
-    const stale = await d.call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: 99, settings: { checkYen: 100_000, accountIds: [d.cash], closeRule: 'manual' } });
-    expect(stale.status).toBe(409);
-    const set = await d.settings({ closeRule: 'manual' });
-    expect(set.status).toBe(200);
-    expect(set.json.settings).toMatchObject({ closeRule: 'manual' });
-    expect((await d.screen()).settings).toMatchObject({ closeRule: 'manual' });
-    // 手で確認: the close goes on, and its record names 現金の実査.
-    v = await d.view('2026-03');
-    expect(d.check(v, 'cash')).toMatchObject({ state: 'unknown', parts: [{ name: '現金', state: 'unknown' }] });
-    expect(d.check(v, 'cash').text).toContain('締めは止めません（会計設定で「手で確認」にしています）');
-    expect(v.target.ready).toBe(true);
     expect((await d.call(EDITOR, 'POST', BASE, { month: '2026-03', expected: null })).status).toBe(200);
-    expect(d.ledger.revisions('closed', 'ledger', 1)[0]!.reason).toBe('2026年1月〜3月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致・現金の実査');
-    // Back to stopping: a settings screen of before K3 (no closeRule) keeps the rule.
-    const old = await d.call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: (await d.screen()).settings.version, settings: { checkYen: 100_000, accountIds: [d.cash] } });
-    expect(old.json.settings.closeRule).toBe('manual');
-    expect((await d.settings({ closeRule: 'stop' })).json.settings.closeRule).toBe('stop');
+    expect(d.ledger.revisions('closed', 'ledger')[0]!.reason).toBe('2026年1月〜3月の締め（やること・月の締め）。残ったまま締めた項目：現金の実査 なし（現金）。手で確認の項目：口座ごとに残高が一致');
     v = await d.view('2026-07');
     expect(d.check(v, 'cash').parts[0]).toMatchObject({ state: 'open', text: '7/1 以降の実査がありません（最後に数えた日 2026-01-15・その翌日から 7/31 までの出し入れ 1 件）' });
   });
@@ -274,7 +250,7 @@ describe('N5: the difference of a count, put in the book from the count', () => 
     expect(await countOf()).toMatchObject({ unbookedYen: 0, booked: [{ amountYen: 110, categoryTitle: '消耗品費' }] });
   });
 
-  it('is not changed by a movement put in otherwise (a forgotten one is counted again), only for the newest count, and asks the person who watched from the line on', async () => {
+  it('is not changed by a movement put in otherwise (a forgotten one is counted again), only for the newest count, and waits for a second person from the line on', async () => {
     const d = await demoApp(['cash']);
     const book = moneyBalance(d.ledger, d.cash, TODAY);
     const c = (await d.count(book + 150_300)).json.count;
@@ -283,8 +259,6 @@ describe('N5: the difference of a count, put in the book from the count', () => 
     // (the screen says to count again rather than book from it).
     expect((await d.entry({ kind: 'income', amountYen: 300 })).status).toBe(201);
     expect((await d.screen()).counts[0]).toMatchObject({ id: c.id, differenceYen: 150_300, unbookedYen: 150_300 });
-    // The input is checked first (422), then what is left (409).
-    expect((await d.entry({ kind: 'income', amountYen: 150_300 }, { countId: c.id })).json.details?.field).toBe('witnessId');
     expect((await d.entry({ kind: 'income', amountYen: 150_000, witnessId: VIEWER }, { countId: c.id })).status).toBe(409);
     // Counted again (the 300 is in the book now): 150,000 is left on the newer count; the older one is not booked any more.
     const newer = (await d.count(book + 150_300, { reason: '合成：数え直し' })).json.count;

@@ -433,19 +433,44 @@ class SqliteTests(unittest.TestCase):
         if not self.gateway.helpers:
             self.skipTest("Bot without helpers")
         created = self.create(operationId="bad-helper-1", assigneeId=api.uid(ALICE))
-        for bad in (api.uid(BOB), [api.uid(BOB)], [None], [BOB], "discord-" + BOB, [api.uid(ALICE)] * 21):
+        for bad in (api.uid(BOB), [api.uid(BOB)], [None], [BOB], "discord-" + BOB):
             with self.assertRaises(api.ApiError) as failure:
                 self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {"helperIds": bad}}, self.context)
             self.assertEqual(failure.exception.code, "VALIDATION")                 # BOB は委員でない
         self.context.others = {BOB}
-        for changes in ({"helperIds": [api.uid(ALICE)]}, {"assigneeId": None, "helperIds": [api.uid(BOB)]}):
-            with self.assertRaises(self.domain.TaskError) as failure:
-                self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": changes}, self.context)
-            self.assertEqual(failure.exception.code, "INVALID_ASSIGNEES")
         with self.assertRaises(self.domain.TaskError) as failure:
-            self.create(operationId="bad-helper-2", helperIds=[api.uid(BOB)])      # 主担当なし
+            self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {
+                "helperIds": [api.uid(ALICE)]}}, self.context)                    # 主担当と同じ人
         self.assertEqual(failure.exception.code, "INVALID_ASSIGNEES")
         self.assertEqual([(v.task.version, v.task.helpers) for v in self.store.list_tasks(self.scope)], [(1, ())])
+
+    def test_helpers_without_a_lead_are_taken_and_are_not_unassigned(self):
+        if not self.gateway.helpers:
+            self.skipTest("Bot without helpers")
+        self.context.others = {BOB}
+        created = self.create(operationId="helper-only-1", helperIds=[api.uid(BOB)])
+        self.assertEqual((created["task"]["assigneeId"], created["task"]["helperIds"]), (None, [api.uid(BOB)]))
+        self.create(operationId="helper-only-2", title="Synthetic plain", assigneeId=api.uid(ALICE))
+
+        def listed(query):
+            return [r["id"] for r in self.gateway.dispatch("GET", self.collection + query, {}, self.context)[1]]
+        self.assertEqual(listed("?assignee=unassigned"), [])
+        self.assertEqual(listed(f"?assignee={api.uid(BOB)}"), ["task-1"])
+        # 主担当を外しても、副担当は残る
+        self.gateway.dispatch("PATCH", "/api/integration/v1/tasks/task-2", {"expectedVersion": 1, "changes": {
+            "helperIds": [api.uid(BOB)]}}, self.context)
+        _, left = self.gateway.dispatch("PATCH", "/api/integration/v1/tasks/task-2", {"expectedVersion": 2, "changes": {
+            "assigneeId": None}}, self.context)
+        self.assertEqual((left["task"]["assigneeId"], left["task"]["helperIds"]), (None, [api.uid(BOB)]))
+
+    def test_long_text_and_every_department_are_taken(self):
+        keys = list(self.domain.DEPARTMENTS)
+        made = self.create(operationId="long-text-1", title="題" * 300, description="説" * 20_000, tags=keys)["task"]
+        self.assertEqual((len(made["title"]), len(made["description"]), made["tags"]), (300, 20_000, keys))
+        if self.gateway.raci:
+            everyone = [{"kind": "department", "key": key} for key in keys]
+            made = self.create(operationId="long-text-2", title="Synthetic", consulted=everyone, informed=everyone)["task"]
+            self.assertEqual((len(made["raci"]["consulted"]), len(made["raci"]["informed"])), (len(keys), len(keys)))
 
     def test_raci_is_created_changed_shown_and_noticed_over_web(self):
         # 2026-12-14: 承認・相談・報告(人と部署)。人は委員だけ、部署は部局のキー
@@ -494,8 +519,7 @@ class SqliteTests(unittest.TestCase):
                          ("consulted", [api.uid(ALICE)]), ("informed", {"kind": "person"}),
                          ("informed", [{"kind": "person", "id": ALICE}]),
                          ("informed", [{"kind": "department", "key": ["kaikei"]}]),          # 文字列でないキーも 400
-                         ("informed", [{"kind": "department", "key": None}]),
-                         ("informed", [{"kind": "department", "key": "kaikei"}] * 21)):
+                         ("informed", [{"kind": "department", "key": None}])):
             with self.assertRaises(api.ApiError) as failure:
                 self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {key: bad}}, self.context)
             self.assertEqual(failure.exception.code, "VALIDATION")

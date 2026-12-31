@@ -3,9 +3,10 @@
 
 タスクはチャンネルではなく部局(役員会・3部・6課)に属し、複数の部局に
 付けてよい。番号はサーバー全体の通し番号。委員(サーバーのメンバー)なら全員が全部局を見て編集できる。
-- 使える場所: 許可 guild の通常テキストチャンネル(どのチャンネルからでも全タスクを扱える)
+- 使える場所: 許可 guild の通常テキストチャンネルと、その中のスレッド(どこからでも全タスクを扱える)。
+  スレッドは親のチャンネルの許可と閲覧権限で判定する
 - 部局の既定: チャンネル名から推す(「内務部todo」→内務部)。推せなければ指定が必要(一覧は全部局)
-- 担当者: 同じ guild のメンバー(Bot は不可)。主担当 1 人と副担当(2026-10-28。主担当がいるときだけ)
+- 担当者: 同じ guild のメンバー(Bot は不可)。主担当 1 人と副担当(2026-10-28。主担当がいなくても付けられる)
 - 承認・相談・報告(RACI、2026-12-14): 詳細と履歴に出す。付け外しは統合アプリのタスク画面から。
 公開投稿は行わない(候補の投稿は screening_cog が行う)。定期処理は 1 つだけ: 承認・相談・報告の知らせを
 本人に DM で届ける(30 秒ごと・task_notice.py。2026-12-14 委員長決定)。
@@ -25,8 +26,8 @@ from discord.ext import commands, tasks
 from . import access_check
 from .task_domain import (
     ALL_DEPARTMENTS, DEPARTMENTS, FIELD_LABELS, RACI_FIELDS, RACI_LABELS, RACI_LETTERS, REQUIREMENT_FIELDS,
-    REQUIREMENT_LABELS, STATUS_LABELS, Actor, HistoryEntry, Scope, TaskError, TaskView, department_from_name,
-    format_date_only, format_tags, format_timestamp, parse_helpers, parse_raci,
+    REQUIREMENT_LABELS, STATUS_LABELS, TEXT_MAX, TITLE_MAX, Actor, HistoryEntry, Scope, Task, TaskError, TaskView,
+    clean_tags, department_from_name, format_date_only, format_tags, format_timestamp, parse_helpers, parse_raci,
 )
 from .task_notice import NOTICE_INTERVAL_SEC, deliver_pending
 from .task_store import ANY, Budget, TaskSettings, TaskStore
@@ -41,6 +42,9 @@ BUDGET_RATIO = 0.7            # store 側の期限(既定7秒)は待ち時間よ
 _ID = app_commands.Range[int, 1, 1_000_000_000]
 _VERSION = app_commands.Range[int, 1, 2_147_483_647]
 _PAGE = app_commands.Range[int, 1, 1000]
+_OPTION_MAX = 6000            # Discord のコマンドの文字の引数の上限(アプリの画面からは TEXT_MAX まで)
+_TITLE = app_commands.Range[str, 1, min(TITLE_MAX, _OPTION_MAX)]
+_TEXT = app_commands.Range[str, 1, min(TEXT_MAX, _OPTION_MAX)]
 
 STATUS_CHOICES = [app_commands.Choice(name=label, value=value) for value, label in STATUS_LABELS.items()]
 FIELD_CHOICES = ([app_commands.Choice(name=REQUIREMENT_LABELS[f], value=f) for f in REQUIREMENT_FIELDS]
@@ -54,15 +58,15 @@ LIST_DEPARTMENT_CHOICES = DEPARTMENT_CHOICES[:CHOICES_MAX - 1] + [app_commands.C
 
 HELP_TEXT = "\n".join([
     "**/todo の使い方**(タスクは部局ごと。複数の部局に付けられ、番号は全体の通し番号。返答は自分にだけ見えます)",
-    "`/todo create タイトル: 部局:` 作成(部局は 3 つまで指定可。省略するとチャンネル名の部局。未割当・未着手で作成)",
+    "`/todo create タイトル: 部局:` 作成(4 つ目からの部局は `ほかの部局:` に続けて書く。省略するとチャンネル名の部局。未割当・未着手で作成)",
     "`/todo list 部局:` 一覧(部はその部の課も含む。省略するとチャンネル名の部局、推せなければ全部局)",
     "`/todo tag id: 版: 追加:/外す:` 部局の付け外し(最後の 1 つは外せない)",
     "`/todo show id:` 詳細(版・部局・未入力の整理項目を表示)",
     "`/todo assign id: 版: 担当者:` 主担当の割当 / `解除:True` で外す",
-    "`/todo helper id: 版: 追加:/外す:` 副担当の付け外し(主担当がいるタスクだけ。副担当の人を主担当にすると副担当から外れる)",
+    "`/todo helper id: 版: 追加:/外す:` 副担当の付け外し(副担当の人を主担当にすると副担当から外れる)",
     "`/todo deadline id: 版: 期限:YYYY-MM-DD` 期限 / `解除:True` で期限なし",
-    "`/todo status id: 版: 状態:` 状態変更(完了は `確認:True` が必要)",
-    "`/todo reopen id: 版: 確認:True` 完了したタスクを未着手に戻す",
+    "`/todo status id: 版: 状態:` 状態変更",
+    "`/todo reopen id: 版:` 完了したタスクを未着手に戻す",
     "`/todo require id: 版: 項目: 内容:` 目的・成果物・完了条件・不明点・説明の整理 / `空にする:True`",
     "`/todo history id:` 変更履歴(新しい順)",
     "変更には一覧・詳細に出る **版** を指定します。先に他の人が更新していたら反映せず最新の版を示します。",
@@ -105,6 +109,11 @@ def _people(user_ids) -> str:
     return "、".join(_person(u) for u in user_ids)
 
 
+def _lead(task: Task) -> str:
+    """主担当の表示。副担当だけのタスクは「未割当」と言わない。"""
+    return "主担当なし" if task.assignee_id is None and task.helpers else _person(task.assignee_id)
+
+
 def _raci(entries) -> str:
     """承認・相談・報告の組を表示にする(人はメンション、部署は名前)。"""
     return "、".join(_person(ref) if kind == "user" else ALL_DEPARTMENTS.get(ref, (str(ref),))[0]
@@ -117,7 +126,7 @@ def summary_line(view: TaskView) -> str:
     missing = f"／未整理 {len(view.missing)}" if view.missing else ""
     helpers = f"（副 {_people(t.helpers)}）" if t.helpers else ""
     return (f"#{t.number} [{STATUS_LABELS[t.status]}]〔{format_tags(t.tags)}〕{_esc(t.title)}"
-            f"（担当: {_person(t.assignee_id)}{helpers}／期限: {format_date_only(t.deadline)}{overdue}"
+            f"（担当: {_lead(t)}{helpers}／期限: {format_date_only(t.deadline)}{overdue}"
             f"／版 {t.version}{missing}）")
 
 
@@ -198,11 +207,20 @@ def error_text(error: TaskError) -> str:
     text = f"⚠ {error.message}"
     if error.details:
         text += "\n" + "\n".join(f"・{d}" for d in error.details)
-    if error.current is not None and error.code != "CONFIRM_REQUIRED":
+    if error.current is not None:
         text += "\n現在: " + summary_line(error.current)
-    elif error.current is not None:
-        text += "\n" + summary_line(error.current)
     return text
+
+
+def done_notes(task: Task, children: list[TaskView]) -> str:
+    """完了にしたあとに添える知らせ(止めない)。"""
+    text = ""
+    if task.requirements["completion_criteria"] == "":
+        text += "\n・完了条件は未入力のままです。"
+    open_children = sum(c.task.status != "done" for c in children)
+    if open_children:
+        text += f"\n・未完了の子タスクが {open_children} 件あります（子タスクは完了になりません）。"
+    return text + "\n・戻すときは `/todo reopen` です。"
 
 
 def _mutation_text(action: str, result) -> str:
@@ -254,9 +272,13 @@ class TaskCog(commands.Cog):
         if guild is None or itx.guild_id is None:
             raise _deny("サーバー内のテキストチャンネルで使ってください。")
         channel = itx.channel
-        # Thread・ForumChannel・VoiceChannel・DM は TextChannel ではないので拒否される。
+        if isinstance(channel, discord.Thread):
+            # スレッドの権限は親のチャンネルが決める(discord.py の Thread.permissions_for も同じ)。非公開のスレッドも、
+            # コマンドを打てた時点で中にいる人で、itx.permissions(スレッドで解決済みの権限)も下で確かめる。
+            channel = channel.parent
+        # ForumChannel(の中のスレッド)・VoiceChannel・DM は TextChannel ではないので拒否される。
         if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
-            raise _deny("このコマンドは通常のテキストチャンネルでだけ使えます（スレッド・DM などは不可）。")
+            raise _deny("このコマンドは通常のテキストチャンネルと、その中のスレッドで使えます（フォーラム・DM などは不可）。")
         if not self.settings.allows(guild.id, channel.id):
             raise _deny("この場所ではタスク機能を使えません。")
         member = itx.user
@@ -358,6 +380,8 @@ class TaskCog(commands.Cog):
         if edit:
             # 変更の完了・失敗を監査に残す（code は大文字の記号だけ。本文やタスクの文面は書かない）
             access_check.outcome_for(f"todo.{name}", itx, result=result, code=code)
+        if file is None:
+            content, file = package(content, f"todo-{name}.txt")   # 副担当が多いときなどに途中で切らない
         await self._send(itx, content, file)
 
     # ---- コマンド ----
@@ -367,16 +391,18 @@ class TaskCog(commands.Cog):
         await self._send(itx, HELP_TEXT)
 
     @todo.command(name="create", description="タスクを作成する(部局は省略するとチャンネル名の部局・未割当/未着手)")
-    @app_commands.describe(タイトル="120文字以内・改行不可", 部局="省略するとチャンネル名の部局",
+    @app_commands.describe(タイトル="改行不可", 部局="省略するとチャンネル名の部局",
                            部局2="ほかの部局(任意)", 部局3="ほかの部局(任意)", 期限="YYYY-MM-DD(任意)",
-                           担当者="任意。サーバーのメンバー", 説明="任意。2000文字以内")
+                           担当者="任意。サーバーのメンバー", 説明="任意",
+                           ほかの部局="4 つ目からの部局の名前を、空白か「・」で区切って(任意)")
     @app_commands.choices(部局=DEPARTMENT_CHOICES, 部局2=DEPARTMENT_CHOICES, 部局3=DEPARTMENT_CHOICES)
-    async def create(self, itx: discord.Interaction, タイトル: app_commands.Range[str, 1, 120],
+    async def create(self, itx: discord.Interaction, タイトル: _TITLE,
                      部局: str | None = None, 部局2: str | None = None, 部局3: str | None = None,
                      期限: str | None = None, 担当者: discord.User | None = None,
-                     説明: app_commands.Range[str, 1, 2000] | None = None):
+                     説明: _TEXT | None = None, ほかの部局: str | None = None):
         async def work(access: Access):
-            tags = [t for t in (部局, 部局2, 部局3) if t] or ([access.default_tag] if access.default_tag else [])
+            tags = [t for t in (部局, 部局2, 部局3) if t] + list(clean_tags(ほかの部局) if ほかの部局 else ())
+            tags = tags or ([access.default_tag] if access.default_tag else [])
             if not tags:
                 raise TaskError("VALIDATION", "このチャンネルからは部局を決められないので、`部局:` を選んでください。")
             assignee = None if 担当者 is None else self.assignable(access, 担当者)
@@ -471,7 +497,7 @@ class TaskCog(commands.Cog):
             return _mutation_text("主担当を更新しました", result), None
         await self._run(itx, edit=True, work=work, name="assign")
 
-    @todo.command(name="helper", description="副担当を付け外しする(主担当がいるタスクだけ)")
+    @todo.command(name="helper", description="副担当を付け外しする")
     @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版", 追加="副担当にする人", 外す="副担当から外す人")
     async def helper(self, itx: discord.Interaction, id: _ID, 版: _VERSION,
                      追加: discord.User | None = None, 外す: discord.User | None = None):
@@ -506,32 +532,37 @@ class TaskCog(commands.Cog):
             return _mutation_text("期限を更新しました", result), None
         await self._run(itx, edit=True, work=work, name="deadline")
 
-    @todo.command(name="status", description="状態を変える(完了は確認が必要)")
-    @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版", 状態="変更先",
-                           確認="完了にするときは True")
+    @todo.command(name="status", description="状態を変える")
+    @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版", 状態="変更先")
     @app_commands.choices(状態=STATUS_CHOICES)
-    async def status(self, itx: discord.Interaction, id: _ID, 版: _VERSION, 状態: str, 確認: bool = False):
+    async def status(self, itx: discord.Interaction, id: _ID, 版: _VERSION, 状態: str):
         async def work(access: Access):
             result = await self._call(self.store.update, access.actor, access.scope, int(id), 版,
-                                      {"status": 状態}, confirmed=bool(確認))
-            return _mutation_text("状態を更新しました", result), None
+                                      {"status": 状態})
+            text = _mutation_text("状態を更新しました", result)
+            if 状態 == "done" and not result.replayed:
+                try:
+                    children = await self._call(self.store.children, access.scope, int(id))
+                except TaskError:   # 完了は保存済み。添える知らせが読めないだけで失敗と言わない
+                    children = []
+                text += done_notes(result.view.task, children)
+            return text, None
         await self._run(itx, edit=True, work=work, name="status")
 
-    @todo.command(name="reopen", description="完了したタスクを未着手に戻す(確認が必要)")
-    @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版", 確認="戻すときは True")
-    async def reopen(self, itx: discord.Interaction, id: _ID, 版: _VERSION, 確認: bool = False):
+    @todo.command(name="reopen", description="完了したタスクを未着手に戻す")
+    @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版")
+    async def reopen(self, itx: discord.Interaction, id: _ID, 版: _VERSION):
         async def work(access: Access):
-            result = await self._call(self.store.reopen, access.actor, access.scope, int(id), 版,
-                                      confirmed=bool(確認))
+            result = await self._call(self.store.reopen, access.actor, access.scope, int(id), 版)
             return _mutation_text("再開しました", result), None
         await self._run(itx, edit=True, work=work, name="reopen")
 
     @todo.command(name="require", description="目的・成果物・完了条件・不明点・説明を整理する")
     @app_commands.describe(id="タスク番号", 版="一覧・詳細に出る版", 項目="整理する項目",
-                           内容="2000文字以内", 空にする="True で未入力に戻す")
+                           内容="書く内容", 空にする="True で未入力に戻す")
     @app_commands.choices(項目=FIELD_CHOICES)
     async def require(self, itx: discord.Interaction, id: _ID, 版: _VERSION, 項目: str,
-                      内容: app_commands.Range[str, 1, 2000] | None = None, 空にする: bool = False):
+                      内容: _TEXT | None = None, 空にする: bool = False):
         async def work(access: Access):
             if 項目 not in REQUIREMENT_FIELDS and 項目 != "description":
                 raise TaskError("VALIDATION", "項目は 目的・成果物・完了条件・不明点・説明 から選んでください。")

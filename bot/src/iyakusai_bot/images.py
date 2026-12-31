@@ -9,7 +9,8 @@ Claude は画像(ピクセル)そのものを出力できないので、SVG(図�
       → 子プロセスで PNG に変換(svg_render.py)→ PNG と SVG(編集用)を添付して返す。
 読めない SVG が返ったら、理由を添えて 1 回だけ書き直してもらう。
 統合アプリの「画像」は assistant_cog がこの image コマンドの本体を WebInteraction 越しに呼ぶ
-(Discord と同じ処理・同じ 1 日の上限)。ログに依頼の中身は出さない(種類・寸法・時間だけ)。
+(Discord と同じ処理)。1 人 1 日の枚数の上限は、設定([image] daily_limit_per_user)に書いたときだけ付く。
+ログに依頼の中身は出さない(種類・寸法・時間だけ)。
 """
 
 from __future__ import annotations
@@ -200,15 +201,18 @@ class Images(commands.Cog):
             log.error("/image を停止(点検に失敗): %s", problem)
             return
         self.ready = True
-        log.info("/image を有効化 (model=%s, 1人1日%d枚, 同時%d枚)",
-                 self.settings.model, self.settings.daily_limit_per_user, self.settings.max_concurrent)
+        limit = self.settings.daily_limit_per_user
+        log.info("/image を有効化 (model=%s, 1人1日%s, 同時%d枚)",
+                 self.settings.model, "上限なし" if limit is None else f"{limit}枚", self.settings.max_concurrent)
 
     def available(self) -> bool:
         return self.maker is not None and self.ready
 
-    # ---- 1 人 1 日の上限(Discord とアプリの合計。再起動で数え直し) ----
+    # ---- 1 人 1 日の上限(設定したときだけ。Discord とアプリの合計。再起動で数え直し) ----
 
     def _reserve(self, user_id: int) -> bool:
+        if self.settings.daily_limit_per_user is None:
+            return True
         today = self._today()
         for key in [k for k in self._counts if k[0] != today]:
             del self._counts[key]
@@ -220,7 +224,8 @@ class Images(commands.Cog):
 
     def has_quota(self, user_id: int) -> bool:
         """今日まだ作れるか(数えない。アプリの依頼で #bottest に投稿する前の確認用)。"""
-        return self._counts.get((self._today(), int(user_id)), 0) < self.settings.daily_limit_per_user
+        limit = self.settings.daily_limit_per_user
+        return limit is None or self._counts.get((self._today(), int(user_id)), 0) < limit
 
     def _refund(self, user_id: int) -> None:
         key = (self._today(), int(user_id))
@@ -268,8 +273,9 @@ class Images(commands.Cog):
             return
         if len(request) > IL.PROMPT_MAX:
             rec.fail("VALIDATION")
-            await itx.response.send_message(f"⚠️ 説明は {IL.PROMPT_MAX} 字までです。短くしてから送ってください。",
-                                            ephemeral=True)
+            await itx.response.send_message(
+                f"⚠️ 説明は {IL.PROMPT_MAX:,} 字までです(いま {len(request):,} 字)。短くしてから送ってください。",
+                ephemeral=True)
             return
         aspect = 縦横比.value if 縦横比 and 縦横比.value in IL.ASPECT_SIZES else "1:1"
         model = self.settings.model
@@ -277,7 +283,7 @@ class Images(commands.Cog):
         if not self._reserve(user_id):
             rec.fail("LIMIT")
             await itx.response.send_message(
-                f"⚠️ 画像は 1 人 1 日 {self.settings.daily_limit_per_user} 枚までです。明日また使ってください。",
+                f"⚠️ 画像は 1 人 1 日 {self.settings.daily_limit_per_user} 枚までの設定です。明日また使ってください。",
                 ephemeral=True)
             return
         await itx.response.defer(thinking=True)
@@ -288,7 +294,8 @@ class Images(commands.Cog):
                 await asyncio.wait_for(self._sem.acquire(), timeout=QUEUE_WAIT_SEC)
             except asyncio.TimeoutError:
                 rec.fail("QUEUE_TIMEOUT")
-                await safe_send(itx, "⚠️ 画像の作成が混み合っています。少し待ってから、もう一度依頼してください。")
+                await safe_send(itx, f"⚠️ 画像の作成が混み合っていて、{QUEUE_WAIT_SEC // 60} 分待っても順番が来ませんでした"
+                                     f"(同時に作れるのは {self.settings.max_concurrent} 枚です)。もう一度依頼してください。")
                 return
             try:
                 out = await self.maker.make(request, aspect, model)

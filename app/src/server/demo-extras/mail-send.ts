@@ -68,7 +68,7 @@ function demoConfig(dataDir: string): MailboxConfig & { send: MailSendConfig } {
       mailboxIds: MAILBOXES.map((m) => m.id),
       // 公開デモのディスクを使いすぎないよう、本番より小さくする。
       maxAttachmentBytes: 2 * 1024 * 1024,
-      maxRecipients: 30,
+      maxRecipients: 99,
     },
   };
 }

@@ -1,6 +1,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { fmtDate, toFailure, ApiFailure } from '../../api';
 import { LoadStatus } from '../LoadStatus';
+import { OverLimit } from '../OverLimit';
 import { useLoader } from '../../useLoader';
 import {
   DECISION_ACTION_LABELS,
@@ -250,9 +251,10 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
                 <form className="decision-revoke" onSubmit={onRevoke} aria-label="取り消し">
                   <div className="field">
                     <label htmlFor={`revoke-note-${id}`}>取り消す理由（任意・あとで戻せます）</label>
-                    <input id={`revoke-note-${id}`} type="text" value={revokeNote} maxLength={DECISION_LIMITS.note} onChange={(e) => setRevokeNote(e.target.value)} />
+                    <input id={`revoke-note-${id}`} type="text" value={revokeNote} onChange={(e) => setRevokeNote(e.target.value)} />
+                    <OverLimit label="取り消す理由" value={revokeNote.trim()} max={DECISION_LIMITS.note} />
                   </div>
-                  <button type="submit" className="secondary" disabled={busy} data-testid="decision-revoke">
+                  <button type="submit" className="secondary" disabled={busy || revokeNote.trim().length > DECISION_LIMITS.note} data-testid="decision-revoke">
                     取り消す
                   </button>
                 </form>

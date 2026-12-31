@@ -27,8 +27,11 @@ import { writeFileDurable } from '../durable-file.js';
 export const MCP_CONNECTIONS_FILE = 'mcp-connections.json';
 export const REFRESH_GRACE_MS = 60_000;
 const USE_RECORD_MS = 10 * 60_000;
-/** Connections one member keeps: the oldest gives way to a new one. */
-export const MAX_CONNECTIONS_PER_MEMBER = 10;
+/**
+ * Connections one member keeps: the oldest gives way to a new one. Every tool on every PC is one connection, so the
+ * number is far above what a member has; it only keeps a tool that signs up again and again from filling the file.
+ */
+export const MAX_CONNECTIONS_PER_MEMBER = 100;
 const CONNECTION_ID = /^mc_[a-f0-9]{16}$/;
 const ACCESS_PREFIX = 'iymcp_at_';
 const REFRESH_PREFIX = 'iymcp_rt_';

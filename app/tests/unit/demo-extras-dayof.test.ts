@@ -10,7 +10,7 @@ import { DecisionsStore } from '../../src/server/decisions/store.js';
 import { FULL_USER, FULL_USER_ID, type DemoExtrasContext } from '../../src/server/demo-extras/context.js';
 import { dayofTokenPrefix, seedDayOfDemoExtras } from '../../src/server/demo-extras/dayof.js';
 import { addDays, jstDate } from '../../src/shared/calendar.js';
-import { DAYOF_LIMITS, jstDayStartIso } from '../../src/shared/dayof.js';
+import { jstDayStartIso } from '../../src/shared/dayof.js';
 
 // デモの追加層（当日の連絡板）: 既存の種の後に、今日が期間内なら連絡を 8 件（うち解決済み 3）足し、同じ期間には 2 回目を
 // 足さない。足した連絡はどれも連絡板に出る（日の始まり直後でも）。期間外なら足さない。合成データだけ。
@@ -47,7 +47,7 @@ const extras = (): DayOfPostRow[] => {
   return (store.db.prepare('SELECT id FROM posts WHERE substr(client_token, 1, ?) = ? ORDER BY client_token').all(prefix.length, prefix) as { id: string }[]).map((r) => store.get(r.id)!);
 };
 const boardIds = (today: string): Set<string> => {
-  const board = store.board({ dayStart: jstDayStartIso(today), periodStart: jstDayStartIso(store.settings().startDate!) }, DAYOF_LIMITS.closedShown);
+  const board = store.board({ dayStart: jstDayStartIso(today), periodStart: jstDayStartIso(store.settings().startDate!) });
   return new Set(board.posts.map((p) => p.id));
 };
 
@@ -121,7 +121,6 @@ it('is written by the posters only (u-full among them), with valid notices for d
     expect(POSTERS.has(r.createdBy)).toBe(true);
     if (r.resolvedBy) expect(POSTERS.has(r.resolvedBy)).toBe(true);
     expect(normalizePostInput(r.input)).toEqual(r.input);
-    expect(r.input.departments.length).toBeLessThanOrEqual(DAYOF_LIMITS.departments);
   }
   expect(rows.some((r) => r.createdBy === FULL_USER_ID)).toBe(true);
   expect(new Set(rows.map((r) => r.createdBy)).size).toBe(3);

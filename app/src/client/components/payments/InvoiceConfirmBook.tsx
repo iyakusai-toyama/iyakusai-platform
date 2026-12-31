@@ -1,18 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { InvoiceBookPlan } from '../../../shared/books-invoices';
-import { TRANSFER_FEE_MAX, yen, type DepositCandidate, type InvoiceView } from '../../../shared/payments';
+import { FEE_NOTE, feeSized, yen, type DepositCandidate, type InvoiceView } from '../../../shared/payments';
 import { api } from '../../api';
 import { FeeChoice } from '../books/statements/FeeChoice';
 import { failureOf } from './common';
 
 // 確定して帳簿に記帳する (2026-12-20, 記帳テスト C-1): on 請求の詳細 with the single-entry book, the deposits chosen for the
 // invoice are confirmed and booked in one press (POST /api/books/ledger/invoices/confirm-and-book). Asked in the same
-// place: what the invoice becomes when less came in (完済として確定 with a note, or 一部入金), the money account and the
+// place: what the invoice becomes when less came in (完済として確定, or 一部入金), the money account and the
 // 科目 of the 収入 (入金から記帳's defaults: 入金確認の入金先, the 科目 of the organization's kind), and — one deposit, the
-// invoice's first, the difference a bank's fee — whether to book the difference as 支払手数料 (FeeChoice, split by
-// default). The bar at the foot (it stays in view, as before) says what will be written before it is.
+// invoice's first — whether to book the difference as 支払手数料 (FeeChoice, split by default when it is of a fee's size). The bar at the foot (it stays in view, as before) says what will be written before it is.
 // ［記帳せずに確定］(入金確認's own 確定) stays for a payment already booked elsewhere (弥生).
-// 完済として確定 is the default only when the difference is a bank's fee (TRANSFER_FEE_MAX); a larger one is 一部入金 until
+// 完済として確定 is the default only when the difference is of a bank fee's size (feeSized); a larger one is 一部入金 until
 // the person says otherwise (AI の判断: one press must not write off money not paid).
 
 export interface ConfirmBookRequest {
@@ -27,8 +26,6 @@ export interface ConfirmOnlyRequest {
   depositIds: string[];
   acceptShort?: { note: string };
 }
-
-const FEE_NOTE = '振込手数料差し引き';
 
 export function InvoiceConfirmBook({
   invoice: inv,
@@ -56,7 +53,7 @@ export function InvoiceConfirmBook({
   const [category, setCategory] = useState<string | null>(null);
   const [modeChosen, setModeChosen] = useState<'short' | 'partial' | null>(null);
   const [noteText, setNoteText] = useState<string | null>(null);
-  const [feeOn, setFeeOn] = useState(true);
+  const [feeChosen, setFeeChosen] = useState<boolean | null>(null);
   // 不足を認めて入金済みにする without a deposit (a part payment confirmed before): nothing goes to the books.
   const [acceptRest, setAcceptRest] = useState(false);
   const [restNote, setRestNote] = useState('');
@@ -78,18 +75,18 @@ export function InvoiceConfirmBook({
   const after = inv.paidYen + sum;
   const diff = after - inv.amountYen;
   const shortYen = picked.length > 0 && diff < 0 ? -diff : 0;
-  const feeSized = shortYen >= 1 && shortYen <= TRANSFER_FEE_MAX;
-  const mode = modeChosen ?? (feeSized ? 'short' : 'partial');
-  const note = noteText ?? (feeSized ? FEE_NOTE : '');
+  const usualFee = feeSized(shortYen);
+  const mode = modeChosen ?? (usualFee ? 'short' : 'partial');
+  const note = noteText ?? (usualFee ? FEE_NOTE : '');
+  const feeOn = feeChosen ?? usualFee;
   const settles = shortYen > 0 && mode === 'short';
-  const feeFits = picked.length === 1 && allocationsCount === 0 && inv.paidYen === 0 && settles && feeSized;
+  const feeFits = picked.length === 1 && allocationsCount === 0 && inv.paidYen === 0 && settles;
   const feeAccount = plan?.feeAccountId != null;
   const split = feeFits && feeAccount && feeOn;
   const moneyId = money ?? plan?.moneyAccountId ?? '';
   const categoryId = category ?? plan?.accountId ?? '';
   const titleOf = (id: string, list: { id: string; title: string }[] | undefined) => list?.find((a) => a.id === id)?.title ?? '';
-  const noteMissing = settles && note.trim() === '';
-  const ready = picked.length > 0 && moneyId !== '' && categoryId !== '' && !noteMissing && plan !== null;
+  const ready = picked.length > 0 && moneyId !== '' && categoryId !== '' && plan !== null;
   const depositIds = picked.map((c) => c.deposit.id);
   const closedHit = plan?.closedThrough ? picked.filter((c) => c.deposit.bookedOn <= plan.closedThrough!) : [];
 
@@ -133,8 +130,8 @@ export function InvoiceConfirmBook({
             </label>
             {acceptRest && (
               <label>
-                理由（振込手数料を引かれた、など）
-                <input type="text" value={restNote} maxLength={200} onChange={(e) => setRestNote(e.target.value)} />
+                理由（任意。振込手数料を引かれた、など）
+                <input type="text" value={restNote} onChange={(e) => setRestNote(e.target.value)} />
               </label>
             )}
           </>
@@ -142,7 +139,7 @@ export function InvoiceConfirmBook({
         {message}
         <div className="actions">
           {acceptRest && restShort ? (
-            <button type="button" disabled={busy || restNote.trim() === ''} onClick={() => onConfirmOnly({ depositIds: [], acceptShort: { note: restNote.trim() } })} data-testid="accounting-confirm">
+            <button type="button" disabled={busy} onClick={() => onConfirmOnly({ depositIds: [], acceptShort: { note: restNote.trim() } })} data-testid="accounting-confirm">
               {busy ? '確定中…' : '不足を認めて入金済みにする'}
             </button>
           ) : (
@@ -154,13 +151,11 @@ export function InvoiceConfirmBook({
         {!busy && (
           <p className="hint">
             {acceptRest && restShort
-              ? restNote.trim() === ''
-                ? '不足を認める理由を書いてください。帳簿には何も記帳しません。'
-                : '帳簿には何も記帳しません（入金は確定済みです）。'
+              ? '帳簿には何も記帳しません（入金は確定済みです）。'
               : hasCandidates
                 ? '入金を選ぶと、確定して帳簿に記帳できます。'
                 : restShort
-                  ? '不足を認めるときは、上の印を付けて理由を書いてください。'
+                  ? '不足を認めるときは、上の印を付けてください。'
                   : ''}
           </p>
         )}
@@ -190,8 +185,8 @@ export function InvoiceConfirmBook({
             </label>
             {settles && (
               <label>
-                差額のメモ（記録に残ります）
-                <input type="text" value={note} maxLength={200} disabled={busy} onChange={(e) => setNoteText(e.target.value)} aria-invalid={noteMissing} data-testid="accounting-book-note" />
+                差額のメモ（任意・記録に残ります）
+                <input type="text" value={note} disabled={busy} onChange={(e) => setNoteText(e.target.value)} data-testid="accounting-book-note" />
               </label>
             )}
           </>
@@ -227,7 +222,7 @@ export function InvoiceConfirmBook({
               </select>
               {plan.accountId && category === null && <span className="hint">{`団体の種類（${plan.orgKindLabel}）の科目です（会計設定 › 記帳のルール）。`}</span>}
             </label>
-            {feeFits && <FeeChoice shortYen={shortYen} lineYen={sum} remainingYen={sum + shortYen} feeAccount={feeAccount} on={feeOn} onChange={setFeeOn} testId="accounting-book-fee" />}
+            {feeFits && <FeeChoice shortYen={shortYen} lineYen={sum} remainingYen={sum + shortYen} feeAccount={feeAccount} on={feeOn} onChange={setFeeChosen} testId="accounting-book-fee" />}
             {closedHit.length > 0 && <p className="status warning">{`${plan.closedThrough} まで締めてあるので、${closedHit.map((c) => c.deposit.bookedOn).join('・')} の入金は帳簿に記帳できません。記帳せずに確定してください。`}</p>}
           </>
         )}
@@ -235,7 +230,7 @@ export function InvoiceConfirmBook({
           <summary>帳簿に記帳せずに確定する（弥生で記帳済みのときなど）</summary>
           <p className="hint">入金確認の確定だけをします。帳簿には何も記帳しません。あとで記帳するときは「未記帳の入金（移行回収）」で記帳します。</p>
           <div className="actions">
-            <button type="button" className="secondary" disabled={busy || noteMissing} onClick={confirmOnly} data-testid="accounting-confirm">
+            <button type="button" className="secondary" disabled={busy} onClick={confirmOnly} data-testid="accounting-confirm">
               {busy ? '確定中…' : '記帳せずに確定'}
             </button>
           </div>
@@ -257,7 +252,7 @@ export function InvoiceConfirmBook({
             {busy ? '記帳中…' : '確定して帳簿に記帳する'}
           </button>
         </div>
-        {!ready && !busy && plan && <p className="hint">{noteMissing ? '差額のメモを書いてください。' : !moneyId ? '帳簿に記帳する口座を選んでください。' : !categoryId ? '収入の科目を選んでください。' : ''}</p>}
+        {!ready && !busy && plan && <p className="hint">{!moneyId ? '帳簿に記帳する口座を選んでください。' : !categoryId ? '収入の科目を選んでください。' : ''}</p>}
       </div>
     </>
   );

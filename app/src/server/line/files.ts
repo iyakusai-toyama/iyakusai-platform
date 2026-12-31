@@ -8,22 +8,22 @@ import { canReplyLine } from './access.js';
 import type { LineAttachment, LineState, OutboxFile } from './types.js';
 
 // Files sent as links (2026-11-10). LINE's Messaging API has no file message (text, images, video, audio …
-// only), so a PDF or an Office file goes as a link at the end of the text. The app keeps the upload under a name
+// only), so a document goes as a link at the end of the text. The app keeps the upload under a name
 // nobody can guess (32 random bytes) in its own folder (line-files/, apart from the images, so an older app never
 // reads or sweeps it), and answers the link without sign-in only after the file was sent, until the date the
 // sender chose (1, 7 or 30 days; a later send can make it later, never earlier). Only kinds recognised from the
-// file's own first bytes are kept (PDF, Word, Excel, PowerPoint); the declared type is never trusted, and the
-// link is always a download in a sandbox (never rendered by the app's origin).
+// file's own bytes are kept (PDF, Word, Excel, PowerPoint, plain text, CSV, and a zip that holds no program); the
+// declared type is never trusted, and the link is always a download in a sandbox (never rendered by the app's origin).
 
 export const FILES_PATH = '/line-files';
 export const FILE_MAX_BYTES = LINE_ATTACH_LIMITS.fileMaxBytes;
-/** Kept files one person may hold, all together, and their bytes (a bound on the disk the public route serves). */
-export const MAX_FILES_PER_USER = 30;
-export const MAX_FILES = 300;
+/** The bytes of all kept files (the disk of the public route), and their number (each is a row of the one state file). */
 export const MAX_FILE_BYTES_TOTAL = 1024 * 1024 * 1024;
+export const MAX_FILES = 5000;
 /** A file not sent is kept this long (a draft may wait). */
 export const FILE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-const NAME_MAX = 80;
+/** As long as a file system allows. */
+const NAME_MAX = 255;
 
 const KINDS = {
   pdf: { type: 'application/pdf', label: 'PDF' },
@@ -33,24 +33,65 @@ const KINDS = {
   doc: { type: 'application/msword', label: 'Word' },
   xls: { type: 'application/vnd.ms-excel', label: 'Excel' },
   ppt: { type: 'application/vnd.ms-powerpoint', label: 'PowerPoint' },
+  txt: { type: 'text/plain', label: 'テキスト' },
+  csv: { type: 'text/csv', label: 'CSV' },
+  zip: { type: 'application/zip', label: 'zip' },
 } as const;
 export type FileExtension = keyof typeof KINDS;
 
 /** A stored name: 64 hex characters and the checked extension. */
-export const FILE_NAME = /^[0-9a-f]{64}\.(pdf|docx|xlsx|pptx|doc|xls|ppt)$/;
+export const FILE_NAME = /^[0-9a-f]{64}\.(pdf|docx|xlsx|pptx|doc|xls|ppt|txt|csv|zip)$/;
 
 const extOf = (name: string) => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 export const kindLabelOf = (type: string) => Object.values(KINDS).find((k) => k.type === type)?.label ?? 'ファイル';
 
 const OLE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 
+/** A text file: no NUL byte (UTF-16 with its mark is the exception), and readable in an encoding used for Japanese. */
+function isText(buf: Buffer): boolean {
+  const mark = buf.subarray(0, 2).toString('hex');
+  const encodings = mark === 'fffe' ? ['utf-16le'] : mark === 'feff' ? ['utf-16be'] : ['utf-8', 'shift_jis', 'euc-jp'];
+  if (encodings.length > 1 && buf.includes(0)) return false;
+  return encodings.some((encoding) => {
+    try {
+      return !new TextDecoder(encoding, { fatal: true }).decode(buf).includes('\0');
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** The names in a ZIP's central directory (as bytes read one to one; only the extensions are looked at), or null when it cannot be read. */
+export function zipNames(buf: Buffer): string[] | null {
+  // The end record: 22 bytes and a comment of at most 65,535.
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0 || end + 22 > buf.length || buf.length - end > 22 + 65_535) return null;
+  const count = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  const names: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (at + 46 > end || buf.readUInt32LE(at) !== 0x02014b50) return null;
+    const next = at + 46 + buf.readUInt16LE(at + 28);
+    if (next > end) return null;
+    names.push(buf.subarray(at + 46, next).toString('latin1'));
+    at = next + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+  }
+  return names;
+}
+
+/** Programs and scripts a double click runs. A zip inside a zip is not opened. */
+const RUNNABLE = /\.(?:exe|msi|msix|bat|cmd|com|scr|pif|cpl|dll|sys|jse|vbs|vbe|wsf|wsh|hta|ps1|lnk|reg|jar|apk|dmg|pkg|app|command|sh)[. ]*$/i;
+export const runnableIn = (names: readonly string[]) => names.some((n) => n.split(/[\\/]/).some((part) => RUNNABLE.test(part)));
+
 /**
  * The kind from the file's own bytes: a PDF header, an Office Open XML package (a ZIP whose names include
- * [Content_Types].xml and the part folder of the kind), or an older Office compound file. The extension of the
- * name only chooses among kinds the bytes allow (a .docx must also be a Word package). Anything else: null.
+ * [Content_Types].xml and the part folder of the kind), an older Office compound file, a ZIP or a text. The extension
+ * of the name only chooses among kinds the bytes allow (a .docx must also be a Word package). Anything else: null.
  */
 export function sniffFile(buf: Buffer, name: string): FileExtension | null {
   const ext = extOf(name);
+  if (ext === 'zip') return zipNames(buf) ? 'zip' : null;
+  if (ext === 'txt' || ext === 'csv') return isText(buf) ? ext : null;
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
   if (buf.length > 30 && buf.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
     const text = buf.toString('latin1');
@@ -65,7 +106,7 @@ export function sniffFile(buf: Buffer, name: string): FileExtension | null {
   return null;
 }
 
-/** The name shown in the text and the download: no control or direction characters, no folders, at most 80 characters, the checked extension. */
+/** The name shown in the text and the download: no control or direction characters, no folders, the checked extension. */
 export function cleanFileName(raw: string, ext: FileExtension): string {
   const base = raw
     .normalize('NFC')
@@ -80,6 +121,7 @@ export function cleanFileName(raw: string, ext: FileExtension): string {
 }
 
 export function fmtBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
@@ -140,21 +182,26 @@ export function storeAttachment(files: LineAttachmentFiles, buf: Buffer, rawName
   if (buf.length === 0) throw new DomainError('validation', 'ファイルが空です。', { field: 'file' });
   if (buf.length > FILE_MAX_BYTES) throw new DomainError('validation', `ファイルは ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB 以下にしてください。`, { field: 'file' });
   const ext = sniffFile(buf, rawName);
-  if (!ext) throw new DomainError('validation', '送信できるファイルは PDF・Word・Excel・PowerPoint だけです（中身から種類を確認できませんでした）。', { field: 'file' });
+  if (!ext) throw new DomainError('validation', '送信できるファイルは PDF・Word・Excel・PowerPoint・テキスト・CSV・zip です（名前の拡張子と中身から種類を確認できませんでした）。', { field: 'file' });
+  if (ext === 'zip' && runnableIn(zipNames(buf)!)) {
+    throw new DomainError('validation', 'zip の中にプログラム（.exe・.bat など）があるため送信できません。リンクは委員会の外の人も開くためです。プログラムを除いて zip を作り直してください。', { field: 'file' });
+  }
   const file = files.write(buf, ext);
   return { file, name: cleanFileName(rawName, ext), type: KINDS[ext].type, bytes: buf.length };
 }
 
-/** The uploader must be able to send from the account; the number and bytes of kept files are bounded. */
+/** The uploader must be able to send from the account; the disk the kept files take together is bounded. */
 export function checkFileUploader(state: LineState, user: User, accountId: string, nowMs: number, adding = 0): void {
   const account = state.accounts.find((a) => a.id === accountId && a.kind === 'official_account');
   if (!account || !canReplyLine(state, user, account.id)) throw new DomainError('forbidden', 'この LINE アカウントで送る権限がありません。権限管理者に、LINE の送信権限を依頼してください。');
   const kept = (state.attachments ?? []).filter((a) => !attachmentGone(a, nowMs));
-  if (kept.filter((a) => a.uploaderId === user.id).length >= MAX_FILES_PER_USER) throw new DomainError('conflict', `送信用のファイルが多すぎます（1 人 ${MAX_FILES_PER_USER} 個まで・公開期間が過ぎると消えます）。`);
-  if (kept.length >= MAX_FILES || kept.reduce((n, a) => n + a.bytes, 0) + adding > MAX_FILE_BYTES_TOTAL) {
-    throw new DomainError('conflict', '送信用のファイルが多すぎます。しばらくしてからやり直してください。');
-  }
+  const bytes = kept.reduce((n, a) => n + a.bytes, 0);
+  if (kept.length >= MAX_FILES || bytes + adding > MAX_FILE_BYTES_TOTAL) throw storageFull('ファイル', '個', kept.length, MAX_FILES, bytes, MAX_FILE_BYTES_TOTAL);
 }
+
+/** The space for files or images waiting to be sent, or being public, is used up. */
+export const storageFull = (what: string, unit: string, count: number, maxCount: number, bytes: number, maxBytes: number) =>
+  new DomainError('conflict', `送信用の${what}の置き場がいっぱいです（いま ${count.toLocaleString('ja-JP')} ${unit}・${fmtBytes(bytes)}、上限 ${maxCount.toLocaleString('ja-JP')} ${unit}・${fmtBytes(maxBytes)}）。送信していないものは 7 日、送信したものは公開期間が過ぎると自動で消えます。空いてからもう一度追加してください。`);
 
 export function registerAttachment(state: LineState, user: User, accountId: string, stored: ReturnType<typeof storeAttachment>, now: string): LineAttachment {
   checkFileUploader(state, user, accountId, Date.parse(now), stored.bytes);
@@ -212,9 +259,9 @@ export function publicUntil(nowMs: number, days: LinePublicDays): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) - JST_MS + DAY_MS - 1).toISOString();
 }
 
-/** The text as sent: the person's text, then the file links with until when they open. */
+/** The text as sent: the person's text (may be empty), then the file links with until when they open. */
 export function composeText(body: string, files: readonly OutboxFile[], until: string | null, nowMs: number): string {
   if (files.length === 0 || !until) return body;
   const lines = files.map((f) => `${f.name}（${kindLabelOf(f.type)}・${fmtBytes(f.bytes)}）\n${f.url}`);
-  return `${body}\n\n📎 添付ファイル（${japaneseDay(jstDay(until), jstDay(nowMs))}まで開けます）\n${lines.join('\n')}`;
+  return `${body ? `${body}\n\n` : ''}📎 添付ファイル（${japaneseDay(jstDay(until), jstDay(nowMs))}まで開けます）\n${lines.join('\n')}`;
 }

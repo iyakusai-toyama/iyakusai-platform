@@ -119,7 +119,7 @@ const updateBody = z.strictObject({ ...plainShape, password: line(VAULT_LIMITS.p
 const entriesQuery = z.strictObject({ sectionId: z.string().regex(VAULT_SECTION_ID).optional() });
 const revealBody = z.strictObject({ field: z.enum(['password', 'notes']), purpose: z.enum(['show', 'copy', 'edit']) });
 const settingsBody = z.strictObject({ secondFactorRequired: z.boolean() });
-const eventsQuery = z.strictObject({ limit: z.coerce.number().int().min(1).max(VAULT_LIMITS.events).default(50) });
+const eventsQuery = z.strictObject({ limit: z.coerce.number().int().min(1).max(VAULT_LIMITS.eventsPage).default(50), before: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() });
 
 const REFUSED: Record<VaultRefusal, string> = {
   conflict: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。',
@@ -464,8 +464,10 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
           return '';
       }
     };
-    const events: VaultEventItem[] = store.events(sectionId, q.limit).map((e) => ({ at: e.at, actorName: deps.nameOf(e.actorId), action: e.action, entryName: entryName(e.entryId), detail: describe(e.action, e.detail) }));
-    return { events };
+    const rows = store.events(sectionId, q.limit + 1, q.before);
+    const page = rows.slice(0, q.limit);
+    const events: VaultEventItem[] = page.map((e) => ({ at: e.at, actorName: deps.nameOf(e.actorId), action: e.action, entryName: entryName(e.entryId), detail: describe(e.action, e.detail) }));
+    return { events, next: rows.length > page.length ? page.at(-1)!.id : null };
   });
 
   // The whole section for the paper copy (the screen prints it with the browser). Recorded as one view of every value.

@@ -167,15 +167,15 @@ function Result({ error, done }: { error: string | undefined; done: string | und
   );
 }
 
-/** The committee's bulk issue of registration codes: open until a time (72 hours at most) or stopped. */
+/** The committee's bulk issue of registration codes: open until a time (eight days ahead at most) or stopped. */
 function BulkPart({ data, disabled, busy, error, done, save }: PartProps) {
   const b = data.bulkRegistration;
   const [end, setEnd] = useState<string | null>(null);
   const now = new Date();
   const value = end ?? (b.open && b.until ? localValue(new Date(b.until)) : suggestedEnd(now));
-  const latest = new Date(now.getTime() + AUTH_SETTINGS_LIMITS.bulkHours * 3_600_000);
+  const latest = new Date(now.getTime() + AUTH_SETTINGS_LIMITS.bulkDays * 86_400_000);
   const chosen = fromLocalValue(value);
-  const problem = !chosen ? '終了の日時を入力してください。' : chosen.getTime() <= now.getTime() ? '終了の日時は今より後にしてください。' : chosen.getTime() > latest.getTime() ? `受け付けられるのは、今から ${AUTH_SETTINGS_LIMITS.bulkHours} 時間までです。` : null;
+  const problem = !chosen ? '終了の日時を入力してください。' : chosen.getTime() <= now.getTime() ? '終了の日時は今より後にしてください。' : chosen.getTime() > latest.getTime() ? `受け付けられるのは、今から ${AUTH_SETTINGS_LIMITS.bulkDays} 日後までです。` : null;
   const open = async () => {
     if (!chosen || problem) return;
     if (await save('bulk', '/api/auth-settings/bulk-registration', { until: chosen.toISOString(), expectedVersion: data.version }, `${fmtDate(chosen.toISOString())} まで受け付けます。`)) setEnd(null);
@@ -184,7 +184,7 @@ function BulkPart({ data, disabled, busy, error, done, save }: PartProps) {
     <section className="registration-part" aria-labelledby="registration-bulk-title" data-testid="registration-bulk">
       <h4 id="registration-bulk-title">一括登録の受付</h4>
       <p className="hint">
-        Discord の Bot から、まだ利用登録していない委員の登録コードをまとめて発行する口です。新しい委員がそろって登録する日だけ、終了の日時を決めて受け付けます。受け付けられるのは最長 {AUTH_SETTINGS_LIMITS.bulkHours} 時間です。
+        Discord の Bot から、まだ利用登録していない委員の登録コードをまとめて発行する口です。新しい委員がそろって登録する日だけ、終了の日時を決めて受け付けます。受け付けられるのは最長 {AUTH_SETTINGS_LIMITS.bulkDays} 日です（登録コードの期限も最長 {AUTH_SETTINGS_LIMITS.bulkDays} 日です）。
       </p>
       <p className={`status ${b.open ? 'warning' : 'info'}`} data-testid="registration-bulk-state">
         {b.open && b.until ? `受け付けています（${fmtDate(b.until)} まで）` : b.until ? `受け付けていません（${fmtDate(b.until)} に終了）` : '受け付けていません'}
@@ -267,9 +267,9 @@ function SharedPart({ data, disabled, busy, error, done, save }: PartProps) {
         </label>
         <label>
           メモ（任意）
-          <input type="text" autoComplete="off" value={note} maxLength={AUTH_SETTINGS_LIMITS.note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" autoComplete="off" value={note} aria-invalid={noteProblem ? true : undefined} onChange={(e) => setNote(e.target.value)} />
         </label>
-        <button type="button" disabled={disabled || typedId === '' || idProblem !== null || noteProblem !== null || s.accounts.length >= AUTH_SETTINGS_LIMITS.sharedAccounts} onClick={() => void add()}>
+        <button type="button" disabled={disabled || typedId === '' || idProblem !== null || noteProblem !== null} onClick={() => void add()}>
           {busy ? '保存中…' : '追加'}
         </button>
       </div>

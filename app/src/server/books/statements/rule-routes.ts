@@ -126,7 +126,6 @@ export function registerStatementRuleRoutes(app: FastifyInstance, ctx: BooksRout
     const { user } = openStatements(ctx, request, 'editor');
     const v = valuesOf(deps.parse(body, request.body));
     const made = ctx.store.tx(() => {
-      if (rules.list().length >= STATEMENT_RULE_LIMITS.rules) throw new DomainError('validation', `明細のルールは ${STATEMENT_RULE_LIMITS.rules} 件までです。使っていないルールを削除してから追加してください。`);
       notTwice(v, null);
       const now = deps.clock();
       const r = rules.insert(v, user.id, now);

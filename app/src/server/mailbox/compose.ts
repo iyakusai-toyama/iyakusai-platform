@@ -92,7 +92,8 @@ function mailbox(a: OutgoingAddress): string {
   const name = a.name?.trim();
   if (!name) return a.address;
   check(name, '名前');
-  if (printableAscii(name) && !/=\?/.test(name)) return `"${name.replace(/[\\"]/g, (c) => `\\${c}`)}" <${a.address}>`;
+  // A long name goes folded, as encoded words do: a line of a header holds 998 characters at most.
+  if (printableAscii(name) && name.length <= 300 && !/=\?/.test(name)) return `"${name.replace(/[\\"]/g, (c) => `\\${c}`)}" <${a.address}>`;
   // Encoded words and the address each on a folded line.
   return `${encodedWords(name).join('\r\n ')}\r\n <${a.address}>`;
 }

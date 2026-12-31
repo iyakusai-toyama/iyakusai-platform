@@ -40,7 +40,7 @@ async function demoApp() {
   const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, NOW, { bookVersion: '2' })!;
   const books = demo.ledger;
   const statements = new StatementsStore(books);
-  for (const i of statements.imports(50)) statements.removeImport(i.id, 'test', NOW);
+  for (const i of statements.imports()) statements.removeImport(i.id, 'test', NOW);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(NOW) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {

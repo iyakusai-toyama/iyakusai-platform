@@ -15,25 +15,16 @@ import { StatementsStore } from './store.js';
 // that are not cash, and any account with lines. It runs inside the close's transaction: it reads only, and answers
 // 手で確認 rather than throw.
 
-/**
- * Whether a difference at the month's end stops the close: it does not (委員長の決定, 2026-12-12「止めない」). The check
- * is then 手で確認 ('unknown') with the difference and its day in the words, and 済み ('ok') when there is none. Kept as
- * one switch: true would make it 残りあり ('open') with its own words, nothing else changing (the vitest runs both ways
- * through balancesCloseCheck's `stops`).
- */
-export const BALANCE_DIFFERENCE_STOPS_CLOSE = false;
-
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 const BY_HAND = '通帳・銀行の残高と、レポート › 出納帳の月末の残高を手で見比べてください。';
 
 function worst(parts: CloseCheckPart[]): CloseCheckState {
-  if (parts.some((p) => p.state === 'open')) return 'open';
   if (parts.some((p) => p.state === 'unknown')) return 'unknown';
   return 'ok';
 }
 
-export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string): boolean }, m: { from: string; to: string }, stops = BALANCE_DIFFERENCE_STOPS_CLOSE): CloseCheckResult {
-  const differenceState: CloseCheckState = stops ? 'open' : 'unknown';
+/** A difference at the month's end is 手で確認 ('unknown'), with the difference and its day in the words; none is 済み ('ok'). */
+export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string): boolean }, m: { from: string; to: string }): CloseCheckResult {
   if (!d.featureOn(STATEMENTS_FEATURE)) return { state: 'unknown', text: `口座の銀行の明細を使っていないので（機能が無効）、アプリでは照らせません。${BY_HAND}` };
   try {
     const statements = new StatementsStore(d.store);
@@ -62,14 +53,14 @@ export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string
       if (c.statementDate < m.from) return { name, state: 'unknown', text: `${month}の明細がまだありません（${through}）` };
       if (!differs(c.day)) return { name, state: 'ok', text: `${md(m.to)} の残高が一致（${through}）` };
       differing += 1;
-      return { name, state: differenceState, text: `${md(m.to)} の${differenceText(c.day)}。${through}` };
+      return { name, state: 'unknown', text: `${md(m.to)} の${differenceText(c.day)}。${through}` };
     });
     const state = worst(parts);
     const text =
       state === 'ok'
         ? `口座ごとに、${md(m.to)} の残高が明細と一致しています。`
         : differing > 0
-          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「銀行と帳簿の残高の比較」で、差の出た日を確かめてください。${stops ? '差がなくなるまで締められません。' : '締めは止めません。'}`
+          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「銀行と帳簿の残高の比較」で、差の出た日を確かめてください。`
           : `明細で照らせない口座があります。${BY_HAND}`;
     return { state, text, parts, section: 'statements' };
   } catch {

@@ -178,14 +178,18 @@ describe('the period', () => {
     const put = (body: Record<string, unknown>) => call(ADMIN, 'PUT', '/api/dayof/admin/settings', { rules: '', expectedVersion: 1, ...body });
     expect((await put({ startDate: '2026-11-07', endDate: null })).status).toBe(422);
     expect((await put({ startDate: '2026-11-08', endDate: '2026-11-07' })).status).toBe(422);
-    expect((await put({ startDate: '2026-11-01', endDate: '2026-11-15' })).status).toBe(422);
-    expect((await put({ startDate: '2026-11-07', endDate: '2026-11-07', rules: 'あ'.repeat(801) })).status).toBe(422);
+    const long = await put({ startDate: '2026-11-07', endDate: '2026-11-07', rules: 'あ'.repeat(10_001) });
+    expect(long.status).toBe(422);
+    expect(long.raw).toContain('決め方の文は 10,000 字までです（いま 10,001 字）。');
     expect((await put({ startDate: '2026-11-07', endDate: '2026-11-07', rules: '制御\u0007文字' })).status).toBe(422);
     const saved = await put({ ...PERIOD, rules: '本部が決める\r\n' });
     expect(saved.json.settings).toMatchObject({ ...PERIOD, rules: '本部が決める', version: 2, updatedByName: 'デモ管理者' });
     expect((await put({ startDate: null, endDate: null })).status).toBe(409);
+    // Any length of period, and rules of several pages.
+    expect((await put({ startDate: '2026-10-20', endDate: '2026-11-15', rules: 'あ'.repeat(5_000), expectedVersion: 2 })).json.settings).toMatchObject({ startDate: '2026-10-20', endDate: '2026-11-15', version: 3 });
+    expect(await board(EDITOR_A)).toMatchObject({ active: true, day: { index: 19, total: 27 } });
     // Both empty turns the period off.
-    expect((await put({ startDate: '', endDate: '', expectedVersion: 2 })).json.settings).toMatchObject({ startDate: null, endDate: null, version: 3 });
+    expect((await put({ startDate: '', endDate: '', expectedVersion: 3 })).json.settings).toMatchObject({ startDate: null, endDate: null, version: 4 });
   });
 });
 
@@ -220,31 +224,35 @@ describe('who may post', () => {
     expect(history).toEqual(['編集担当Aを発信者から外した', '企画部（部局）を発信者から外した', '企画部（部局）を発信者にした', '編集担当Aを発信者にした', '期間 2026-11-07〜2026-11-08・決め方 なし']);
   });
 
-  it('lets any poster mark a notice 済, and only its poster or an administrator correct or withdraw it', async () => {
+  it('lets any poster correct, mark 済, withdraw and restore a notice, and shows who corrected another’s', async () => {
     await build();
     await setPeriod();
     await call(ADMIN, 'PUT', '/api/dayof/admin/posters', { userId: EDITOR_A, on: true });
     await call(ADMIN, 'PUT', '/api/dayof/admin/posters', { userId: EDITOR_C, on: true });
     const p = await post(EDITOR_A, { body: '正門のテントを畳みます' });
     const asC = (await board(EDITOR_C)).posts.find((x) => x.id === p.id)!;
-    expect(asC.canEdit).toBe(false);
-    expect((await board(ADMIN)).posts.find((x) => x.id === p.id)!.canEdit).toBe(true);
+    expect(asC).toMatchObject({ canEdit: true, edited: false, editedByName: null });
+    expect((await board(VIEWER_B)).posts.find((x) => x.id === p.id)!.canEdit).toBe(false);
     const edit = { body: '正門のテントは 15 時に畳みます', priority: 'important', place: '正門', departments: [], staffVisible: false };
-    expect((await call(EDITOR_C, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, expectedVersion: 1 })).status).toBe(403);
-    expect((await call(EDITOR_C, 'POST', `/api/dayof/posts/${p.id}/withdraw`, { expectedVersion: 1 })).status).toBe(403);
-    const edited = await call(ADMIN, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, expectedVersion: 1 });
-    expect(edited.json.post).toMatchObject({ version: 2, edited: true, priority: 'important', authorName: '編集担当A' });
+    expect((await call(VIEWER_B, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, expectedVersion: 1 })).status).toBe(403);
+    const edited = await call(EDITOR_C, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, expectedVersion: 1 });
+    expect(edited.json.post).toMatchObject({ version: 2, edited: true, priority: 'important', authorName: '編集担当A', editedByName: '編集担当C' });
+    expect((await board(VIEWER_B)).posts.find((x) => x.id === p.id)).toMatchObject({ editedByName: '編集担当C', body: edit.body });
+    // Kept in the history: who changed what.
+    expect(dayof.history(p.id)).toMatchObject([{ action: 'edited', actorId: EDITOR_C, changed: ['body', 'priority', 'place'] }, { action: 'created', actorId: EDITOR_A }]);
     expect((await call(EDITOR_A, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, body: '古い版から', expectedVersion: 1 })).status).toBe(409);
     const resolved = await call(EDITOR_C, 'POST', `/api/dayof/posts/${p.id}/resolve`, { expectedVersion: 2 });
     expect(resolved.json.post).toMatchObject({ status: 'resolved', resolvedByName: '編集担当C' });
     expect((await call(EDITOR_C, 'POST', `/api/dayof/posts/${p.id}/reopen`, { expectedVersion: 3 })).json.post.status).toBe('open');
-    expect((await call(EDITOR_A, 'POST', `/api/dayof/posts/${p.id}/withdraw`, { expectedVersion: 4 })).json.post.status).toBe('withdrawn');
+    expect((await call(EDITOR_C, 'POST', `/api/dayof/posts/${p.id}/withdraw`, { expectedVersion: 4 })).json.post.status).toBe('withdrawn');
     // Withdrawn notices leave the board; the posters see them apart, to put them back.
     expect((await board(VIEWER_B)).posts.map((x) => x.id)).not.toContain(p.id);
     expect((await board(VIEWER_B)).withdrawn).toEqual([]);
     expect((await board(EDITOR_C)).withdrawn.map((x) => x.id)).toEqual([p.id]);
     expect((await call(EDITOR_A, 'POST', `/api/dayof/posts/${p.id}/restore`, { expectedVersion: 5 })).json.post.status).toBe('open');
-    expect((await call(EDITOR_A, 'POST', `/api/dayof/posts/${p.id}/delete`, { expectedVersion: 6 })).status).toBe(400);
+    // Corrected again by its own poster: no other name.
+    expect((await call(EDITOR_A, 'PUT', `/api/dayof/posts/${p.id}`, { ...edit, body: '自分で直す', expectedVersion: 6 })).json.post).toMatchObject({ edited: true, editedByName: null });
+    expect((await call(EDITOR_A, 'POST', `/api/dayof/posts/${p.id}/delete`, { expectedVersion: 7 })).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/dayof/posts/dp_0000000000000000/resolve', { expectedVersion: 1 })).status).toBe(404);
   });
 
@@ -285,8 +293,10 @@ describe('who may post', () => {
     await build();
     await setPeriod();
     expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ body: '   ' }))).status).toBe(422);
-    expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ body: 'あ'.repeat(301) }))).status).toBe(422);
-    expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ body: Array(9).fill('行').join('\n') }))).status).toBe(422);
+    const tooLong = await call(ADMIN, 'POST', '/api/dayof/posts', notice({ body: 'あ'.repeat(10_001) }));
+    expect(tooLong.status).toBe(422);
+    expect(tooLong.raw).toContain('本文は 10,000 字までです（いま 10,001 字）。');
+    expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ place: 'あ'.repeat(1_001) }))).status).toBe(422);
     // What the schema refuses is a malformed request (400); what is refused after trimming is a field to fix (422).
     expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ place: '改行\nあり' }))).status).toBe(400);
     expect((await call(ADMIN, 'POST', '/api/dayof/posts', notice({ priority: 'panic' }))).status).toBe(400);
@@ -300,9 +310,31 @@ describe('who may post', () => {
     expect(again.json).toMatchObject({ replayed: true, post: { id: first.json.post.id } });
     expect(dayof.count()).toBe(1);
   });
+
+  it('takes a long notice of many lines, a long place and every department', async () => {
+    await build();
+    await setPeriod();
+    const over = { body: Array(60).fill('雨の日の動き方を書いた行').join('\n'), place: '正門・'.repeat(40), departments: Array.from({ length: 12 }, (_, i) => `合成${i + 1}課`) };
+    const p = await post(ADMIN, over);
+    expect((await board(VIEWER_B)).posts.find((x) => x.id === p.id)).toMatchObject(over);
+  });
 });
 
 describe('the board', () => {
+  it('shows every notice resolved or withdrawn today', async () => {
+    await build();
+    await setPeriod();
+    for (let n = 0; n < 33; n += 1) {
+      const done = await post(ADMIN, { body: `済んだ連絡 ${n}` });
+      await call(ADMIN, 'POST', `/api/dayof/posts/${done.id}/resolve`, { expectedVersion: 1 });
+      const gone = await post(ADMIN, { body: `取り下げた連絡 ${n}` });
+      await call(ADMIN, 'POST', `/api/dayof/posts/${gone.id}/withdraw`, { expectedVersion: 1 });
+    }
+    const b = await board(ADMIN);
+    expect(b.posts).toHaveLength(33);
+    expect(b.withdrawn).toHaveLength(33);
+  });
+
   it('pins open 至急 notices first, newest first, and puts today’s resolved ones last', async () => {
     await build();
     await setPeriod();
@@ -402,13 +434,16 @@ describe('temporary staff', () => {
     await build();
     await setPeriod();
     const shown = await post(ADMIN, { body: '正門のテントを畳みます', priority: 'urgent', staffVisible: true, place: '正門' });
+    // Corrected by another poster: that name stays out of the staff screen too.
+    await call(ADMIN, 'PUT', '/api/dayof/admin/posters', { userId: EDITOR_A, on: true });
+    await call(EDITOR_A, 'PUT', `/api/dayof/posts/${shown.id}`, { body: '正門のテントを畳みます', priority: 'urgent', place: '正門', departments: ['企画部'], staffVisible: true, expectedVersion: 1 });
     await post(ADMIN, { body: '委員だけの連絡' });
     const resolved = await post(ADMIN, { body: '済んだ連絡', staffVisible: true });
     await call(ADMIN, 'POST', `/api/dayof/posts/${resolved.id}/resolve`, { expectedVersion: 1 });
     const staff = (await call(TEMP, 'GET', '/api/dayof/notices')).json as DayOfNoticesResponse;
     expect(staff.posts.map((p) => p.id)).toEqual([shown.id]);
-    expect(staff.posts[0]).toMatchObject({ authorName: '本部', resolvedByName: null, canEdit: false, place: '正門' });
-    expect(JSON.stringify(staff)).not.toContain('デモ管理者');
+    expect(staff.posts[0]).toMatchObject({ authorName: '本部', editedByName: null, resolvedByName: null, canEdit: false, place: '正門' });
+    expect(JSON.stringify(staff)).not.toMatch(/デモ管理者|編集担当A/);
     // Members read every open notice on the same route, with the names.
     const member = (await call(VIEWER_B, 'GET', '/api/dayof/notices')).json as DayOfNoticesResponse;
     expect(member.staff).toBe(false);

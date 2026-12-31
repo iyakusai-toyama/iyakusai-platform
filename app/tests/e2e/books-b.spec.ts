@@ -56,7 +56,7 @@ test.beforeEach(async ({ page }) => {
   await resetSample(page);
 });
 
-test('現金: switched on from 設定, a movement out, one of 100,000 yen checked and one sent back by the person who watched', async ({ page, playwright, baseURL }) => {
+test('現金: switched on from 設定, a movement out, an unnamed second check, and one movement sent back', async ({ page, playwright, baseURL }) => {
   const editor = await as(playwright, baseURL!, 'u-editor-c');
   await setSwitch(editor, false);
 
@@ -101,19 +101,16 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   await expect(page.getByTestId('cash-category')).toHaveValue('');
   await expect(page.getByTestId('cash-counterparty')).toHaveValue('');
 
-  // 100,000 yen in: the person who watched must be named (not oneself), then it waits for that person's check.
+  // 100,000 yen in waits for a second person even with no witness named.
   await page.getByTestId('cash-kind-income').check();
   await page.getByTestId('cash-amount').fill('100000');
-  await expect(form).toContainText('立ち会った人がアプリで確認するまで「確認待ち」');
+  await expect(form).toContainText('あなたとは別の人がアプリで確認するまで「確認待ち」');
   await expect(page.getByTestId('cash-submit')).toHaveText('登録して確認を依頼');
   await page.getByTestId('cash-category').selectOption({ label: '協賛金' });
   await page.getByTestId('cash-memo').fill(`合成の協賛金 ${RUN}`);
-  await page.getByTestId('cash-submit').click();
-  await expect(form.getByRole('alert')).toContainText('立ち会った人を選んでください');
   await expect(page.getByTestId('cash-witness').locator('option', { hasText: '編集担当C' })).toHaveCount(0);
-  await page.getByTestId('cash-witness').selectOption({ label: '閲覧担当B' });
   await page.getByTestId('cash-submit').click();
-  await expect(page.getByTestId('cash-saved')).toContainText('閲覧担当Bさんの確認を待っています');
+  await expect(page.getByTestId('cash-saved')).toContainText('ほかの人の確認を待っています');
   const waiting = page.getByTestId('cash-pending-row').filter({ hasText: `合成の協賛金 ${RUN}` });
   await expect(waiting).toContainText('確認待ち');
   await expect(waiting.getByTestId('cash-confirm')).toHaveCount(0);
@@ -126,8 +123,7 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   await expect(page.getByTestId('cash-pending-row').filter({ hasText: `合成の差し戻し ${RUN}` })).toBeVisible();
   await expect(page.getByTestId('books-section-cash')).toContainText(/\d/);
 
-  // The person who watched (会計を見る only): not 現金（金庫） of 編集・記帳 (2026-12-21) but 申請 › 現金の立ち会い確認, with only
-  // the movements they were named for; checks one, sends the other back with a reason.
+  // The member with 会計を見る checks the unnamed movement and sends the other back with a reason.
   await loginAs(page, 'u-viewer-b');
   await openTab(page, 'books');
   await expect(page.getByTestId('books-section-cash')).toHaveCount(0);
@@ -174,24 +170,25 @@ test('現金: a count of the safe against the book, the reason of a difference, 
   await expect(page.getByTestId('cash-count-diff')).toHaveText('枚数を入れると出ます');
   await page.getByTestId('cash-count-submit').click();
   await expect(page.getByTestId('cash-count-form').getByRole('alert')).toContainText('金種ごとの枚数を入力してください');
-  // One yen short: the pieces add up, the difference shows, a reason is needed.
+  // One yen short: the count can be saved, and a reason can be entered after investigation.
   const counted = book - 1;
   await page.getByTestId('cash-piece-10000').fill(String(Math.floor(counted / 10_000)));
   await page.getByTestId('cash-piece-1').fill(String(counted % 10_000));
   await expect(page.getByTestId('cash-count-sum')).toHaveText(money(counted));
   await expect(page.getByTestId('cash-count-diff')).toHaveText('現金が帳簿より 1円 少ない');
-  await page.getByTestId('cash-count-submit').click();
-  await expect(page.getByTestId('cash-count-form').getByRole('alert')).toContainText('差の理由');
-  await page.getByTestId('cash-count-reason').fill(`原因を調べる ${RUN}`);
   await page.getByTestId('cash-count-witness').selectOption({ label: '閲覧担当B' });
   await page.getByTestId('cash-count-submit').click();
   // N5: kept, the form closes and the result stays alone (no difference left under an empty form).
   const result = page.getByTestId('cash-count-result');
   await expect(result).toContainText(`帳簿 ${money(book)}`);
   await expect(page.getByTestId('cash-count-form')).toHaveCount(0);
-  const row = page.getByTestId('cash-count-row').filter({ hasText: `原因を調べる ${RUN}` });
+  const row = page.getByTestId('cash-count-row').filter({ hasText: `数えた額 ${money(counted)}・帳簿 ${money(book)}` }).first();
   await expect(row).toContainText('差あり');
   await expect(row).toContainText('立ち会った人 閲覧担当B');
+  await row.getByTestId('cash-count-reason-open').click();
+  await row.getByTestId('cash-count-reason-text').fill(`原因を調べる ${RUN}`);
+  await row.getByTestId('cash-count-reason-save').click();
+  await expect(row).toContainText(`原因を調べる ${RUN}`);
   // 差を記帳する: the 科目 is chosen (none first), a 出金 of 1 yen on the day counted, its number shown.
   await expect(page.getByTestId('cash-count-settle-category')).toHaveValue('');
   await page.getByTestId('cash-count-settle').click();

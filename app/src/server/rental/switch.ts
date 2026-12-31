@@ -3,7 +3,6 @@ import type { Actor, RentalStore } from './store.js';
 import { RentalError, utcNow } from './validate.js';
 
 const KEY = 'rental_enabled';
-const HISTORY = 20;
 
 /**
  * Whether the committee uses rental now (2026-11-09: 「しばらく使わない」). Stopped, the rental API answers
@@ -41,7 +40,7 @@ export class RentalSwitch {
 
   snapshot(nameOf: (id: string) => string | undefined): RentalSwitchResponse {
     const summary = this.store.summary();
-    const rows = this.store.db.prepare('SELECT * FROM rental_switch_events ORDER BY id DESC LIMIT ?').all(HISTORY);
+    const rows = this.store.db.prepare('SELECT * FROM rental_switch_events ORDER BY id DESC').all();
     return {
       enabled: this.enabled(),
       loaned: summary.counts.loaned,

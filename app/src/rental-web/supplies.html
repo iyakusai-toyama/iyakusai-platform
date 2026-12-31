@@ -57,7 +57,7 @@
         <div data-feedback="lend-group">
         <div class="field">
           <label for="lend-group">団体名 <span class="small">（登録済みの貸出先）</span></label>
-          <input id="lend-group" list="group-options" autocomplete="off" maxlength="120" placeholder="団体名を選ぶか入力">
+          <input id="lend-group" list="group-options" autocomplete="off" placeholder="団体名を選ぶか入力">
           <datalist id="group-options"></datalist>
         </div>
         <div id="lend-recent" class="chips" aria-label="最近の団体"></div>
@@ -84,14 +84,14 @@
         <details id="item-new" class="new-item" hidden>
           <summary>物品を追加する</summary>
           <form id="item-form" class="stack" data-feedback="item-form">
-            <label>物品名<input name="name" required maxlength="60" autocomplete="off"></label>
-            <label>単位<input name="unit" required maxlength="10" autocomplete="off" placeholder="脚・本・枚"></label>
+            <label>物品名<input name="name" required autocomplete="off"></label>
+            <label>単位<input name="unit" required autocomplete="off" placeholder="脚・本・枚"></label>
             <label>種類
               <select name="kind"><option value="lend">貸し出す物品（椅子・机・延長コードなど）</option><option value="consumable">消耗品（ペン・テープなど）</option></select>
             </label>
             <label>在庫が残りわずかになる数（この数以下で表示）<input name="low_threshold" type="number" min="0" max="9999" step="1" inputmode="numeric" value="0"></label>
             <label>登録時の在庫数<input name="initial_on_hand" type="number" min="0" max="9999" step="1" inputmode="numeric" value="0"></label>
-            <label>メモ<span class="small">（任意）</span><input name="note" maxlength="200" autocomplete="off"></label>
+            <label>メモ<span class="small">（任意）</span><input name="note" autocomplete="off"></label>
             <button type="submit" class="primary full">物品を登録する</button>
           </form>
         </details>

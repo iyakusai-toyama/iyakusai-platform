@@ -1,6 +1,6 @@
 import { MULTICAST_MAX, requestImages, type LineMulticastRequest, type LinePushConnector, type LinePushOutcome, type LinePushRequest, type LineQuota } from './connector.js';
 
-// The Messaging API push adapter (2026-10-28). One text message per request, with the intent's retry key as
+// The Messaging API push adapter (2026-10-28). One send per request, with the intent's retry key as
 // X-Line-Retry-Key so an explicit retry of the same intent is answered 409 (accepted earlier) instead of a
 // second message. HTTP 200 means LINE accepted the request; it says nothing about delivery or reading.
 // The channel access token is only ever put in the Authorization header: never logged or returned.
@@ -31,9 +31,9 @@ async function messageOf(res: Response): Promise<string> {
   }
 }
 
-/** The text, then the images (LINE counts the request once per recipient, up to 5 bubbles: the text and 4 images). */
+/** The text (LINE refuses an empty one, so images may go alone), then the images. LINE counts the request once per recipient, up to 5 bubbles: the text and 4 images. */
 function messagesOf(request: LinePushRequest | LineMulticastRequest): unknown[] {
-  const messages: unknown[] = [{ type: 'text', text: request.text }];
+  const messages: unknown[] = request.text ? [{ type: 'text', text: request.text }] : [];
   for (const image of requestImages(request).slice(0, 4)) messages.push({ type: 'image', originalContentUrl: image.originalUrl, previewImageUrl: image.previewUrl });
   return messages;
 }

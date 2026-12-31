@@ -2,9 +2,9 @@ import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { LIMITS } from '../../shared/api.js';
-import { BATCH_ID_PATTERN, COLUMN_NAME_MAX, TABLE_CELL_MAX, TABLE_COLUMNS_MAX, TABLE_ROWS_MAX, type LineUsageResponse } from '../../shared/connect.js';
+import { BATCHES_DONE_STEP, BATCH_ID_PATTERN, COLUMN_NAME_MAX, TABLE_CELL_MAX, TABLE_COLUMNS_MAX, TABLE_ROWS_MAX, type LineUsageResponse } from '../../shared/connect.js';
 import { LINE_ATTACH_LIMITS } from '../../shared/line.js';
-import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from '../../shared/mailbox.js';
+import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, RECIPIENT_MAX } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
@@ -44,7 +44,7 @@ const shortId = z.string().min(1).max(40).regex(/^[a-z0-9-]+$/);
 const version = z.number().int().min(1);
 const batchParams = z.strictObject({ id: z.string().regex(BATCH_ID_PATTERN) });
 const itemParams = z.strictObject({ id: z.string().regex(BATCH_ID_PATTERN), idx: z.coerce.number().int().min(0).max(TABLE_ROWS_MAX) });
-const listQuery = z.strictObject({ kind: z.enum(['mail', 'line']) });
+const listQuery = z.strictObject({ kind: z.enum(['mail', 'line']), done: z.coerce.number().int().min(1).max(100_000).default(BATCHES_DONE_STEP) });
 /** `watch`: the screen looks again by itself while a batch goes out, which does not count as using the mail. */
 const detailQuery = z.strictObject({ watch: z.literal('1').optional() });
 const accountParams = z.strictObject({ accountId: shortId });
@@ -57,7 +57,8 @@ const returnBody = z.strictObject({ expectedVersion: version, comment: commentTe
 const line = z.number().int().min(1).max(10_000_000);
 const title = z.string().max(TABLE_CELL_MAX);
 const cells = z.array(z.string().max(TABLE_CELL_MAX)).max(TABLE_COLUMNS_MAX);
-const recipientList = z.array(z.string().max(400)).max(100);
+// The size of a request, as in mailbox/routes.ts: how many recipients one mail may have is said by the send's own check.
+const recipientList = z.array(z.string().max(RECIPIENT_MAX)).max(1000);
 const table = {
   clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).refine((token) => !isGasToken(token)),
   source: z.string().max(400),
@@ -73,7 +74,7 @@ const mailBody = z.strictObject({
   body: z.string().max(MAIL_BODY_MAX * 2),
   cc: recipientList,
   bcc: recipientList,
-  replyTo: z.string().max(400).nullable(),
+  replyTo: z.string().max(RECIPIENT_MAX).nullable(),
   replyDue: z.string().regex(DUE_DATE_PATTERN).nullable(),
   note: z.string().max(MAIL_APPROVAL_NOTE_MAX * 2),
   expectedVersion: version.optional(),
@@ -102,7 +103,8 @@ export function registerConnectRoutes(app: FastifyInstance, deps: ConnectRouteDe
 
   app.get('/api/connect/batches', async (request) => {
     const user = reader(request, false);
-    return batches.list(user, parse(listQuery, request.query).kind);
+    const { kind, done } = parse(listQuery, request.query);
+    return batches.list(user, kind, done);
   });
 
   app.get('/api/connect/batches/:id', async (request) => {

@@ -113,7 +113,7 @@ test('版 2 の残高と予算: balances, budget, the cash book with its paper s
   await expect(page.getByTestId('ledger-rep-check-result')).toContainText('合っています');
 });
 
-test('版 2 の期首: changed with a reason (refused without one), recorded, and put back', async ({ page }) => {
+test('版 2 の期首: changed without a reason, recorded, and put back with a reason', async ({ page }) => {
   await openOpenings(page);
   const cash = page.locator('[data-testid^="ledger-rep-opening-ac_"]').filter({ has: page.locator('strong', { hasText: /^現金$/ }) });
   await expect(cash).toHaveCount(1);
@@ -121,21 +121,17 @@ test('版 2 の期首: changed with a reason (refused without one), recorded, an
   const amount = cash.getByTestId('ledger-rep-opening-yen');
   const before = Number((await amount.inputValue()).replace(/,/g, ''));
   await amount.fill(String(before + 1));
-  // Without a reason: said next to the field, nothing sent.
-  await cash.getByTestId('ledger-rep-opening-save').click();
-  await expect(cash.getByRole('alert')).toContainText('変更する理由を書いてください');
-  await cash.getByTestId('ledger-rep-opening-reason').fill('e2e：金庫と照らして直した（合成）');
   await cash.getByTestId('ledger-rep-opening-save').click();
   await expect(page.getByRole('status').filter({ hasText: '現金 の期首を保存しました。' })).toBeVisible();
   await expect(cash.getByTestId('ledger-rep-opening-amount')).toHaveText(money(before + 1));
-  await cash.locator('summary', { hasText: '変更の記録' }).click();
-  await expect(cash).toContainText('e2e：金庫と照らして直した（合成）');
   // Put back for the next run and the other specs of this demo.
   await cash.getByTestId('ledger-rep-opening-edit').click();
   await cash.getByTestId('ledger-rep-opening-yen').fill(String(before));
   await cash.getByTestId('ledger-rep-opening-reason').fill('e2e：元に戻す（合成）');
   await cash.getByTestId('ledger-rep-opening-save').click();
   await expect(cash.getByTestId('ledger-rep-opening-amount')).toHaveText(money(before));
+  await cash.locator('summary', { hasText: '変更の記録' }).click();
+  await expect(cash).toContainText('e2e：元に戻す（合成）');
   // 締めの日 is shown (not changed here).
   await expect(page.getByTestId('ledger-rep-closed-through')).toBeVisible();
 });
@@ -183,16 +179,16 @@ test.describe('on a phone (375px, touch)', () => {
     await page.getByTestId('books-settings-cat-fiscal').click();
     const first = page.locator('[data-testid^="ledger-rep-opening-ac_"]').first();
     await first.getByTestId('ledger-rep-opening-edit').click();
-    await first.getByTestId('ledger-rep-opening-save').click(); // no reason: the error is shown under the field
+    await first.getByTestId('ledger-rep-opening-yen').fill('');
+    await first.getByTestId('ledger-rep-opening-save').click(); // no amount: the error is shown under the field
     await expect(first.getByRole('alert')).toBeVisible();
     await noSideScroll(page, '期首（エラーを出した入力欄）');
     expect(await smallControls(page, 'ledger-rep-openings')).toEqual([]);
     await first.getByRole('button', { name: 'キャンセル' }).click();
     await page.getByTestId('ledger-rep-closed-edit').click();
     await expect(page.getByTestId('ledger-rep-closed-form')).toBeVisible();
-    await page.getByTestId('ledger-rep-closed-save').click(); // no reason: refused on the screen, nothing sent
-    await expect(page.getByTestId('ledger-rep-closed-form').getByRole('alert')).toBeVisible();
-    await noSideScroll(page, '締めの日（エラー）');
+    // Not pressed: the reason may be left (2026-12-31), so it would close the book the other tests of this server write in.
+    await noSideScroll(page, '締めの日（入力欄）');
     expect(await smallControls(page, 'ledger-rep-openings')).toEqual([]);
     await page.getByTestId('ledger-rep-closed-form').getByRole('button', { name: 'キャンセル' }).click();
   });

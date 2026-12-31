@@ -166,7 +166,7 @@ test('a mail in 個人情報送信モード: its draft goes, what would keep it 
   await expect(preview.getByTestId('preview-private-memo')).toHaveText('前日搬入の車の予約。運転する委員 1 名分');
   await expect(preview).toContainText('license-front.jpg');
   await page.screenshot({ path: `${SHOTS}/preview-1440.png` });
-  await preview.getByLabel('この宛先と内容で、個人情報送信モードで委員会のアドレスから送信します').check();
+  await expect(preview.getByText('この宛先と内容で、個人情報送信モードで委員会のアドレスから送信します')).toBeVisible();
   await preview.getByRole('button', { name: '送信する' }).click();
   await expect(dock).toHaveCount(0);
   expect(seen.sent).toHaveLength(1);
@@ -294,7 +294,7 @@ test('on a phone: asked for approval, approved at once, and gone afterwards', as
   await dock.getByLabel('本文', { exact: true }).fill('レンタカー会社 予約係 様\n\n免許証の写しを添付でお送りします。\n\n合成 医学薬学祭実行委員会\n合成 太郎');
   await dock.getByTestId('compose-files').setInputFiles(LICENSE);
   await dock.getByRole('button', { name: '依頼内容を確認' }).click();
-  await dock.getByLabel('この宛先と内容で、承認を依頼します（校閲者が承認すると、個人情報送信モードで送信されます）').check();
+  await expect(dock.getByText('この宛先と内容で、承認を依頼します（校閲者が承認すると、個人情報送信モードで送信されます）')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/preview-375.png` });
   await dock.getByRole('button', { name: '承認を依頼する' }).click();
   await expect(dock).toHaveCount(0);
@@ -310,7 +310,8 @@ test('on a phone: asked for approval, approved at once, and gone afterwards', as
   await expect(detail.getByTestId('approval-body')).toContainText('免許証の写しを添付でお送りします。');
   expect(await noSidewaysScroll(page)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: `${SHOTS}/approval-375.png`, fullPage: true });
-  await detail.getByTestId('approval-confirm').check();
+  // Nothing to warn about: no box to tick before the button.
+  await expect(detail.getByTestId('approval-confirm')).toHaveCount(0);
   await detail.getByRole('button', { name: '承認して送信' }).click();
   await expect(detail.getByTestId('approval-wiped')).toHaveText('本文と添付は残していません。');
   await expect(detail.getByTestId('approval-body')).toHaveCount(0);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDriveSyncHandler, ledgerPayload, type SyncRequest, type SyncResponse } from '../../src/server/rental/drive-sync.js';
 import { RentalStore } from '../../src/server/rental/store.js';
-import { BLUE, metadata, RED } from './helpers.js';
+import { BLUE, metadata, RED, variant } from './helpers.js';
 
 // The Apps Script (deploy/unified/gas/sync_rental_to_drive.gs) run as written, against stand-ins for
 // DriveApp, SpreadsheetApp and the other Apps Script services. Its requests go to the app's sync
@@ -253,7 +253,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function lend(code: string, borrower: string, photos = [RED, BLUE]) {
+function lend(code: string, borrower: string, photos: Buffer[] = [RED, BLUE]) {
   return store.submit(metadata({ item_code: code, borrower, ...(photos.length < 2 ? { photo_skip: true } : {}) }), photos, STAFF);
 }
 
@@ -315,6 +315,14 @@ describe('the Apps Script', () => {
       expect(written.frozen).toBe(1);
     }
     expect(ss.getSheetByName('操作履歴')!.rows().slice(1).map((r) => r[10])).toEqual(['保存済み', '保存済み']);
+  });
+
+  it('copies every photo of a loan with twenty, and leaves nothing waiting', () => {
+    const receipt = lend('IY-100123', '模擬店A', Array.from({ length: 20 }, (_, i) => variant(`photo ${i}`)));
+    script.run();
+    expect(root().all().filter((f) => f.mime === 'image/jpeg')).toHaveLength(20);
+    expect(store.operation(receipt.operation_id)).toMatchObject({ status: 'complete', drive_synced_count: 20 });
+    expect(store.driveSyncStatus()).toMatchObject({ waiting: 0, errors: 0 });
   });
 
   it('creates nothing again on the next run, and only stamps an unchanged sheet', () => {

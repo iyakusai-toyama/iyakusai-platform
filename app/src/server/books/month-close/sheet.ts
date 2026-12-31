@@ -4,10 +4,11 @@ import { CashStore } from '../cash/store.js';
 import { addDays, budgetStatus, categoryTotals, periodMoney, surplus, type LedgerStore, type RevisionRow } from '../ledger/index.js';
 import type { BooksStore } from '../store.js';
 
-// The sheet of a closed month for the 役員会 (月の締め, 担当 D, 2026-12-12): 口座の残高・その月の収支・予算の残り・実査の結果
-// on one page. Every figure is counted by ledger/read.ts (数え方の定義); this file only picks them. It is made when
-// it is asked for, not kept: a closed month's days cannot change (締めの日), so its figures stay the same, except the
-// year's budget (a line changed later shows its new amount) and the counts of cash kept later (see cashCounts).
+// The sheet of a month for the 役員会 (月の締め, 担当 D, 2026-12-12): 口座の残高・その月の収支・予算の残り・実査の結果 on one
+// page. Every figure is counted by ledger/read.ts (数え方の定義); this file only picks them. It is made when it is asked
+// for, not kept: a closed month's days cannot change (締めの日), so its figures stay the same, except the year's budget
+// (a line changed later shows its new amount) and the counts of cash kept later (see cashCounts). Before its close the
+// sheet is `provisional`: the same figures as they are now, and the screen and the paper say so.
 
 export interface SheetDeps {
   store: BooksStore;
@@ -24,7 +25,7 @@ export interface SheetDeps {
  */
 export function closingRevision(ledger: LedgerStore, to: string): RevisionRow | null {
   const through = (v: Record<string, unknown> | null) => (v && typeof v.closedThrough === 'string' ? v.closedThrough : null);
-  for (const r of ledger.revisions('closed', 'ledger', 200)) {
+  for (const r of ledger.revisions('closed', 'ledger')) {
     const after = through(r.after);
     const before = through(r.before);
     if (after !== null && after >= to && (before === null || before < to)) return r;
@@ -42,8 +43,8 @@ function cashCounts(d: SheetDeps, from: string, to: string): MonthCloseCashCount
   const accounts = new Map(d.store.accounts().map((a) => [a.id, a]));
   const ids = cash.cashAccountIds().filter((id) => accounts.get(id)?.active === 1);
   if (ids.length === 0) return null;
-  const inMonth = cash.countsBetween(from, to, 10_000);
-  const after = to < d.today ? cash.countsBetween(addDays(to, 1), d.today, 10_000).reverse() : [];
+  const inMonth = cash.countsBetween(from, to);
+  const after = to < d.today ? cash.countsBetween(addDays(to, 1), d.today).reverse() : [];
   return ids.map((id) => {
     const title = accountTitle(accounts.get(id)!);
     const c = inMonth.find((x) => x.accountId === id) ?? after.find((x) => x.accountId === id);
@@ -63,12 +64,15 @@ function cashCounts(d: SheetDeps, from: string, to: string): MonthCloseCashCount
   });
 }
 
-export function monthSheet(d: SheetDeps, month: string, closedThrough: string): MonthCloseSheet {
+export function monthSheet(d: SheetDeps, month: string): MonthCloseSheet {
   const { ledger } = d;
   const { from, to } = monthRange(month);
+  const closedThrough = ledger.closedThrough();
+  const provisional = closedThrough === null || to > closedThrough;
   const fiscalYear = ledger.yearOf(to);
   const fiscal = fiscalRange(fiscalYear, ledger.startMonth());
-  const closing = closingRevision(ledger, to);
+  // A close taken back since is not this month's.
+  const closing = provisional ? null : closingRevision(ledger, to);
   const range = { from, through: to };
   const totals = surplus(ledger, fiscalYear, range);
   return {
@@ -80,6 +84,8 @@ export function monthSheet(d: SheetDeps, month: string, closedThrough: string): 
     fiscalFrom: fiscal.from,
     fiscalTo: fiscal.to,
     closedThrough,
+    provisional,
+    ended: d.today > to,
     closedAt: closing?.at ?? null,
     closedByName: closing ? d.nameOf(closing.actorId) : null,
     reason: closing?.reason ?? '',

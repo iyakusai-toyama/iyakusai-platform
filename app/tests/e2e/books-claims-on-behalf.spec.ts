@@ -2,8 +2,8 @@ import type { APIRequestContext } from '@playwright/test';
 import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 証憑から立替精算を記帳する (2026-12-19): 編集担当C puts in a receipt handed over by 閲覧担当B, records it as 閲覧担当B's
-// claim from 証憑 (立替として登録), and is told another member approves it; 閲覧担当B sees it among their own claims,
-// recorded for them, without the buttons to change it. Synthetic names and amounts only.
+// claim from 証憑 (立替として登録), and is told another member approves it; until then 閲覧担当B and 会計課 both change it,
+// and the history says what (2026-12-31). Synthetic names and amounts only.
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const RUN = Date.now().toString(36);
@@ -61,15 +61,77 @@ test('立替として登録: a receipt handed over becomes the member’s claim,
   await expect(page.getByTestId('claim-approve')).toHaveCount(0);
   await expect(page.getByTestId('claim-pane')).toContainText(`IMG_${RUN}_handed.png`);
 
-  // The member sees it among their own claims, without the buttons to change it.
+  // Whoever recorded it corrects it there, without taking it back: the form says whose it is.
+  await page.getByTestId('claim-edit').click();
+  const edit = page.getByTestId('claim-form');
+  await expect(edit.getByRole('heading', { level: 2 })).toHaveText(/（閲覧担当Bさん） を編集$/);
+  await expect(edit.getByTestId('claim-payee')).toHaveValue('合成文具店');
+  await edit.getByTestId('claim-payee').fill('合成ホームセンター');
+  await edit.getByRole('button', { name: '変更を保存' }).click();
+  await expect(page.getByTestId('claims-notice')).toContainText('（閲覧担当Bさん）を変更しました。');
+  await expect(page.getByTestId('claim-pane')).toContainText('払った先：合成文具店 → 合成ホームセンター');
+
+  // The member sees it among their own claims, and changes it too.
   await loginAs(page, 'u-viewer-b');
   await openTab(page, 'books');
   await openBooksSection(page, 'claims');
   const mine = page.getByRole('button', { name: new RegExp(`e2e ${RUN} 手渡しのレシート`) });
   await mine.click();
-  await expect(page.getByTestId('claim-recorded-note')).toBeVisible();
-  await expect(page.getByRole('button', { name: '編集' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '取り下げる…' })).toHaveCount(0);
+  await expect(page.getByTestId('claim-recorded-note')).toContainText('承認されるまでは下の［編集］で変更できます');
+  await expect(page.getByTestId('claim-withdraw')).toBeVisible();
+  await page.getByTestId('claim-edit').click();
+  await page.getByTestId('claim-amount').fill(String(AMOUNT + 10));
+  await page.getByTestId('claim-submit').click();
+  await expect(page.getByTestId('claims-notice')).toContainText('を変更しました。会計課が確認すると「返金待ち」になります。');
+  await expect(page.getByTestId('claim-pane')).toContainText(`金額：${AMOUNT.toLocaleString('ja-JP')}円 → ${(AMOUNT + 10).toLocaleString('ja-JP')}円`);
+
+  // Approved, the claim is no longer changed, and its member still adds a receipt, which 会計課 sees marked.
+  const other = await as(playwright, baseURL!, 'u-viewer-b');
+  const claim = ((await (await other.get('/api/books/claims')).json()).mine as { id: string; version: number; purpose: string }[]).find((c) => c.purpose === `e2e ${RUN} 手渡しのレシート`)!;
+  expect((await admin.put('/api/payments/admin/access', { data: { expectedRevision: (await (await admin.get('/api/payments/admin/access')).json()).revision, userId: 'u-editor-a', permission: 'accounting.confirm', on: true } })).ok()).toBe(true);
+  const approver = await as(playwright, baseURL!, 'u-editor-a');
+  const accounts = (await (await approver.get('/api/books/settings')).json()).accounts as { id: string; name: string }[];
+  const approved = await approver.post(`/api/books/claims/${claim.id}/approve`, { data: { expectedVersion: claim.version, accountId: accounts.find((a) => a.name === '消耗品費')!.id } });
+  expect(approved.ok(), await approved.text()).toBe(true);
+  await page.reload();
+  await openBooksSection(page, 'claims');
+  await page.getByRole('button', { name: /^自分の申請/ }).click();
+  await mine.click();
+  await expect(page.getByTestId('claim-edit')).toHaveCount(0);
+  await page.getByTestId('claim-pane').locator('input[type=file]').setInputFiles([
+    { name: 'unreadable.png', mimeType: 'image/png', buffer: Buffer.from('A synthetic invalid PNG') },
+    { name: `IMG_${RUN}_later.png`, mimeType: 'image/png', buffer: PNG },
+  ]);
+  await expect(page.getByTestId('receipt-added-later')).toContainText('承認のあとに本人が追加');
+  await expect(page.getByTestId('claims-notice')).toContainText('unreadable.png');
+  await expect(page.getByRole('button', { name: `IMG_${RUN}_later.png を削除` })).toHaveCount(0);
+
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims');
+  await page.getByRole('button', { name: /^返金待ち/ }).click();
+  await expect(page.locator('li', { hasText: `e2e ${RUN} 手渡しのレシート` }).getByTestId('claim-row-added-later')).toHaveText('承認のあとに領収書 1 枚追加');
+});
+
+test('one’s own receipt is recorded there too, as one’s own claim (2026-12-31)', async ({ page }) => {
+  const purpose = `e2e ${RUN} 自分の立替`;
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims');
+  await page.getByTestId('claim-onbehalf').click();
+  const form = page.getByTestId('claim-onbehalf-form');
+  await form.getByTestId('claim-onbehalf-spot-check').check();
+  await form.getByTestId('claim-onbehalf-claimant').selectOption('u-editor-c');
+  await expect(form.getByTestId('claim-onbehalf-own')).toContainText('ご自身の申請として登録します');
+  await expect(form.getByTestId('claim-onbehalf-spot-check')).not.toBeChecked();
+  await expect(form.getByTestId('claim-onbehalf-spot-check')).toBeDisabled();
+  await form.getByTestId('claim-onbehalf-amount').fill('640');
+  await form.getByTestId('claim-onbehalf-payee').fill('合成商店');
+  await form.getByTestId('claim-onbehalf-purpose').fill(purpose);
+  await form.getByTestId('claim-onbehalf-submit').click();
+  await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).toHaveText(purpose);
+  await expect(page.getByTestId('claim-recorded-by')).toHaveCount(0);
+  await expect(page.getByTestId('claim-approve')).toHaveCount(0);
 });
 
 test('その場で返金した: recorded and paid back at once, then approved by another accountant', async ({ page, playwright, baseURL }) => {
@@ -89,7 +151,7 @@ test('その場で返金した: recorded and paid back at once, then approved by
   await form.getByTestId('claim-onbehalf-amount').fill('1200');
   await form.getByTestId('claim-onbehalf-purpose').fill(purpose);
   await form.getByTestId('claim-onbehalf-spot-check').check();
-  await expect(form.getByTestId('claim-onbehalf-spot-note')).toContainText('承認されるまで、その月は締められません');
+  await expect(form.getByTestId('claim-onbehalf-spot-note')).toContainText('承認されるまで、月次締めの「確認待ちの立替」に残りとして出ます');
   // The 科目 is required for it.
   await form.getByTestId('claim-onbehalf-submit').click();
   await expect(form.getByRole('alert')).toContainText('科目を選んでください');

@@ -282,13 +282,13 @@ export class ConnectStore {
   }
 
   /** The author's new version of a returned batch: its messages and files are written anew. False: changed meanwhile. */
-  replace(id: string, version: number, next: { state: BatchState; approval: boolean }, content: BatchContent, items: readonly NewItem[], files: readonly NewFile[], history: readonly NewHistory[], now: string): boolean {
+  replace(id: string, version: number, next: { state: BatchState; boxId: string; approval: boolean }, content: BatchContent, items: readonly NewItem[], files: readonly NewFile[], history: readonly NewHistory[], now: string): boolean {
     return this.tx(() => {
       const done = this.db
         .prepare(
-          "UPDATE batches SET state=?, approval=?, version=version+1, source=?, columns_json=?, subject=?, body=?, options_json=?, skipped_json=?, note=?, submit_token=?, comment=NULL, decided_by=NULL, reason=NULL, next_at=NULL, updated_at=? WHERE id=? AND version=? AND state='returned'",
+          "UPDATE batches SET state=?, box_id=?, approval=?, version=version+1, source=?, columns_json=?, subject=?, body=?, options_json=?, skipped_json=?, note=?, submit_token=?, comment=NULL, decided_by=NULL, reason=NULL, next_at=NULL, updated_at=? WHERE id=? AND version=? AND state='returned'",
         )
-        .run(next.state, next.approval ? 1 : 0, content.source, JSON.stringify(content.columns), content.subject, content.body, JSON.stringify(content.options), JSON.stringify(content.skipped), content.note, content.submitToken, now, id, version).changes;
+        .run(next.state, next.boxId, next.approval ? 1 : 0, content.source, JSON.stringify(content.columns), content.subject, content.body, JSON.stringify(content.options), JSON.stringify(content.skipped), content.note, content.submitToken, now, id, version).changes;
       if (Number(done) === 0) return false;
       this.db.prepare('DELETE FROM batch_items WHERE batch_id=?').run(id);
       this.db.prepare('DELETE FROM batch_files WHERE batch_id=?').run(id);

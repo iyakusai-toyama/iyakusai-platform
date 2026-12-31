@@ -5,10 +5,12 @@ import {
   DAYOF_POLL_MS,
   dayOfPeriodDay,
   dayofEditDrift,
+  dayofLengthProblem,
   dayofPollDelay,
   diffDayOfPosts,
   findDayOfPost,
   isDayOfActive,
+  isLongDayOfText,
   jstDayStartIso,
   periodProblem,
   sortDayOfPosts,
@@ -48,7 +50,7 @@ describe('the period (Japan time, both ends included)', () => {
     expect(dayOfPeriodDay('2026-11-7', period)).toBeNull();
   });
 
-  it('accepts both ends or neither, a real day, in order, at most 14 days', () => {
+  it('accepts both ends or neither, a real day, in order, for as many days as needed', () => {
     expect(periodProblem(null, null)).toBeNull();
     expect(periodProblem('2026-11-07', '2026-11-07')).toBeNull();
     expect(periodProblem('2026-11-01', '2026-11-14')).toBeNull();
@@ -56,7 +58,21 @@ describe('the period (Japan time, both ends included)', () => {
     expect(periodProblem(null, '2026-11-07')).toMatch(/両方/);
     expect(periodProblem('2026-02-30', '2026-03-01')).toMatch(/実在/);
     expect(periodProblem('2026-11-08', '2026-11-07')).toMatch(/後/);
-    expect(periodProblem('2026-11-01', '2026-11-15')).toMatch(/14 日/);
+    expect(periodProblem('2026-10-01', '2027-03-31')).toBeNull();
+    expect(dayOfPeriodDay('2026-11-15', { startDate: '2026-11-01', endDate: '2026-11-30' })).toEqual({ index: 15, total: 30 });
+  });
+});
+
+describe('long texts', () => {
+  it('are folded on the screens, and refused with their length only when they are far too long', () => {
+    expect(isLongDayOfText('あ'.repeat(300))).toBe(false);
+    expect(isLongDayOfText('あ'.repeat(301))).toBe(true);
+    expect(isLongDayOfText(Array(8).fill('行').join('\n'))).toBe(false);
+    expect(isLongDayOfText(Array(9).fill('行').join('\n'))).toBe(true);
+    expect(dayofLengthProblem('body', 'あ'.repeat(10_000))).toBeNull();
+    expect(dayofLengthProblem('body', 'あ'.repeat(10_001))).toBe('本文は 10,000 字までです（いま 10,001 字）。');
+    expect(dayofLengthProblem('place', 'あ'.repeat(1_001))).toMatch(/^場所は 1,000 字まで/);
+    expect(dayofLengthProblem('rules', 'あ'.repeat(10_001))).toMatch(/^決め方の文は/);
   });
 });
 
@@ -140,6 +156,7 @@ describe('a notice that moves on while it is being corrected', () => {
     authorName: '合成 本部',
     updatedAt: '2026-11-07T01:00:00.000Z',
     edited: false,
+    editedByName: null,
     resolvedAt: null,
     resolvedByName: null,
     version: 1,

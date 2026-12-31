@@ -1,4 +1,4 @@
-import { MAIL_APPROVAL_NOTE_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from './mailbox.js';
+import { MAIL_ATTACHMENTS_MAX } from './mailbox.js';
 
 // Drafts of mail (2026-12-04): what a person was writing in the compose window, kept on the server so it is there
 // again on another device, after a reload, or after the window was closed. Only the person who wrote it reads it.
@@ -7,14 +7,17 @@ import { MAIL_APPROVAL_NOTE_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from './mailb
 // clientToken is the send token of the mail (MailSender never sends a token twice), kept so a mail whose send was
 // not answered cannot go twice when it is sent again from its draft.
 
-export const MAIL_DRAFTS_MAX = 100;
+// The sizes a saved draft may have. They are above what a mail may have (mailbox.ts), so that text too long to send is
+// still kept while its author shortens it.
 /** One recipients field (宛先・CC・BCC・返信先) as typed. */
-export const MAIL_DRAFT_RECIPIENTS_MAX = 20_000;
-export const MAIL_DRAFT_ATTACHMENT_NAMES_MAX = 10;
+export const MAIL_DRAFT_RECIPIENTS_MAX = 50_000;
+export const MAIL_DRAFT_SUBJECT_MAX = 10_000;
+export const MAIL_DRAFT_BODY_MAX = 200_000;
+export const MAIL_DRAFT_NOTE_MAX = 50_000;
+export const MAIL_DRAFT_ATTACHMENT_NAMES_MAX = MAIL_ATTACHMENTS_MAX * 2;
 export const MAIL_DRAFT_ID_PATTERN = /^md_[0-9a-f]{16}$/;
 /** The same shape the send and the approval routes take. */
 export const MAIL_DRAFT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
-export { MAIL_APPROVAL_NOTE_MAX as MAIL_DRAFT_NOTE_MAX, MAIL_BODY_MAX as MAIL_DRAFT_BODY_MAX, MAIL_SUBJECT_MAX as MAIL_DRAFT_SUBJECT_MAX };
 
 export interface MailDraftContent {
   /** The From mailbox chosen when it was saved. */
@@ -79,7 +82,6 @@ export interface MailDraftSummary {
 
 export interface MailDraftsResponse {
   drafts: MailDraftSummary[];
-  max: number;
 }
 
 /** POST /api/mail/drafts (a new draft) and PUT /api/mail/drafts/:id (expectedVersion: the version the screen saved last). */

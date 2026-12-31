@@ -22,7 +22,7 @@ export function Notes({ basePath, notes, canEdit, onAdded, heading = HEADING, de
       return;
     }
     if (text.length > LIMITS.noteMaxLength) {
-      setError({ text: `メモは ${LIMITS.noteMaxLength} 文字以内で入力してください。`, retryable: false });
+      setError({ text: `メモは ${LIMITS.noteMaxLength.toLocaleString('ja-JP')} 文字以内で入力してください。`, retryable: false });
       return;
     }
     setSaving(true);
@@ -61,7 +61,7 @@ export function Notes({ basePath, notes, canEdit, onAdded, heading = HEADING, de
         <form onSubmit={(e) => void submit(e)} aria-label="内部メモの追加">
           <textarea aria-label="内部メモ" value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder="内部メモを入力" />
           <span className={`counter ${body.trim().length > LIMITS.noteMaxLength ? 'over' : ''}`}>
-            {body.trim().length} / {LIMITS.noteMaxLength}
+            {body.trim().length.toLocaleString('ja-JP')} / {LIMITS.noteMaxLength.toLocaleString('ja-JP')}
           </span>
           {error && (
             <div className="status error" role="alert">

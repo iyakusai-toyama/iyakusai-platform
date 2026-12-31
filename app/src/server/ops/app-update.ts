@@ -241,10 +241,11 @@ export function blockedReason(s: Snapshot, now: number, sent: { id: string; at: 
 
 /**
  * Why 今すぐ確かめる (§13) may not be pressed now, or null. It asks the host to check main again now, not at its next
- * hourly check: nothing of the app changes, so no password is asked; it is kept to once a minute (GitHub answers a
- * host without a key 60 times an hour, and the host skips a check this soon after the last one anyway).
+ * hourly check: nothing of the app changes, so no password is asked. The minute after a check is the host's own: its
+ * tool does not look at main again before (GitHub answers a host without a key 60 times an hour), so a request written
+ * then would only be thrown away. How soon after the last press does not matter (2026-12-31; once a minute before).
  */
-export function refreshBlockedReason(s: Snapshot, now: number, sent: number | null): string | null {
+export function refreshBlockedReason(s: Snapshot, now: number): string | null {
   if (!s.installed) return 'この機能はまだ置かれていません（サーバーに更新の道具が入っていません）。';
   if (s.available.state !== 'ok') return '新しい版の一覧がまだ無いか読めないため、今は確かめる依頼をできません。';
   const a = s.available.value;
@@ -253,8 +254,7 @@ export function refreshBlockedReason(s: Snapshot, now: number, sent: number | nu
   if (s.request.state !== 'missing' || (s.status.state === 'ok' && isActiveAppUpdatePhase(s.status.value.phase))) {
     return '更新の依頼が進んでいます。終わるとサーバーの道具が確かめ直します。';
   }
-  if (sent !== null && now - sent < APP_UPDATE_LIMITS.refreshGapMs) return '確かめる依頼は 1 分に 1 回までです。';
-  if (now - Date.parse(a.checkedAt) < APP_UPDATE_LIMITS.refreshGapMs) return '今確かめたばかりです。1 分たってから押せます。';
+  if (now - Date.parse(a.checkedAt) < APP_UPDATE_LIMITS.refreshGapMs) return '今確かめたばかりです。1 分たつと、また押せます。';
   return null;
 }
 
@@ -307,8 +307,6 @@ export class AppUpdateService {
   private readonly onStatus: AppUpdateServiceOptions['onStatus'];
   /** The last request this process wrote (the gap between requests, and the host's taking it). */
   private sent: { id: string; at: number } | null = null;
-  /** When this process last wrote refresh.json (the gap between them). */
-  private refreshSent: number | null = null;
   /** The last request this process withdrew (another screen that is following it is told so for a while). */
   private withdrawn: { id: string; at: number } | null = null;
 
@@ -337,7 +335,7 @@ export class AppUpdateService {
 
   private respond(s: Snapshot, now: number): AppUpdateResponse {
     const blocked = blockedReason(s, now, this.sent);
-    const refreshBlocked = refreshBlockedReason(s, now, this.refreshSent);
+    const refreshBlocked = refreshBlockedReason(s, now);
     const cancelBlocked = cancelBlockedReason(s);
     return {
       readAt: new Date(now).toISOString(),
@@ -408,7 +406,7 @@ export class AppUpdateService {
   refresh(by: { userId: string; name: string }): AppUpdateResponse {
     const now = this.now();
     const s = this.snapshot();
-    const blocked = refreshBlockedReason(s, now, this.refreshSent);
+    const blocked = refreshBlockedReason(s, now);
     if (blocked) throw new DomainError('conflict', blocked);
     const body: AppUpdateRefreshFile = { version: 1, requestedAt: new Date(now).toISOString(), requestedBy: by };
     try {
@@ -416,7 +414,6 @@ export class AppUpdateService {
     } catch {
       throw new HttpError(503, { error: 'unavailable', message: '確かめる依頼のファイルを書けませんでした。サーバーの更新の置き場（権限）を確認してください。' });
     }
-    this.refreshSent = now;
     return this.respond(this.snapshot(), now);
   }
 

@@ -21,12 +21,10 @@ export const STATEMENT_LIMITS = {
   rows: PAYMENT_LIMITS.statementRows,
   /** Lines one list answers with (AI の案): more are cut, newest kept, and `truncated` says so. */
   shown: 2000,
-  /** Lines set aside or put back in one action (AI の案). */
-  bulk: 200,
-  note: 200,
+  /** Lines dealt with in one action (登録・結び付け・対象外): a whole import, more than one list shows. */
+  bulk: PAYMENT_LIMITS.statementRows,
+  note: 2000,
   label: 100,
-  /** Imports the overview lists (newest first). */
-  imports: 50,
 } as const;
 
 export const STATEMENT_LINE_ID = /^sl_[0-9a-f]{16}$/;
@@ -370,12 +368,6 @@ export const STATEMENT_CANDIDATE_LIMITS = {
   fileboxes: 3,
   /** Earlier lines of the same 摘要 looked at for 前例 (newest first). */
   precedentLines: 30,
-  /** Open lines one candidates answer covers (oldest first). */
-  lines: 200,
-  /** Lines registered together (まとめて登録). */
-  register: 50,
-  /** Lines matched together (まとめて照合, A-2b). */
-  matchBulk: 200,
   /** 請求の入金・立替の返金 offered a line (A-2b). */
   invoices: 3,
   claims: 3,
@@ -387,8 +379,6 @@ export const STATEMENT_CANDIDATE_LIMITS = {
    */
   plannedDays: 45,
   planned: 3,
-  /** Approved claims looked at for a 総合振込 line adding up to it (the oldest first). */
-  claimsForSum: 50,
   /**
    * 入金確認's confirmed deposits not in the books, offered to a line of another day (K4, 2026-12-20): the same amount,
    * within these days of the line, the payer's name at least this close (shared/payments.ts nameSimilarity: 0.9 when one
@@ -401,8 +391,8 @@ export const STATEMENT_CANDIDATE_LIMITS = {
 
 /**
  * A payment with less than its invoice (不足を認めて確定) whose difference may be booked as the bank's fee (N11,
- * 2026-12-20): at most this much (the banks' fees, shared/payments.ts TRANSFER_FEE_MAX), and the 科目 it goes to. A larger
- * shortfall is a discount or money not paid: the 収入 stays what came in.
+ * 2026-12-20) goes to this 科目. The screens choose it by themselves only when the difference is of a bank fee's size
+ * (shared/payments.ts feeSized); a larger one may be a discount or money not paid, so the person decides.
  */
 export const STATEMENT_FEE_ACCOUNT_NAME = '支払手数料';
 
@@ -567,8 +557,6 @@ export interface StatementLineCandidates {
 export interface StatementCandidatesResponse {
   accountId: string;
   lines: StatementLineCandidates[];
-  /** More open lines than STATEMENT_CANDIDATE_LIMITS.lines: the newest are left for the next call. */
-  truncated: boolean;
 }
 
 /** One line of POST /api/books/ledger/statements/register: the values the person checked. */
@@ -608,8 +596,8 @@ export type StatementRuleMatch = (typeof STATEMENT_RULE_MATCHES)[number];
 /** How the 摘要 matches the rule's words (the screen reads「摘要が「…」と同じ」). Stronger first (AI の案). */
 export const STATEMENT_RULE_MATCH_LABELS: Record<StatementRuleMatch, string> = { equals: 'と同じ', prefix: 'で始まる', contains: 'を含む' };
 
-/** AI の案: the lengths, how many rules (not removed) there may be, and how many of them a line is offered. */
-export const STATEMENT_RULE_LIMITS = { name: 60, note: 200, text: PAYMENT_LIMITS.statementCell, rules: 200, suggestions: 3 } as const;
+/** AI の案: the lengths, and how many of the rules a line is offered. */
+export const STATEMENT_RULE_LIMITS = { name: PAYMENT_LIMITS.statementCell, note: 2000, text: PAYMENT_LIMITS.statementCell, suggestions: 3 } as const;
 export const STATEMENT_RULE_ID = /^sr_[0-9a-f]{16}$/;
 
 /**

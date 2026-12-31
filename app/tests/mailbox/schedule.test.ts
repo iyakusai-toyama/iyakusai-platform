@@ -250,7 +250,7 @@ describe('the words to the reviewers with a request', () => {
   it('shows them to the reviewers, keeps them in the history, and the notice says they are there without them', async () => {
     const { chair, member } = await people();
     actors.set(chair.id, 'discord-1000000000000000001').set(member.id, 'discord-1000000000000000002');
-    const note = `昨年と同じ相手先です。${'あ'.repeat(900)}`;
+    const note = `昨年と同じ相手先です。${'あ'.repeat(9_000)}`;
     const asked = await submit(member.cookie, { note: `  ${note}\n` });
     expect(asked.status).toBe(201);
     const seen = await read(chair.cookie, asked.json.id);
@@ -668,6 +668,17 @@ describe('mail that needs no approval', () => {
     const other = (await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(m) })).json.requestId as string;
     await act(member.cookie, other, 'unschedule', { expectedVersion: 1 });
     expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(m) })).status).toBe(409);
+  });
+
+  it('goes to BCC only with the From address in To, shown to its author before it is sent', async () => {
+    const { member } = await sender();
+    const id = (await send(member.cookie, { sendAt: inMs(HOUR), to: [], bcc: [OUTSIDE] })).json.requestId as string;
+    const kept = await read(member.cookie, id);
+    expect(kept.message.to).toHaveLength(1);
+    expect(kept.message).toMatchObject({ to: [expect.stringMatching(/^sponsor/)], bcc: [OUTSIDE] });
+    ctx.clock.now += HOUR;
+    await eventually(() => expect(stateOf(id)).toBe('sent'));
+    expect(sent[0]!.to).toEqual(expect.arrayContaining([kept.message.to[0], OUTSIDE]));
   });
 
   it('shows the last time it was scheduled for when its author cancels it', async () => {

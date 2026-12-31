@@ -9,7 +9,7 @@ import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
 import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
 import { canPickInvoice, claimCandidates, invoiceCandidates, itemCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
-import { lineStatuses } from './state.js';
+import { lineStatuses, type LineStatus } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
 // The candidates of an open statement line (口座：明細から記帳 A-2a), strongest first (AI の案), each with the tag (札) of
@@ -68,9 +68,23 @@ export interface CandidateSources {
   /** The keys of each account's lines, and its lines by day, 摘要 and amount (read when first asked). */
   keysOf: (accountId: string) => ReadonlySet<string>;
   looseOf: (accountId: string) => ReadonlyMap<string, StatementLineRow[]>;
+  /**
+   * The rest a line looks through, also read once when first asked: every open line is answered (no cut of the list),
+   * and reading these again for each of 2,000 lines held the server for 15 seconds.
+   */
+  txsOf: (accountId: string) => AccountTxs;
+  linkOf: (txId: string) => ReturnType<LedgerStore['liveLinkOfTx']>;
+  /** The latest lines of a 摘要 and way, newest first, each with its state (where 前例 are looked for). */
+  earlierOf: (line: Pick<StatementLineRow, 'id' | 'description' | 'direction'>) => { row: StatementLineRow; status: LineStatus }[];
 }
 
-export function candidateSources(ctx: BooksRouteContext, statements: StatementsStore, userId: string): CandidateSources {
+/** An account's live transactions by their day (each day in the order put in), and its 支出 by their amount. */
+interface AccountTxs {
+  byDay: ReadonlyMap<string, Tx[]>;
+  expenses: ReadonlyMap<number, Tx[]>;
+}
+
+export function candidateSources(ctx: BooksRouteContext, ledger: LedgerStore, statements: StatementsStore, userId: string): CandidateSources {
   const deposits: CandidateSources['deposits'] = new Map();
   const apart: DepositToBookSource[] = [];
   const depositMoneyAccountId = ctx.store.setting<string | null>('depositMoneyAccountId', null);
@@ -100,11 +114,8 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
       if (!lineKeys.has(key)) apart.push(source);
     }
   }
-  const fileboxes = ctx.featureOn('filebox')
-    ? fileboxStore(ctx.store)
-        .list('open', 0, 2000)
-        .filter((f) => f.amount_yen !== null)
-    : [];
+  const files = fileboxStore(ctx.store);
+  const fileboxes = ctx.featureOn('filebox') ? files.list('open', 0, Math.max(1, files.counts().open)).filter((f) => f.amount_yen !== null) : [];
   const lines = new Map<string, StatementLineRow[]>();
   const linesOf = (accountId: string) => {
     let l = lines.get(accountId);
@@ -127,8 +138,47 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
     }
     return m;
   };
-  return { deposits, apart, depositMoneyAccountId, fileboxes, rules: new StatementRulesStore(ctx.store).list(), settle: settleSources(ctx, userId), keysOf, looseOf };
+  const accountTxs = new Map<string, AccountTxs>();
+  const txsOf = (accountId: string) => {
+    let a = accountTxs.get(accountId);
+    if (!a) {
+      const byDay = new Map<string, Tx[]>();
+      const expenses = new Map<number, Tx[]>();
+      for (const t of txList(ledger, { accountId })) {
+        pushTo(byDay, t.date, t);
+        if (t.kind === 'expense') pushTo(expenses, t.amountYen, t);
+      }
+      accountTxs.set(accountId, (a = { byDay, expenses }));
+    }
+    return a;
+  };
+  const links = new Map<string, ReturnType<LedgerStore['liveLinkOfTx']>>();
+  const linkOf = (txId: string) => {
+    let l = links.get(txId);
+    if (l === undefined) links.set(txId, (l = ledger.liveLinkOfTx(txId)));
+    return l;
+  };
+  let same: Map<string, StatementLineRow[]> | null = null;
+  const statuses = new Map<string, LineStatus>();
+  const earlierOf: CandidateSources['earlierOf'] = (line) => {
+    if (!same) {
+      same = new Map();
+      for (const l of statements.newestLines()) pushTo(same, descriptionKey(l), l);
+    }
+    const rows = (same.get(descriptionKey(line)) ?? []).slice(0, LIMITS.precedentLines + 1).filter((l) => l.id !== line.id).slice(0, LIMITS.precedentLines);
+    for (const [id, s] of lineStatuses(ledger, statements, rows.filter((l) => !statuses.has(l.id)))) statuses.set(id, s);
+    return rows.map((row) => ({ row, status: statuses.get(row.id)! }));
+  };
+  return { deposits, apart, depositMoneyAccountId, fileboxes, rules: new StatementRulesStore(ctx.store).list(), settle: settleSources(ctx, userId), keysOf, looseOf, txsOf, linkOf, earlierOf };
 }
+
+function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+const descriptionKey = (l: Pick<StatementLineRow, 'description' | 'direction'>) => `${l.direction}:${l.description}`;
 
 const dayDiff = (a: string, b: string) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 
@@ -201,8 +251,8 @@ export function plannedFits(ledger: LedgerStore, t: Tx, line: Pick<StatementLine
 }
 
 /** 支払予定 (K1): the transactions plannedFits takes, the nearest first. */
-function plannedCandidates(ledger: LedgerStore, line: StatementLineRow, txView: (t: Tx) => StatementCandidateTx): StatementCandidate[] {
-  return txList(ledger, { from: addDays(line.date, -LIMITS.plannedDays), to: addDays(line.date, LIMITS.plannedDays), accountId: line.accountId })
+function plannedCandidates(ledger: LedgerStore, sources: CandidateSources, line: StatementLineRow, txView: (t: Tx) => StatementCandidateTx): StatementCandidate[] {
+  return (sources.txsOf(line.accountId).expenses.get(line.amountYen) ?? [])
     .filter((t) => plannedFits(ledger, t, line))
     .sort((a, b) => dayDiff(a.date, line.date) - dayDiff(b.date, line.date) || a.number.localeCompare(b.number))
     .slice(0, LIMITS.planned)
@@ -252,7 +302,9 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
 
   // 照合: existing transactions moving the same money on this account within the days
   const signed = line.direction === 'in' ? line.amountYen : -line.amountYen;
-  const near = txList(ledger, { from: addDays(line.date, -LIMITS.txDays), to: addDays(line.date, LIMITS.txDays), accountId: line.accountId }).filter((t) => t.kind !== 'reclass');
+  const byDay = sources.txsOf(line.accountId).byDay;
+  const near: Tx[] = [];
+  for (let d = -LIMITS.txDays; d <= LIMITS.txDays; d += 1) near.push(...(byDay.get(addDays(line.date, d)) ?? []).filter((t) => t.kind !== 'reclass'));
   const single: StatementCandidate[] = [];
   const transfers: StatementCandidate[] = [];
   const notices: StatementCandidate[] = [];
@@ -260,7 +312,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   for (const t of near) {
     const flow = flowOn(t, line.accountId);
     if (flow === 0 || Math.sign(flow) !== Math.sign(signed)) continue;
-    const tied = ledger.liveLinkOfTx(t.id);
+    const tied = sources.linkOf(t.id);
     // N11: a 収入 入金から記帳 booked is compared by the money its tie says came in (the deposit's amount), not by its own
     // amount: booked with its 支払手数料 it is the invoice's amount (5,000 for 4,560 in). So a line of the deposit's amount
     // is noticed, and a line of the invoice's amount (another payer's 5,000) is not.
@@ -272,7 +324,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
       if (!tied) single.push({ kind: 'tx', source: 'match', txs: [txView(t)], dayDiff: diff, reasons: [diff === 0 ? '同じ日・同じ金額' : `${diff} 日違い・同じ金額`, `出どころ：${TX_SOURCE_LABELS[t.source]}`] });
       else if (t.kind === 'move' && tied.accountId !== null && tied.accountId !== line.accountId) {
         const other = titleOf(tied.accountId);
-        transfers.push({ kind: 'transfer', source: 'match', tx: txView(t), note: `口座の移動 ${t.number}（${other}の明細に結び付け済み）`.slice(0, 200), reasons: [`${other}の明細の行に結び付いた移動の、この口座の側`] });
+        transfers.push({ kind: 'transfer', source: 'match', tx: txView(t), note: `口座の移動 ${t.number}（${other}の明細に結び付け済み）`, reasons: [`${other}の明細の行に結び付いた移動の、この口座の側`] });
       } else if (t.kind === 'income' && tied.lineKind === 'payments_deposit' && !sources.keysOf(line.accountId).has(tied.lineKey)) {
         // The deposit's own day and 摘要: when they are this line's, it is the same bank line (one press marks it); when
         // another line of this account has them, that line is its counterpart and this one gets no notice.
@@ -323,7 +375,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
       apartOnes.length > 0 && c.kind === 'invoice' ? { ...c, onePress: false, reasons: [...c.reasons, '入金確認に、同じ金額で名前の近い確定済みの入金があります（上の候補）。別の請求の入金か確かめてください'] } : c,
     );
     out.push(...invoices, ...claimCandidates(sources.settle, line), ...itemCandidates(sources.settle, line));
-    out.push(...plannedCandidates(ledger, line, txView));
+    out.push(...plannedCandidates(ledger, sources, line, txView));
   }
   out.push(...transfers.slice(0, LIMITS.txs));
 
@@ -336,11 +388,8 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
 
   // 前例: the latest line of the same 摘要 and way registered from 口座 (a 科目 turned off since is not offered)
   const kind = line.direction === 'in' ? 'income' : 'expense';
-  const earlier = statements.sameDescription(line.description, line.direction, line.id, LIMITS.precedentLines);
-  const statuses = lineStatuses(ledger, statements, earlier);
   let moved: StatementDraft['move'] = null;
-  for (const e of earlier) {
-    const status = statuses.get(e.id)!;
+  for (const { status } of sources.earlierOf(line)) {
     if (!status.own || status.link?.txIds.length !== 1) continue;
     const t = ledger.tx(status.link.txIds[0]!);
     if (t && !t.voided && t.kind === 'move') {

@@ -55,6 +55,22 @@ describe('sending one message for each row', () => {
     expect((await h.call('GET', `/api/connect/batches/${done.id}`, { cookie: chair.cookie })).status).toBe(404);
   });
 
+  it('sends an attachment without a text, and reads on in the finished ones', async () => {
+    const payload = Buffer.from('--x\r\nContent-Disposition: form-data; name="accountId"\r\n\r\noa\r\n--x\r\nContent-Disposition: form-data; name="file"; filename="map.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n\r\n--x--\r\n');
+    const up = await h.call('POST', '/api/line/files', { cookie: member.cookie, raw: { payload, contentType: 'multipart/form-data; boundary=x' } });
+    expect(up.status).toBe(201);
+    expect((await create(member, request(['合成商店'], { body: ' ' }))).status).toBe(422);
+    const made = await create(member, request(['合成商店'], { body: ' ', fileIds: [up.json.id] }));
+    expect(made.json).toMatchObject({ count: 1, title: '（本文なし）' });
+    await h.until(member, made.json.id, 'done');
+    expect(h.pushes[0]!.text).toContain('https://app.example.invalid/');
+    await h.until(member, (await create(member, request(['合成薬局']))).json.id, 'done');
+    const list = async (done: number) => (await h.call('GET', `/api/connect/batches?kind=line&done=${done}`, { cookie: member.cookie })).json;
+    expect(await list(1)).toMatchObject({ done: [{ count: 1 }], doneMore: true });
+    const all = await list(2);
+    expect([all.done.length, all.doneMore]).toEqual([2, false]);
+  });
+
   it('answers the same form a second time with the batch it made', async () => {
     const body = request();
     const [a, b] = await Promise.all([create(member, body), create(member, body)]);

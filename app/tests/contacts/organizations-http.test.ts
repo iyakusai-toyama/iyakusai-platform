@@ -32,11 +32,11 @@ let mail: MailboxStore;
 let app: FastifyInstance;
 const sent: { envelope: SmtpEnvelope; raw: Buffer }[] = [];
 /** Test hook: may throw for one message to act as the mail server refusing or losing it. */
-let onSend: ((envelope: SmtpEnvelope) => void) | null = null;
+let onSend: ((envelope: SmtpEnvelope) => void | Promise<void>) | null = null;
 
 const recording: MailTransport = {
   async send(envelope, raw) {
-    onSend?.(envelope);
+    await onSend?.(envelope);
     sent.push({ envelope, raw });
   },
 };
@@ -359,13 +359,44 @@ describe('organizations: batch mail', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('shows a batch and sends it only to the member who made it', async () => {
-    const { member, withContact } = await setup2();
+  it('shows a draft to the member who made it only, and lets everyone who may send from its mailbox finish what was started', async () => {
+    const { chair, member, withContact } = await setup2();
     const other = await signIn(OTHER, '21000003');
+    const stranger = await signIn('1000000000000001050', '21000050');
+    await grantSend(chair.cookie, other.id);
     const draft = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody([withContact]) });
     expect((await call('GET', `/api/organizations/mail/batches/${draft.json.id}`, { cookie: other.cookie })).status).toBe(404);
     expect((await call('POST', `/api/organizations/mail/batches/${draft.json.id}/send`, { cookie: other.cookie, body: { includeFailed: false } })).status).toBe(404);
     expect(sent).toHaveLength(0);
+
+    // Its maker starts it, the mail server refuses the message, and the maker's send grant goes away.
+    onSend = () => {
+      throw new SmtpError('recipient', 550, 'no', '宛先が受け付けられませんでした。');
+    };
+    expect((await sendAll(member.cookie, draft.json.id)).json.batch).toMatchObject({ status: 'partial', createdByName: '合成 太郎', counts: { failed: 1 } });
+    onSend = null;
+    await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: member.id, mailboxId: 'sponsorship', send: false } });
+
+    // The other sender of the mailbox is offered it, with who made it, and sends the rest; nobody else sees it.
+    const offered = await call('GET', '/api/organizations/mail/batches', { cookie: other.cookie });
+    expect(offered.json.items).toEqual([expect.objectContaining({ id: draft.json.id, createdByName: '合成 太郎' })]);
+    expect((await call('GET', '/api/organizations/mail/batches', { cookie: stranger.cookie })).json.items).toEqual([]);
+    expect((await call('GET', `/api/organizations/mail/batches/${draft.json.id}`, { cookie: stranger.cookie })).status).toBe(404);
+    const done = await call('POST', `/api/organizations/mail/batches/${draft.json.id}/send`, { cookie: other.cookie, body: { includeFailed: true } });
+    expect(done.json.batch).toMatchObject({ status: 'done', counts: { sent: 1 } });
+    expect(sent).toHaveLength(1);
+    expect((await call('GET', '/api/organizations/mail/batches', { cookie: other.cookie })).json.items).toEqual([]);
+  });
+
+  it('takes a text and a template as long as an ordinary mail', async () => {
+    const { member, withContact } = await setup2();
+    const text = 'あ'.repeat(100_000);
+    const template = await call('POST', '/api/organizations/templates', { cookie: member.cookie, body: { name: '長い文面', subject: 'い'.repeat(300), body: text } });
+    expect(template.status).toBe(201);
+    const draft = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody([withContact], { subject: 'い'.repeat(300), body: text }) });
+    expect(draft.json).toMatchObject({ counts: { pending: 1, skipped: 0 } });
+    const long = await call('POST', '/api/organizations/templates', { cookie: member.cookie, body: { name: '長すぎる文面', subject: '件名', body: `${text}あ` } });
+    expect(long.status).toBe(422);
   });
 
   it('never sends a message twice: the same draft is answered from its first creation, and a sent message is not sent again', async () => {
@@ -558,6 +589,52 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     expect(sent.some((s) => s.envelope.to.includes('person5@partner.example'))).toBe(true);
   });
 
+  it('hands the rest to another sender when a request was held up for long: each message goes once and shows as sent', async () => {
+    const { chair, member, ids } = await linkedOrgs(3);
+    const other = await signIn(OTHER, '21000003');
+    await grantSend(chair.cookie, other.id);
+    const draft = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: draftBody(ids) });
+    let release!: () => void;
+    let reached!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    onSend = async (envelope) => {
+      if (!envelope.to.includes('person0@partner.example')) return;
+      reached();
+      await held;
+    };
+    const first = call('POST', `/api/organizations/mail/batches/${draft.json.id}/send`, { cookie: member.cookie, body: { includeFailed: false } });
+    await waiting;
+    // While it is being sent nobody else can go on with it; after ten minutes it counts as cut off.
+    const url = `/api/organizations/mail/batches/${draft.json.id}/send`;
+    expect((await call('POST', url, { cookie: other.cookie, body: { includeFailed: false } })).status).toBe(409);
+    ctx.clock.now += 11 * 60_000;
+    const second = await call('POST', url, { cookie: other.cookie, body: { includeFailed: false } });
+    expect(second.json.batch).toMatchObject({ status: 'done', counts: { unknown: 1, sent: 2 } });
+    release();
+    expect((await first).json.batch).toMatchObject({ status: 'done', counts: { sent: 3 } });
+    expect(sent.map((s) => s.envelope.to[0]).sort()).toEqual(['person0@partner.example', 'person1@partner.example', 'person2@partner.example']);
+  });
+
+  it('tells someone who goes on with another\'s batch where it stopped when their grant goes in the middle', async () => {
+    const { chair, member, ids } = await linkedOrgs(2);
+    const other = await signIn(OTHER, '21000003');
+    await grantSend(chair.cookie, other.id);
+    onSend = () => {
+      throw new SmtpError('recipient', 550, 'no', '宛先が受け付けられませんでした。');
+    };
+    const draft = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: draftBody(ids) });
+    expect((await sendAllOf(member.cookie, draft.json.id)).json.batch).toMatchObject({ status: 'partial', counts: { failed: 2 } });
+    onSend = async () => {
+      await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: other.id, mailboxId: 'sponsorship', send: false } });
+    };
+    const stopped = await call('POST', `/api/organizations/mail/batches/${draft.json.id}/send`, { cookie: other.cookie, body: { includeFailed: true } });
+    expect(stopped.status).toBe(200);
+    expect(stopped.json).toMatchObject({ stopped: true, batch: { status: 'partial', counts: { sent: 1, pending: 1 } } });
+    expect(stopped.json.batch.notice).toContain('送る権限がない');
+    expect((await call('GET', `/api/organizations/mail/batches/${draft.json.id}`, { cookie: other.cookie })).status).toBe(404);
+  });
+
   it('attaches the same files to every message of a draft; the files can be removed, and not changed once sending has begun', async () => {
     const { member, ids } = await linkedOrgs(2);
     const draft = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: draftBody(ids) });
@@ -565,12 +642,15 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     const added = await upload(member.cookie, batchId, [{ name: 'invoice.pdf', type: 'application/pdf', content: Buffer.from('%PDF-1.4 synthetic invoice') }]);
     expect(added.status).toBe(200);
     expect(added.json.attachments).toEqual([expect.objectContaining({ index: 0, filename: 'invoice.pdf' })]);
-    // Eleven files in all is more than the limit of ten.
-    const tooMany = await upload(member.cookie, batchId, Array.from({ length: 10 }, (_, i) => ({ name: `f${i}.txt`, type: 'text/plain', content: Buffer.from('x') })));
-    expect(tooMany.status).toBe(422);
-    const removed = await call('DELETE', `/api/organizations/mail/batches/${batchId}/attachments/0`, { cookie: member.cookie });
-    expect(removed.status).toBe(200);
-    expect(removed.json.attachments).toEqual([]);
+    // A long name keeps its ending, and more than ten files go with a mail too.
+    const many = await upload(member.cookie, batchId, Array.from({ length: 12 }, (_, i) => ({ name: i === 0 ? `${'f'.repeat(230)}.txt` : `f${i}.txt`, type: 'text/plain', content: Buffer.from('x') })));
+    expect(many.json.attachments).toHaveLength(13);
+    expect(many.json.attachments[1].filename).toBe(`${'f'.repeat(230)}.txt`);
+    for (let left = 13; left > 0; left -= 1) {
+      const removed = await call('DELETE', `/api/organizations/mail/batches/${batchId}/attachments/${left - 1}`, { cookie: member.cookie });
+      expect(removed.status).toBe(200);
+      expect(removed.json.attachments).toHaveLength(left - 1);
+    }
     await upload(member.cookie, batchId, [{ name: 'invoice.pdf', type: 'application/pdf', content: Buffer.from('%PDF-1.4 synthetic invoice') }]);
 
     const done = await sendAllOf(member.cookie, batchId);
@@ -623,7 +703,7 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     const meta = await call('GET', '/api/organizations/meta', { cookie: member.cookie });
     expect(meta.json.mail).toMatchObject({ enabled: true, readable: true });
     expect(meta.json.mail).not.toHaveProperty('bcc');
-    expect(meta.json.limits).toMatchObject({ attachments: 10 });
+    expect(meta.json.limits).toMatchObject({ attachments: 200, templateSubject: 300, templateBody: 100_000 });
     expect(meta.json.limits).not.toHaveProperty('batch');
     expect(JSON.stringify(meta.json)).not.toContain(ARCHIVE);
   });

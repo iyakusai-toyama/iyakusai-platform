@@ -21,7 +21,7 @@ import {
 import { DomainError, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { addDays, bookMode, LedgerRefused, LedgerStore, setClosedThrough } from '../ledger/index.js';
-import { blocking, monthChecks, type CloseCheckDeps } from './checks.js';
+import { leftOver, monthChecks, type CloseCheckDeps } from './checks.js';
 import { closingRevision, monthSheet } from './sheet.js';
 
 // 月の締め (第 3 弾 R8, 担当 D, 2026-12-12; 見直し_v1.md §5.3 (e)): /api/books/ledger/month-close. The checks, in this
@@ -36,19 +36,21 @@ import { closingRevision, monthSheet } from './sheet.js';
 //   month's: each counts what is dated up to its last day (checks.ts), so what is left of the months before it is in
 //   them too.
 // - Closing is setClosedThrough to the chosen month's last day (the same 締めの日, so the same record and the same
-//   refusals of writes on or before it), with a reason the server writes (the months, and the checks it could not
-//   make). The server counts the checks again inside the write: closed only when the month is over and nothing is left.
+//   refusals of writes on or before it), with a reason the server writes: the months, what was left (残りあり) and the
+//   checks it could not make. The server counts the checks again inside the write. The month must be over; what is left
+//   does not stop it (2026-12-31: a month that could not be closed for one receipt stayed open for good).
 // - Taking the last close back (解除) puts the 締めの日 back where that close found it (never further than now), with
-//   the person's reason: months closed at once open again at once. Only the last close, so they open in reverse order.
-// - A closed month's sheet for the 役員会 (sheet.ts) is counted when asked for.
+//   the person's reason if any: months closed at once open again at once. Only the last close, so they open in reverse
+//   order.
+// - A month's sheet for the 役員会 (sheet.ts) is counted when asked for, before its close too.
 
 const FEATURE = MONTH_CLOSE_FEATURE;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const month = z.string().regex(MONTH);
-/** The person's reason of a 解除, inside the 締めの日's reason (LEDGER_LIMITS.reason with the month's words). */
-const REOPEN_REASON = 150;
-/** The closed months whose sheet the screen offers. */
-const SHEET_MONTHS = 12;
+/** The person's reason of a 解除: the 締めの日's reason keeps it after the month's words. */
+const REOPEN_REASON = LEDGER_LIMITS.reason - 100;
+/** What was left of one item in a close's record that would be too long: the seven items then fit in it. */
+const LEFT_SHORT = 200;
 
 export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
@@ -111,7 +113,7 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
       closableFrom: addDays(to, 1),
       first: ledger.closedThrough() === null,
       checks,
-      ready: ended && blocking(checks).length === 0,
+      ready: ended,
     };
   };
 
@@ -152,32 +154,32 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
     return r && (before === null || before < through) ? before : addDays(monthRange(m).from, -1);
   };
 
-  /** The closed months whose sheet can be opened: up to a year back from the last whole month closed, not before the book. */
-  const closedMonths = (ledger: LedgerStore): { month: string; label: string }[] => {
+  const isClosed = (m: string, through: string | null) => through !== null && monthRange(m).to <= through;
+
+  /** The months whose sheet can be opened, newest first: today's (or the last one closed) back to the book's first. */
+  const sheetMonths = (ledger: LedgerStore): MonthCloseView['sheetMonths'] => {
     const through = ledger.closedThrough();
-    if (!through) return [];
-    const m = monthOf(through);
-    const lastWhole = monthRange(m).to === through ? m : nextMonth(m, -1);
     const start = bookStart(ledger);
-    const out: { month: string; label: string }[] = [];
-    for (let i = 0; i < SHEET_MONTHS; i += 1) {
-      const x = nextMonth(lastWhole, -i);
-      if (start && monthRange(x).to < start) break;
-      out.push({ month: x, label: monthLabel(x) });
-    }
-    return out;
+    const now = monthOf(ctx.today());
+    const last = through && monthOf(through) > now ? monthOf(through) : now;
+    if (!start) return [];
+    return monthsBetween(monthOf(start), last)
+      .reverse()
+      .map((m) => ({ month: m, label: monthLabel(m), closed: isClosed(m, through) }));
   };
 
   /** The screen: the close up to the month asked for (one of the choices), else up to the one offered. */
   const view = (ledger: LedgerStore, user: User, asked: string | null = null): MonthCloseView => {
     const p = plan(ledger);
     const m = asked !== null && p.choices.includes(asked) ? asked : p.offered;
+    const reports = sheetMonths(ledger);
     return {
       today: ctx.today(),
       closedThrough: ledger.closedThrough(),
       target: target(ledger, p.first, m),
       last: last(ledger),
-      closedMonths: closedMonths(ledger),
+      closedMonths: reports.filter(({ closed }) => closed).map(({ month, label }) => ({ month, label })),
+      sheetMonths: reports,
       choices: p.choices.map((x) => ({ month: x, label: monthLabel(x) })),
       defaultMonth: p.offered,
       canEdit: ctx.can(user, 'accounting.confirm'),
@@ -185,13 +187,22 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
   };
 
   /**
-   * The reason the 締めの日 keeps for a close: the months, and the checks left to the person (手で確認: what the app
-   * cannot check, and what is left to 弥生, which does not stop it). A label is the item's name (2026-12-20); the target an older one carried (「 0」, then 「なし」) is left out all the same (AI の案).
+   * The reason the 締めの日 keeps for a close: the months, what was left (残りあり), and the checks for a person (手で確認).
+   * What was left is named account by account; with so many accounts that the record would not hold it, each item says
+   * where it was cut, so that a close is never refused for the length of its own record.
    */
   const closeReason = (t: MonthCloseTarget): string => {
-    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label.replace(/(なし| 0)(?=（|$)/, ''));
-    const text = `${t.rangeLabel}の締め（やること・月の締め）${unchecked.length > 0 ? `。手で確認の項目：${unchecked.join('・')}` : ''}`;
-    return text.slice(0, LEDGER_LIMITS.reason);
+    const full = closeWords(t, (left) => left);
+    return full.length <= LEDGER_LIMITS.reason ? full : closeWords(t, (left) => (left.length > LEFT_SHORT ? `${left.slice(0, LEFT_SHORT)}…（以下は省略）` : left));
+  };
+  const closeWords = (t: MonthCloseTarget, words: (left: string) => string): string => {
+    const left = leftOver(t.checks).map((c) => `${c.label}${c.left ? ` ${words(c.left)}` : ''}`);
+    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label);
+    return [
+      `${t.rangeLabel}の締め（やること・月の締め）`,
+      ...(left.length > 0 ? [`残ったまま締めた項目：${left.join('、')}`] : []),
+      ...(unchecked.length > 0 ? [`手で確認の項目：${unchecked.join('・')}`] : []),
+    ].join('。');
   };
 
   app.get('/api/books/ledger/month-close', async (request): Promise<MonthCloseView> => {
@@ -213,8 +224,6 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
         if (body.month < p.first) throw new DomainError('conflict', `${monthLabel(body.month)}はもう締めています。締められるのは${monthLabel(p.first)}からです。再読み込みしてください。`);
         const t = target(ledger, p.first, body.month);
         if (!t.ended) throw new DomainError('validation', `${t.label}はまだ終わっていません。${t.closableFrom} から締められます。`);
-        const left = blocking(t.checks);
-        if (left.length > 0) throw new DomainError('conflict', `「${left.map((c) => c.label).join('」「')}」が済んでいないため、${t.rangeLabel}は締められません。`);
         setClosedThrough(ledger, t.to, closeReason(t), { actor: user.id, now: deps.clock() });
       }),
     );
@@ -224,9 +233,8 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
 
   app.post('/api/books/ledger/month-close/reopen', async (request): Promise<MonthCloseView> => {
     const { user, ledger } = open(request, 'editor');
-    const body = deps.parse(z.strictObject({ month, expected: day.nullable(), reason: z.string().max(REOPEN_REASON * 2) }), request.body);
+    const body = deps.parse(z.strictObject({ month, expected: day.nullable(), reason: z.string().max(LEDGER_LIMITS.reason * 2).optional() }), request.body);
     const why = ctx.checked(() => oneLine(body.reason, REOPEN_REASON, '理由', 'reason'));
-    if (!why) throw new DomainError('validation', '解除する理由を書いてください（締めの日の変更の記録に残ります）。', { field: 'reason' });
     ctx.checked(() =>
       ledger.run(() => {
         const through = ledger.closedThrough();
@@ -234,7 +242,7 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
         const l = last(ledger);
         if (!through || !l || l.month !== body.month) throw new DomainError('conflict', '解除できるのは、最後に締めた月だけです。再読み込みしてください。');
         // Back to where the close found the 締めの日 (reopenDay): months closed at once open at once.
-        setClosedThrough(ledger, l.reopensTo, `${l.rangeLabel}の締めを解除（${why}）`, { actor: user.id, now: deps.clock() });
+        setClosedThrough(ledger, l.reopensTo, `${l.rangeLabel}の締めを解除${why ? `（${why}）` : ''}`, { actor: user.id, now: deps.clock() });
       }),
     );
     ctx.changed();
@@ -244,8 +252,6 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
   app.get('/api/books/ledger/month-close/sheet', async (request): Promise<MonthCloseSheet> => {
     const { ledger } = open(request, 'viewer');
     const q = deps.parse(z.strictObject({ month }), request.query);
-    const through = ledger.closedThrough();
-    if (!through || monthRange(q.month).to > through) throw new DomainError('conflict', `${monthLabel(q.month)}はまだ締めていません。締めた月の報告だけを出します。`);
-    return ctx.checked(() => monthSheet({ store: ctx.store, ledger, today: ctx.today(), now: deps.clock(), featureOn: (key) => ctx.featureOn(key), nameOf: (id) => ctx.nameOf(id) }, q.month, through));
+    return ctx.checked(() => monthSheet({ store: ctx.store, ledger, today: ctx.today(), now: deps.clock(), featureOn: (key) => ctx.featureOn(key), nameOf: (id) => ctx.nameOf(id) }, q.month));
   });
 }

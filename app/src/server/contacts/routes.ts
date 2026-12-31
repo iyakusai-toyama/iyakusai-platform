@@ -48,19 +48,22 @@ const listQuery = z.strictObject({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(CONTACT_LIMITS.pageSizeMax).default(50),
 });
-const suggestQuery = z.strictObject({ q: z.string().min(1).max(100) });
+const suggestQuery = z.strictObject({ q: z.string().min(1).max(CONTACT_LIMITS.query) });
 // A tag given once arrives as a string, given more than once as a list.
 const tagList = z.preprocess((v) => (typeof v === 'string' ? [v] : v), z.array(z.string().min(1).max(CONTACT_LIMITS.tag)).max(RECIPIENT_LABELS_MAX));
 const recipientsQuery = z.strictObject({ tag: tagList.optional() });
+// As long as the address of a request may be; a caller with more asks more than once.
 const addressQuery = z.strictObject({ addresses: z.string().min(1).max(50 * 256) });
 const updateBody = z.strictObject({ expectedVersion: z.number().int().min(1), contact: z.unknown() });
 const deleteQuery = z.strictObject({ expectedVersion: z.coerce.number().int().min(1) });
 const importBody = z.strictObject({ contacts: z.array(z.unknown()).min(1).max(CONTACT_LIMITS.importMax), dryRun: z.boolean() });
 const SUGGESTIONS = 8;
+/** One contact with a long note and many addresses (the server's own limit is 64 KB). */
+const CONTACT_BODY_MAX = 1024 * 1024;
 /** Contacts read for one choice of tags (the committee has a few hundred). */
 const TAG_RECIPIENTS_MAX = CONTACT_LIMITS.importMax;
 
-const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean).slice(0, 10) : []);
+const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean) : []);
 
 function checked(input: unknown): ContactInput {
   try {
@@ -184,7 +187,7 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
     member(request);
     const { addresses } = deps.parse(addressQuery, request.query);
     // A sender's address that is not one (it happens in received mail) is left out, not refused.
-    const list = addresses.split(',').map((a) => a.trim()).filter(isMailAddress).slice(0, 50);
+    const list = addresses.split(',').map((a) => a.trim()).filter(isMailAddress);
     const seen = new Set<string>();
     return store.byAddresses(list).flatMap(({ address, row }) => {
       if (seen.has(address)) return [];
@@ -223,8 +226,8 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
   });
 
   // A list made from existing files, all at once. dryRun shows what would happen.
-  // 3,000 contacts are about 2 MB of JSON. (The sign-in is resolved after the body is read, as for the rental uploads.)
-  app.post('/api/contacts/import', { bodyLimit: 4 * 1024 * 1024 }, async (request): Promise<ContactImportResponse> => {
+  // 3,000 contacts are about 2 MB of JSON, more with long notes. (The sign-in is resolved after the body is read, as for the rental uploads.)
+  app.post('/api/contacts/import', { bodyLimit: 16 * 1024 * 1024 }, async (request): Promise<ContactImportResponse> => {
     const user = administrator(request);
     const body = deps.parse(importBody, request.body);
     const invalid: ContactImportResponse['invalid'] = [];
@@ -234,7 +237,11 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
       const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
       const label = [o.organization, o.name].filter((v) => typeof v === 'string' && v.trim()).join(' ').slice(0, 100) || `${index + 1} 件目`;
       labels.set(index, label);
-      const source = typeof o.source === 'string' ? o.source.replace(/\s+/g, ' ').trim().slice(0, CONTACT_LIMITS.source) : '';
+      const source = typeof o.source === 'string' ? o.source.replace(/\s+/g, ' ').trim() : '';
+      if (source.length > CONTACT_LIMITS.source) {
+        invalid.push({ index, label, message: `出典は ${CONTACT_LIMITS.source.toLocaleString('ja-JP')} 文字までです（いま ${source.length.toLocaleString('ja-JP')} 文字）。` });
+        return;
+      }
       const { source: _ignored, ...rest } = o;
       void _ignored;
       try {
@@ -256,13 +263,13 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
     return detail(row, user);
   });
 
-  app.post('/api/contacts', async (request, reply) => {
+  app.post('/api/contacts', { bodyLimit: CONTACT_BODY_MAX }, async (request, reply) => {
     const user = member(request);
     const data = checked(request.body);
     return reply.code(201).send(detail(store.create(data, user.id, deps.clock()), user));
   });
 
-  app.put('/api/contacts/:contactId', async (request): Promise<ContactDetailResponse> => {
+  app.put('/api/contacts/:contactId', { bodyLimit: CONTACT_BODY_MAX }, async (request): Promise<ContactDetailResponse> => {
     const user = member(request);
     const { contactId } = deps.parse(contactParams, request.params);
     const body = deps.parse(updateBody, request.body);

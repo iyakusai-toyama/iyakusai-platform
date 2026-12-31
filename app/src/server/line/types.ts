@@ -156,7 +156,7 @@ export interface ReplyDraft {
   updatedAt: string;
   /** An uploaded image sent after the text (2026-11-02). Since 2026-11-10 the first of imageIds (kept for an older app). */
   imageId?: string | null;
-  /** Up to four images and three files (2026-11-10). Absent: [imageId] and no files. */
+  /** Several images and files (2026-11-10). Absent: [imageId] and no files. */
   imageIds?: string[];
   fileIds?: string[];
   /** Absent: 'app'. A Discord draft never replaces the same person's draft on the screen. */
@@ -174,6 +174,7 @@ export interface ReplyConsent {
   targetFingerprint: string;
   bodyHash: string;
   createdAt: string;
+  /** Brought forward to a few minutes ahead once the confirmation was used (USED_CONSENT_KEEP_MS). */
   expiresAt: string;
   consumedByIntentId: string | null;
   imageId?: string | null;

@@ -78,6 +78,7 @@ function WaitingForm({ entry, mock, recipients, onReset, onHandedOn, onDone }: {
       if (bad) next.to = `「${bad.slice(0, 60)}」はメールアドレスとして読めません。「名前 <アドレス>」かアドレスだけで書き、複数はカンマか改行で区切ります。`;
       else if (to.length === 0) next.to = '宛先を入力してください。';
       if (!fields.subject.trim()) next.subject = '件名を入力してください。';
+      else if (fields.subject.length > MAIL_SUBJECT_MAX) next.subject = `件名は ${n(MAIL_SUBJECT_MAX)} 文字以内にしてください（いま ${n(fields.subject.length)} 文字）。`;
     } else if (!known(fields.to)) next.to = '相手を選んでください。';
     const max = mail ? MAIL_BODY_MAX : LINE_LIMITS.replyMaxLength;
     if (!fields.body.trim()) next.body = '本文を入力してください。';
@@ -192,7 +193,7 @@ function WaitingForm({ entry, mock, recipients, onReset, onHandedOn, onDone }: {
       {mail && (
         <>
           <label htmlFor={`${id}-subject`}>件名</label>
-          <input id={`${id}-subject`} type="text" value={fields.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => set('subject', e.target.value)} disabled={busy} {...invalid('subject')} data-testid="gas-subject" />
+          <input id={`${id}-subject`} type="text" value={fields.subject} onChange={(e) => set('subject', e.target.value)} disabled={busy} {...invalid('subject')} data-testid="gas-subject" />
           {errorOf('subject')}
         </>
       )}

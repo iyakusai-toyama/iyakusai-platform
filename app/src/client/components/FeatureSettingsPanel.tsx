@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   cleanSenderDomain,
   FEATURE_SETTINGS_ITEM_LABELS,
+  LINE_FREE_MONTHLY_MESSAGES,
   monthlyLimitProblem,
   retentionDaysProblem,
   type AvailabilityCheckResult,
@@ -11,8 +12,8 @@ import {
   type LineMonthlyLimitSave,
   type MinutesRetentionPreview,
   type MinutesRetentionSave,
-  type RestrictedSenderAdd,
   type RestrictedSenderPreview,
+  type RestrictedSenderSave,
 } from '../../shared/feature-settings';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -22,7 +23,7 @@ import './feature-settings.css';
 
 type Part = 'limit' | 'groups' | 'minutes' | 'senders' | 'check';
 type History = FeatureSettingsResponse['history'][number];
-type SaveBody = LineMonthlyLimitSave | LineGroupsSave | MinutesRetentionSave | RestrictedSenderAdd;
+type SaveBody = LineMonthlyLimitSave | LineGroupsSave | MinutesRetentionSave | RestrictedSenderSave;
 
 const URL_SETTINGS = '/api/feature-settings';
 
@@ -31,7 +32,7 @@ const sourceText = (source: FeatureSettingsSource, at: string | null, by: string
 
 function historyText(h: History): string {
   const label = FEATURE_SETTINGS_ITEM_LABELS[h.item];
-  if (h.item === 'restrictedSenderDomains') return `${label}：追加 ${h.after ?? ''}`;
+  if (h.item === 'restrictedSenderDomains') return `${label}：${h.after === null ? `削除 ${h.before ?? ''}` : `追加 ${h.after}`}`;
   const unit = h.item === 'lineMonthlyLimit' ? ' 通' : h.item === 'minutesAudioRetentionDays' ? ' 日' : '';
   const value = (v: string | null) => (v === 'allowed' ? '送信できる' : v === 'stopped' ? '停止' : `${v ?? '—'}${unit}`);
   return `${label}：${value(h.before)} → ${value(h.after)}${h.reset ? '（設定ファイルの値に戻す）' : ''}`;
@@ -44,8 +45,9 @@ const typedNumber = (text: string): number | null => (/^\s*\d+\s*$/.test(text) ?
  * 設定 › 機能の設定 (2026-12-11, ../../docs/feature-settings.md): the official LINE's monthly limit and group sending, the
  * days the meeting recordings are kept, the senders whose mail only the access administrators see, and a check of
  * スケジュールの共有's calendar connection — for the access administrators (the server answers 404 to the others and the
- * part leaves the list). The files give the first values; the screen only makes them stricter. Each value is saved by
- * itself and applies at once; a change that deletes recordings or hides mail says how much first. A conflict reloads.
+ * part leaves the list). The files give the first values. Each value is saved by itself and applies at once; a change
+ * that deletes recordings, or hides or shows mail, says how much first, and a monthly limit past what LINE sends for
+ * free says that it may cost. A conflict reloads.
  */
 export function FeatureSettingsPanel({ onAvailable, demo = false }: { onAvailable?: (available: boolean) => void; demo?: boolean }) {
   const [refresh, setRefresh] = useState(0);
@@ -103,7 +105,7 @@ export function FeatureSettingsPanel({ onAvailable, demo = false }: { onAvailabl
     <section className="admin feature-settings" aria-labelledby="feature-settings-title" data-testid="feature-settings">
       <h3 id="feature-settings-title">機能の設定</h3>
       <p className="hint">
-        サーバーの設定ファイルで決めている機能の値を、この画面で変更します。保存するとすぐ反映されます（再起動は不要です）。画面からは、設定ファイルの値より厳しくする側（上限を下げる・送信を停止する・日数を短くする・非表示の送信元を追加する）だけができます。
+        サーバーの設定ファイルで決めている機能の値を、この画面で変更します。保存するとすぐ反映されます（再起動は不要です）。
         {data && !data.canEdit && ' あなたは閲覧だけできます。'}
       </p>
       {/* The demo (2026-12-16): its own first values; of what is saved, only the days the recordings are kept apply (to the demo's minutes). */}
@@ -188,7 +190,9 @@ function LineLimitPart({ data, line, disabled, busy, error, done, save }: PartPr
   const [text, setText] = useState<string | null>(null);
   const value = text ?? String(l.value);
   const typed = typedNumber(value);
-  const problem = text === null ? null : typed === null ? '上限は整数で入力してください。' : monthlyLimitProblem(typed, l.max);
+  const problem = text === null ? null : typed === null ? '上限は整数で入力してください。' : monthlyLimitProblem(typed);
+  // The number typed, or the one in force while nothing is.
+  const costs = problem === null && (typed ?? l.value) > LINE_FREE_MONTHLY_MESSAGES;
   // The same value is saved only to put an unreadable file right.
   const same = typed === l.value && !data.unreadable;
   const submit = async () => {
@@ -204,14 +208,18 @@ function LineLimitPart({ data, line, disabled, busy, error, done, save }: PartPr
       <p className="hint feature-source">今の値：{sourceText(l.source, l.updatedAt, l.updatedByName, `${l.file} 通`)}</p>
       {l.problem && <p className="status warning">{l.problem}</p>}
       <p className="hint">
-        このアプリから送る公式LINE のメッセージの、月（日本時間）の上限です。上限に達すると、その月はアプリから送信できません。グループ・トークルームへの送信は人数分を数えます。画面からは設定ファイルの値（{l.file} 通）
-        {l.max > l.file ? `より上げることもでき、${l.max} 通まで` : 'より下げることだけが'}できます。
+        このアプリから送る公式LINE のメッセージの、月（日本時間）の上限です。上限に達すると、その月はアプリから送信できません。グループ・トークルームへの送信は人数分を数えます。
       </p>
+      {costs && (
+        <p className="status warning" data-testid="feature-line-limit-cost">
+          料金がかからないのは月 {LINE_FREE_MONTHLY_MESSAGES} 通までです。{LINE_FREE_MONTHLY_MESSAGES} 通を超えて送るには LINE の有料プランが必要で、料金がかかることがあります。
+        </p>
+      )}
       {data.canEdit && (
         <div className="feature-row">
           <label>
             上限（通）
-            <input type="number" inputMode="numeric" min={1} max={l.max} step={1} value={value} aria-invalid={problem ? true : undefined} onChange={(e) => setText(e.target.value)} />
+            <input type="number" inputMode="numeric" min={1} step={1} value={value} aria-invalid={problem ? true : undefined} onChange={(e) => setText(e.target.value)} />
           </label>
           <button type="button" disabled={disabled || text === null || problem !== null || same} onClick={() => void submit()}>
             {busy ? '保存中…' : '保存'}
@@ -245,24 +253,28 @@ function LineGroupsPart({ data, line, disabled, busy, error, done, save }: PartP
       </p>
       <p className="hint feature-source">今の値：{sourceText(g.source, g.updatedAt, g.updatedByName, g.file ? '「送信できる」' : '「停止」')}</p>
       {g.problem && <p className="status warning">{g.problem}</p>}
-      {!g.file ? (
-        <p className="hint">設定ファイルで停止しているため、画面からは変更できません。</p>
-      ) : (
+      {g.allowed ? (
         <ImpactNote
           quiet
           affects="停止すると、公式LINE が入っているすべてのグループ・トークルームへ、アプリと Discord のどちらからも送信できなくなります（1 対 1 のトークはそのまま送信できます）。"
-          undo="この画面の［停止を解除］で、いつでも送信できる状態に戻せます。"
+          undo="この画面の［グループへの送信を許可］で、いつでも送信できる状態に戻せます。"
+        />
+      ) : (
+        <ImpactNote
+          quiet
+          affects="許可すると、公式LINE で送信できる委員が、公式LINE が入っているすべてのグループ・トークルームにも送信できます（アプリと Discord の両方）。月の通数は参加している人数分を数えます。"
+          undo="この画面の［グループへの送信を停止］で、いつでも停止できます。"
         />
       )}
-      {data.canEdit && g.file && (
+      {data.canEdit && (
         <div className="feature-row">
           {g.allowed ? (
             <button type="button" className="secondary major" disabled={disabled} onClick={() => void save('groups', 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: data.version }, 'グループ・トークルームへの送信を停止しました。')}>
               {busy ? '保存中…' : 'グループへの送信を停止'}
             </button>
           ) : (
-            <button type="button" className="secondary" disabled={disabled} onClick={() => void save('groups', 'PUT', '/api/feature-settings/line-groups', { stopped: false, expectedVersion: data.version }, '停止を解除しました（設定ファイルの値に戻しました）。')}>
-              {busy ? '保存中…' : '停止を解除'}
+            <button type="button" className="secondary" disabled={disabled} onClick={() => void save('groups', 'PUT', '/api/feature-settings/line-groups', { stopped: false, expectedVersion: data.version }, 'グループ・トークルームに送信できるようにしました。')}>
+              {busy ? '保存中…' : 'グループへの送信を許可'}
             </button>
           )}
         </div>
@@ -359,21 +371,23 @@ function MinutesPart({ data, minutes, disabled, busy, error, done, setError, sav
   );
 }
 
-/** Senders whose every message only the access administrators read: added only (the file's are never removed). */
+/** Senders whose every message only the access administrators read: added and removed here (the file's stay). */
 function SendersPart({ data, disabled, busy, error, done, setError, save }: PartProps) {
   const s = data.restrictedSenders;
   const [text, setText] = useState('');
-  const [confirm, setConfirm] = useState<RestrictedSenderPreview | null>(null);
+  const [confirm, setConfirm] = useState<(RestrictedSenderPreview & { remove: boolean }) | null>(null);
   const [asking, setAsking] = useState(false);
   const domain = cleanSenderDomain(text);
-  const ask = async () => {
-    if (!domain) return;
+  /** How much mail it hides (or, removed, shows) comes first. */
+  const ask = async (of: string, remove: boolean) => {
+    if (!of) return;
     setAsking(true);
     setError(undefined);
+    setConfirm(null);
     try {
-      const preview = await api<RestrictedSenderPreview>('GET', `/api/feature-settings/restricted-senders/preview?domain=${encodeURIComponent(domain)}`);
-      if (preview.problem) setError(preview.problem);
-      else setConfirm(preview);
+      const preview = await api<RestrictedSenderPreview>('GET', `/api/feature-settings/restricted-senders/preview?domain=${encodeURIComponent(of)}`);
+      if (preview.problem && !remove) setError(preview.problem);
+      else setConfirm({ ...preview, remove });
     } catch (err) {
       setError(toFailure(err).message);
     } finally {
@@ -386,7 +400,10 @@ function SendersPart({ data, disabled, busy, error, done, setError, save }: Part
       setConfirm(null);
     }
   };
-  const all = [...s.file.map((d) => ({ d, from: '設定ファイル' })), ...s.added.map((d) => ({ d, from: 'この画面で追加' }))];
+  const remove = async (d: string) => {
+    if (await save('senders', 'POST', '/api/feature-settings/restricted-senders/remove', { domain: d, expectedVersion: data.version }, `「${d}」を削除しました。`)) setConfirm(null);
+  };
+  const all = [...s.file.map((d) => ({ d, from: '設定ファイル', added: false })), ...s.added.map((d) => ({ d, from: 'この画面で追加', added: true }))];
   return (
     <section className="feature-part" aria-labelledby="feature-senders-title" data-testid="feature-senders">
       <h4 id="feature-senders-title">権限管理者だけに表示する送信元</h4>
@@ -396,37 +413,59 @@ function SendersPart({ data, disabled, busy, error, done, setError, save }: Part
       {s.problem && <p className="status warning">{s.problem}</p>}
       {all.length ? (
         <ul className="feature-senders" data-testid="feature-senders-list">
-          {all.map(({ d, from }) => (
+          {all.map(({ d, from, added }) => (
             <li key={d} className="feature-sender" data-domain={d}>
               <strong>{d}</strong>
               <span className="feature-sender-from">{from}</span>
+              {data.canEdit && added && (
+                <button type="button" className="secondary" aria-label={`${d} を削除`} disabled={disabled || asking} onClick={() => void ask(d, true)}>
+                  削除
+                </button>
+              )}
             </li>
           ))}
         </ul>
       ) : (
         <p className="empty">まだありません。</p>
       )}
-      {s.updatedAt && <p className="hint feature-source">最後の追加：{fmtDate(s.updatedAt)}・{s.updatedByName ?? '不明'}</p>}
+      {s.updatedAt && <p className="hint feature-source">最後の変更：{fmtDate(s.updatedAt)}・{s.updatedByName ?? '不明'}</p>}
       {data.canEdit && (
         <>
-          <p className="hint">画面からは追加だけができます。追加した送信元は、この画面からは削除できません（削除するには、サーバーの設定ファイルの変更が必要です）。入力の誤りに注意してください。</p>
+          {s.file.length > 0 && <p className="hint">「設定ファイル」の送信元は、この画面からは削除できません（サーバーの設定ファイルで変更します）。</p>}
           <div className="feature-row">
             <label>
               ドメイン（例：bank.example.jp）
-              <input type="text" autoComplete="off" spellCheck={false} value={text} maxLength={200} onChange={(e) => (setText(e.target.value), setConfirm(null))} />
+              <input type="text" autoComplete="off" spellCheck={false} value={text} onChange={(e) => (setText(e.target.value), setConfirm(null))} />
             </label>
-            <button type="button" disabled={disabled || asking || confirm !== null || !domain || s.added.length >= s.max} onClick={() => void ask()}>
+            <button type="button" disabled={disabled || asking || confirm !== null || !domain} onClick={() => void ask(domain, false)}>
               {asking ? '確認中…' : '追加'}
             </button>
           </div>
         </>
       )}
-      {confirm && (
+      {confirm?.remove && (
+        <div className="feature-confirm" role="group" aria-label="送信元の削除の確認" data-testid="feature-senders-confirm">
+          <p>「{confirm.domain}」を一覧から削除します。</p>
+          <ImpactNote
+            affects={`委員全員（${confirm.messages > 0 ? `今あるメール ${confirm.messages} 通も含めて、` : ''}この送信元のメールの件名・本文・添付が表示されるようになります。件名で認証メールと分かるものは非表示のままです）`}
+            undo="同じドメインをもう一度追加すると、また非表示になります。"
+          />
+          <div className="feature-row">
+            <button type="button" className="danger" disabled={disabled} onClick={() => void remove(confirm.domain)}>
+              {busy ? '保存中…' : '削除する'}
+            </button>
+            <button type="button" className="secondary" disabled={disabled} onClick={() => setConfirm(null)}>
+              キャンセル
+            </button>
+          </div>
+        </div>
+      )}
+      {confirm && !confirm.remove && (
         <div className="feature-confirm" role="group" aria-label="送信元の追加の確認" data-testid="feature-senders-confirm">
           <p>「{confirm.domain}」から届いたメールを、権限管理者だけに表示します。</p>
           <ImpactNote
             affects={`権限管理者でない委員全員（${confirm.messages > 0 ? `今あるメール ${confirm.messages} 通も含めて、` : ''}件名・本文・添付が表示されなくなります）`}
-            undo="この画面からは削除できません。サーバーの設定ファイルの変更が必要です。"
+            undo="この画面の一覧の［削除］で戻せます。"
           />
           <div className="feature-row">
             <button type="button" disabled={disabled} onClick={() => void add(confirm.domain)}>

@@ -6,12 +6,14 @@
 import type { RaciRole } from './tasks.js';
 
 export const ASSISTANT_LIMITS = {
-  questionMax: 1000,
-  toneMax: 100,
-  docContentMax: 2000,
-  imagePromptMax: 1000,
-  reminderTextMax: 500,
-  returnCommentMax: 1000,
+  questionMax: 10_000,
+  /** The compatible prefix sent in the similar-questions GET URL. */
+  similarQueryMax: 1000,
+  toneMax: 1000,
+  docContentMax: 50_000,
+  imagePromptMax: 10_000,
+  reminderTextMax: 1500,
+  returnCommentMax: 10_000,
   /** Largest file the browser API relays (contract §3-3 / §4). */
   fileMaxBytes: 20 * 1024 * 1024,
 } as const;
@@ -78,12 +80,11 @@ export interface AssistantJobResult {
 // ---- task drafting (taskdraft, 2026-11-09, contract §9): an outline in, tasks and proposed assignees out
 
 export const TASK_DRAFT_LIMITS = {
-  overviewMax: 2000,
-  /** People the Bot may propose (the Bot host's limit). */
-  rosterMax: 80,
-  /** Open tasks sent so the Bot does not propose the same work again (the Bot host's limit). */
-  openTasksMax: 40,
-  itemsMax: 10,
+  overviewMax: 20_000,
+  /** People the Bot may propose: more than a committee has (contract §9-2). */
+  rosterMax: 1000,
+  /** Open tasks sent so the Bot does not propose the same work again: more than the committee keeps open (contract §9-2). */
+  openTasksMax: 1000,
 } as const;
 
 /** Someone the Bot could also ask, with the counts the code (not the AI) took from the task list. */
@@ -338,7 +339,6 @@ export interface CandidateRaciChoice {
   skip: string[];
   pick?: string[];
 }
-export const CANDIDATE_RACI_SKIP_MAX = 20;
 
 export const SCREENING_RUN_STATES = ['idle', 'requested', 'running', 'stalled'] as const;
 export const SCREENING_RUN_RESULTS = ['ok', 'error', 'skipped', 'running', 'abandoned'] as const;

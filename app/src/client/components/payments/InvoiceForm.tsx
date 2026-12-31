@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { PAYMENT_LIMITS, yen, type InvoiceableOrg, type InvoiceDetailResponse, type InvoiceView } from '../../../shared/payments';
+import { yen, type InvoiceableOrg, type InvoiceDetailResponse, type InvoiceView } from '../../../shared/payments';
 import { api } from '../../api';
 import { failureOf, newClientToken } from './common';
 import { YenInput } from '../books/YenInput';
@@ -165,7 +165,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
 
       <label>
         振込名義（カナ。通帳に出る名前）
-        <input type="text" value={payerKana} maxLength={PAYMENT_LIMITS.payerKana} onChange={(e) => setPayerKana(e.target.value)} aria-invalid={error?.field === 'payerKana'} aria-describedby="pay-payer-kana-hint" />
+        <input type="text" value={payerKana} onChange={(e) => setPayerKana(e.target.value)} aria-invalid={error?.field === 'payerKana'} aria-describedby="pay-payer-kana-hint" />
         <span className="hint" id="pay-payer-kana-hint">
           入れておくと、入金の候補が出ます（銀行の明細の振込人の名前と比べます）。空のままだと、団体名に近い入金しか候補に出ません。
         </span>
@@ -174,13 +174,13 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
 
       <label>
         請求番号（空のままなら自動で付けます）
-        <input type="text" value={number} maxLength={PAYMENT_LIMITS.number} onChange={(e) => setNumber(e.target.value)} aria-invalid={error?.field === 'number'} />
+        <input type="text" value={number} onChange={(e) => setNumber(e.target.value)} aria-invalid={error?.field === 'number'} />
         {fieldError('number')}
       </label>
 
       <label>
-        メモ
-        <textarea rows={3} value={memo} maxLength={PAYMENT_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} />
+        メモ（任意）
+        <textarea rows={3} value={memo} onChange={(e) => setMemo(e.target.value)} />
         {fieldError('memo')}
       </label>
 

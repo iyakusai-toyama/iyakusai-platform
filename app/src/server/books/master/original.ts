@@ -283,7 +283,6 @@ function trialBalance(general: GeneralLedger) {
 }
 
 const ACTIONS: Record<string, string> = { updated: '訂正', recategorized: '科目の訂正', voided: '取り消し', restored: '取り消しの解除', remainder_closed: '残額の打ち切り' };
-const MANY = 1_000_000;
 
 interface ChangeContext {
   fiscalYear: number;
@@ -314,13 +313,13 @@ function changeRows(ledger: LedgerStore, ctx: ChangeContext): MasterRow[] {
     return { cells: [fmtDate(r.at), number, ACTIONS[r.action] ?? r.action, before, after, r.reason, ctx.nameOf(r.actorId)] };
   };
   const found = [
-    ...ledger.revisionsOfActions('tx', ['updated', 'recategorized', 'voided', 'restored'], MANY).map((r) => ({ r, number: ledger.tx(r.subjectId)?.number ?? '' })),
-    ...ledger.revisionsOfActions('item', ['updated', 'remainder_closed', 'voided'], MANY).map((r) => {
+    ...ledger.revisionsOfActions('tx', ['updated', 'recategorized', 'voided', 'restored']).map((r) => ({ r, number: ledger.tx(r.subjectId)?.number ?? '' })),
+    ...ledger.revisionsOfActions('item', ['updated', 'remainder_closed', 'voided']).map((r) => {
       const item = ledger.item(r.subjectId);
       return { r, number: item ? ctx.numberOf(item) : '' };
     }),
     // 期首残高: a row says the account, since it has no number.
-    ...ledger.revisionsOfActions('opening', ['updated'], MANY).map((r) => ({ r, number: '' })),
+    ...ledger.revisionsOfActions('opening', ['updated']).map((r) => ({ r, number: '' })),
   ].filter(({ r }) => inYear(r.before) || inYear(r.after));
   found.sort((x, y) => x.r.id - y.r.id);
   return found.length === 0 ? [NOTHING] : found.map(({ r, number }) => row(r, number));

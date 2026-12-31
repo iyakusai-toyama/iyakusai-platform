@@ -1,4 +1,4 @@
-import type { MailApprovalAction, MailApprovalMessage, MailApprovalState } from '../../shared/mailbox.js';
+import { MAIL_APPROVAL_FIELD_LABELS, type MailApprovalAction, type MailApprovalMessage, type MailApprovalState } from '../../shared/mailbox.js';
 import type { MailboxStore } from './store.js';
 
 // Approval before sending (2026-11-11), kept in mail.sqlite3 next to the messages:
@@ -256,6 +256,8 @@ export function insertRequest(
 
 export interface RequestChange {
   state?: MailApprovalState;
+  /** Another From mailbox (the author's new version). */
+  mailbox_id?: string;
   message_json?: string;
   submitted_json?: string;
   note?: string;
@@ -264,7 +266,7 @@ export interface RequestChange {
   decided_by?: string | null;
   decided_at?: string | null;
   sent_thread_id?: string | null;
-  /** Replaces the files (the author's new version). */
+  /** Replaces the files (the author's new version, or a reviewer's change). */
   attachments?: Omit<RequestAttachment, 'idx'>[];
   /** Deletes the files (a finished request keeps none). */
   dropAttachments?: boolean;
@@ -306,9 +308,10 @@ export function changeRequest(
     if (dropAttachments) store.db.prepare('DELETE FROM send_request_attachments WHERE request_id=?').run(id);
     if (schedule) writeSchedule(store, id, schedule);
     if (change.state && FINISHED.includes(change.state)) wiped = wipePrivate(store, id);
+    const mailbox = change.mailbox_id && change.mailbox_id !== current.mailbox_id ? `${current.mailbox_id} → ${change.mailbox_id}` : current.mailbox_id;
     for (const step of Array.isArray(history) ? history : [history]) {
       addHistory(store, id, now, step.actorId, step.action, step.detail ?? null);
-      audit(store, now, step.actorId, `approval_${step.action}`, `${id} / ${current.mailbox_id}`);
+      audit(store, now, step.actorId, `approval_${step.action}`, `${id} / ${mailbox}`);
     }
     return true;
   });
@@ -319,6 +322,11 @@ export function changeRequest(
 /** The steps that finish a request, for its text and files: nothing can be sent from it any more. */
 const FINISHED: readonly MailApprovalState[] = ['sent', 'withdrawn', 'unknown'];
 
+/** A mail without its text and the names of its files (kept beside the text once a reviewer changed them). */
+function withoutContent({ attachments: _names, ...message }: MailApprovalMessage): MailApprovalMessage {
+  return { ...message, body: '' };
+}
+
 /**
  * Deletes the text and the files of a request in 個人情報送信モード for good, what the author first asked for included
  * (inside the transaction of the step that finishes it). False for any other request.
@@ -327,8 +335,14 @@ function wipePrivate(store: MailboxStore, id: string): boolean {
   const current = requestById(store, id);
   const message = current ? readMessage(current.message_json) : null;
   if (!current || !message?.privateSend) return false;
-  store.db.prepare('UPDATE send_requests SET message_json=?, submitted_json=? WHERE id=?').run(messageJson({ ...message, body: '' }), messageJson({ ...readMessage(current.submitted_json), body: '' }), id);
+  store.db.prepare('UPDATE send_requests SET message_json=?, submitted_json=? WHERE id=?').run(messageJson(withoutContent(message)), messageJson(withoutContent(readMessage(current.submitted_json))), id);
   store.db.prepare('DELETE FROM send_request_attachments WHERE request_id=?').run(id);
+  // A change of the files made while the mail was an ordinary one is in its history by their names.
+  const edits = store.db.prepare("SELECT id, detail FROM send_request_history WHERE request_id=? AND action='edited'").all(id) as { id: number; detail: string | null }[];
+  for (const e of edits) {
+    const at = e.detail?.indexOf(`${MAIL_APPROVAL_FIELD_LABELS.attachments}（`) ?? -1;
+    if (at >= 0) store.db.prepare('UPDATE send_request_history SET detail=? WHERE id=?').run(`${e.detail!.slice(0, at)}${MAIL_APPROVAL_FIELD_LABELS.attachments}`, e.id);
+  }
   return true;
 }
 

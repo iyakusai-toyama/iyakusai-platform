@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { RECIPIENT_LABELS_MAX, type LabelCount } from '../../shared/recipientLabels';
+import type { LabelCount } from '../../shared/recipientLabels';
 
 // 「ラベルで選ぶ」 under the 宛先 of the official LINE and the mail forms (2026-12-06): press a label (several narrow
 // to the people with all of them), see who that is, untick anyone not wanted, and put the rest in with one button.
@@ -76,7 +76,6 @@ export function RecipientLabelPicker({
   const all = labels ?? [];
   const f = fold(filter.trim());
   const shown = all.filter((l) => chosen.includes(l.label) || !f || fold(l.label).includes(f));
-  const full = chosen.length >= RECIPIENT_LABELS_MAX;
   const selectable = (items ?? []).filter((i) => !i.present);
   const picked = selectable.filter((i) => !off.has(i.key));
   const present = (items ?? []).filter((i) => i.present).length;
@@ -135,7 +134,7 @@ export function RecipientLabelPicker({
             {shown.map((l) => {
               const on = chosen.includes(l.label);
               return (
-                <button key={l.label} type="button" className="filter-chip" aria-pressed={on} onClick={() => toggle(l.label)} disabled={disabled || (!on && full)} data-testid="label-pick-chip">
+                <button key={l.label} type="button" className="filter-chip" aria-pressed={on} onClick={() => toggle(l.label)} disabled={disabled} data-testid="label-pick-chip">
                   {l.label} <span className="option-count">{l.count.toLocaleString('ja-JP')}{unit}</span>
                 </button>
               );
@@ -212,7 +211,7 @@ export function RecipientLabelPicker({
               </button>
               {over && (
                 <p className="field-error" role="alert">
-                  あと {Math.max(0, room ?? 0).toLocaleString('ja-JP')} {itemUnit}しか入りません（いま {picked.length.toLocaleString('ja-JP')} {itemUnit}を選んでいます）。チェックを外して減らすか、何通かに分けて送信してください。
+                  あと {Math.max(0, room ?? 0).toLocaleString('ja-JP')} {itemUnit}しか入りません（いま {picked.length.toLocaleString('ja-JP')} {itemUnit}を選んでいます）。1 通で送れる宛先の数には上限（Gmail の制限）があるため、チェックを外して減らすか、何通かに分けて送信してください。
                 </p>
               )}
             </div>

@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { join } from 'node:path';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { canReplyLine } from './access.js';
+import { storageFull } from './files.js';
 import type { LineMedia, LineState, OutboxImage } from './types.js';
 
 // Images for sending (2026-11-02). LINE fetches an image message from a public HTTPS URL, so the app keeps the
@@ -16,9 +17,9 @@ export const ORIGINAL_MAX_BYTES = 10 * 1024 * 1024;
 export const PREVIEW_MAX_BYTES = 1024 * 1024;
 export const ORIGINAL_MAX_SIDE = 2048;
 export const PREVIEW_MAX_SIDE = 1024;
-/** Live images one person may hold, and all together (a bound on the disk the public route can serve). */
-export const MAX_MEDIA_PER_USER = 50;
-export const MAX_MEDIA = 500;
+/** The bytes of all live images (the disk of the public route), and their number (each is a row of the one state file). */
+export const MAX_MEDIA_BYTES_TOTAL = 1024 * 1024 * 1024;
+export const MAX_MEDIA = 5000;
 /** A public file name: 64 hex characters (32 random bytes) and the extension of the checked type. */
 export const MEDIA_FILE = /^[0-9a-f]{64}\.(jpg|png)$/;
 
@@ -143,17 +144,17 @@ export function storeUpload(files: LineMediaFiles, original: Buffer, preview: Bu
   return { original: { file: originalFile, type: o.type, bytes: original.length }, preview: { file: previewFile, type: p.type, bytes: preview.length } };
 }
 
-/** The uploader must be able to send from the account; the number of live images is bounded. */
-export function checkUploader(state: LineState, user: User, accountId: string, nowMs: number): void {
+/** The uploader must be able to send from the account; the disk the live images take together is bounded. */
+export function checkUploader(state: LineState, user: User, accountId: string, nowMs: number, adding = 0): void {
   const account = state.accounts.find((a) => a.id === accountId && a.kind === 'official_account');
   if (!account || !canReplyLine(state, user, account.id)) throw new DomainError('forbidden', 'この LINE アカウントで送る権限がありません。権限管理者に、LINE の送信権限を依頼してください。');
   const live = (state.media ?? []).filter((m) => !mediaExpired(m, nowMs));
-  if (live.filter((m) => m.uploaderId === user.id).length >= MAX_MEDIA_PER_USER) throw new DomainError('conflict', `送信用の画像が多すぎます（1 人 ${MAX_MEDIA_PER_USER} 枚まで・公開期間が過ぎると消えます）。`);
-  if (live.length >= MAX_MEDIA) throw new DomainError('conflict', '送信用の画像が多すぎます。しばらくしてからやり直してください。');
+  const bytes = live.reduce((n, m) => n + m.original.bytes + m.preview.bytes, 0);
+  if (live.length >= MAX_MEDIA || bytes + adding > MAX_MEDIA_BYTES_TOTAL) throw storageFull('画像', '枚', live.length, MAX_MEDIA, bytes, MAX_MEDIA_BYTES_TOTAL);
 }
 
 export function registerMedia(state: LineState, user: User, accountId: string, stored: ReturnType<typeof storeUpload>, now: string): LineMedia {
-  checkUploader(state, user, accountId, Date.parse(now));
+  checkUploader(state, user, accountId, Date.parse(now), stored.original.bytes + stored.preview.bytes);
   const media: LineMedia = { id: `lmd_${randomBytes(8).toString('hex')}`, uploaderId: user.id, accountId, createdAt: now, ...stored };
   state.media = [...(state.media ?? []), media];
   return media;

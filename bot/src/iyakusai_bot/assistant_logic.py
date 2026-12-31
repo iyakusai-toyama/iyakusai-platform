@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from .remind_logic import JST, ParseError, parse_due
-from .task_domain import ALL_DEPARTMENTS
+from .task_domain import ALL_DEPARTMENTS, TITLE_MAX
 
 ASK_MODELS = ("auto", "sonnet", "opus")          # gemini は選択肢に出さない(未導入)
 ASK_EFFORTS = ("auto", "low", "medium", "high", "xhigh")
@@ -23,11 +23,20 @@ REMIND_REPEATS = ("none", "daily", "weekly", "monthly")
 # done(2026-12-12): 承認待ちの候補を「完了済み」として閉じる。台帳では ng と同じ閉じ方に目印を付ける
 SCREENING_ACTIONS = ("ok", "ng", "done", "undo", "return")
 
+# 入力の大きさは、普段は当たらない大きさにしてある(超えたら切らずに断る)。Discord に 1 通で出すものだけは、
+# Discord の 1 通(2,000 字)に収まる大きさ。
+QUESTION_MAX = 10_000
+TONE_MAX = 1_000
+DOC_CONTENT_MAX = 50_000        # 長いメールの校閲・返信の草案もここを通る
+IMAGE_PROMPT_MAX = 10_000
+REMIND_TEXT_MAX = 1_500
+NOTICE_TEXT_MAX = 1_900
+RETURN_COMMENT_MAX = 10_000
+
 # タスクの起票支援(taskdraft・2026-11-09、契約 §9)。名簿と未完了のタスクは統合アプリのサーバーが足す。
-TASKDRAFT_OVERVIEW_MAX = 2000
-TASKDRAFT_ROSTER_MAX = 80
-TASKDRAFT_OPEN_TASKS_MAX = 40   # 連携口の本文の上限(64 KB)に収める
-TASKDRAFT_TAGS_MAX = 5
+TASKDRAFT_OVERVIEW_MAX = 20_000
+TASKDRAFT_ROSTER_MAX = 1_000
+TASKDRAFT_OPEN_TASKS_MAX = 1_000
 TASKDRAFT_COUNT_MAX = 9999
 _TASK_USER_RE = re.compile(r"[a-z0-9-]{1,64}\Z")
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
@@ -106,10 +115,10 @@ def ask_input(payload: dict, *, gemini: bool, extra_models: tuple = ()) -> dict:
     if model == "gemini" and not gemini:
         raise InputError("Gemini はいまの設定では使えません", code="MODEL_UNAVAILABLE")
     return {
-        "question": clean_text(payload.get("question"), field="質問", max_len=1000, min_len=1),
+        "question": clean_text(payload.get("question"), field="質問", max_len=QUESTION_MAX, min_len=1),
         "model": _choice(model, models, field="モデル", default="auto"),
         "effort": _choice(payload.get("effort"), ASK_EFFORTS, field="考える深さ", default="auto"),
-        "tone": clean_text(payload.get("tone"), field="口調", max_len=100, optional=True),
+        "tone": clean_text(payload.get("tone"), field="口調", max_len=TONE_MAX, optional=True),
         "format": _choice(payload.get("format"), ASK_FORMATS, field="形式", default=None),
     }
 
@@ -124,7 +133,7 @@ def doc_input(payload: dict, *, gemini: bool, extra_models: tuple = ()) -> dict:
         raise InputError("資料参照は true / false で指定してください")
     return {
         "docType": _choice(payload.get("docType"), DOC_TYPE_IDS, field="文書の種類"),
-        "content": clean_text(payload.get("content"), field="内容", max_len=2000, min_len=1, multiline=True),
+        "content": clean_text(payload.get("content"), field="内容", max_len=DOC_CONTENT_MAX, min_len=1, multiline=True),
         "format": _choice(payload.get("format"), DOC_FORMATS, field="形式"),
         "useSources": use_sources,
         "model": _choice(model, ASK_MODELS + (("gemini",) if gemini else ()) + tuple(extra_models), field="モデル",
@@ -135,7 +144,7 @@ def doc_input(payload: dict, *, gemini: bool, extra_models: tuple = ()) -> dict:
 def image_input(payload: dict) -> dict:
     _only(payload, {"prompt", "aspect"})
     return {
-        "prompt": clean_text(payload.get("prompt"), field="説明", max_len=1000, min_len=1, multiline=True),
+        "prompt": clean_text(payload.get("prompt"), field="説明", max_len=IMAGE_PROMPT_MAX, min_len=1, multiline=True),
         "aspect": _choice(payload.get("aspect"), IMAGE_ASPECTS, field="縦横比", default="1:1"),
     }
 
@@ -147,7 +156,7 @@ def remind_create_input(payload: dict, *, now: datetime | None = None) -> dict:
     target = payload.get("targetId")
     channel = payload.get("channelId")
     return {
-        "text": clean_text(payload.get("text"), field="内容", max_len=500, min_len=1),
+        "text": clean_text(payload.get("text"), field="内容", max_len=REMIND_TEXT_MAX, min_len=1),
         "due": due_text,
         "targetId": None if target is None else user_id_text(target, field="対象"),
         "repeat": _choice(payload.get("repeat"), REMIND_REPEATS, field="繰り返し", default="none"),
@@ -155,11 +164,11 @@ def remind_create_input(payload: dict, *, now: datetime | None = None) -> dict:
     }
 
 
-NOTICE_TARGETS_MAX = 30
+NOTICE_TARGETS_MAX = 200   # 1 人ずつ DM を送るので、1 回の依頼が長くなりすぎない大きさ
 
 
 def notice_input(payload: dict) -> dict:
-    """統合アプリからの個人あての知らせ(2026-11-11)。対象は "discord-<ID>" を 1〜30 人、本文は 1〜500 字(改行可)。
+    """統合アプリからの個人あての知らせ(2026-11-11)。対象は "discord-<ID>" の一覧、本文は改行可。
 
     対象は <ID> の数字だけにして返す(同じ人は 1 回)。委員かどうかは連携口が確かめる。
     """
@@ -174,7 +183,7 @@ def notice_input(payload: dict) -> dict:
             targets.append(target)
     return {
         "targetIds": targets,
-        "text": clean_text(payload.get("text"), field="内容", max_len=500, min_len=1, multiline=True),
+        "text": clean_text(payload.get("text"), field="内容", max_len=NOTICE_TEXT_MAX, min_len=1, multiline=True),
     }
 
 
@@ -182,7 +191,7 @@ def screening_input(action: str, payload: dict) -> dict:
     _only(payload, {"comment"})
     if action not in SCREENING_ACTIONS:
         raise InputError("操作の指定が正しくありません", code="VALIDATION")
-    comment = clean_text(payload.get("comment"), field="コメント", max_len=1000,
+    comment = clean_text(payload.get("comment"), field="コメント", max_len=RETURN_COMMENT_MAX,
                          multiline=True, optional=action != "return")
     if action == "return" and not comment:
         raise InputError("差し戻しにはコメントが必要です")
@@ -201,10 +210,10 @@ def _date_only(value, *, field: str) -> str | None:
     return value
 
 
-def _department_keys(value, *, field: str, max_len: int) -> list[str]:
+def _department_keys(value, *, field: str) -> list[str]:
     if value is None:
         return []
-    if not isinstance(value, list) or len(value) > max_len:
+    if not isinstance(value, list):
         raise InputError(f"{field} の指定が正しくありません")
     out: list[str] = []
     for key in value:
@@ -227,12 +236,9 @@ def _count(value, *, field: str) -> int:
     return value
 
 
-SCREENING_POSTS_MAX = 6   # 1 人の役職の数(アプリの「部署の割り振り」の上限と同じ)
-
-
 def _posts(value) -> list[dict]:
     """名簿の役職(2026-12-27)。[{"name": "会計課長", "department": "kaikei"}]。部局を持たない役職(委員長など)は null。"""
-    if not isinstance(value, list) or len(value) > SCREENING_POSTS_MAX:
+    if not isinstance(value, list):
         raise InputError("候補の役職の指定が正しくありません")
     out = []
     for post in value:
@@ -241,8 +247,8 @@ def _posts(value) -> list[dict]:
         _only(post, {"name", "department"})
         where = post.get("department")
         if where is not None:
-            where = _department_keys([where], field="候補の役職の部局", max_len=1)[0]
-        out.append({"name": clean_text(post.get("name"), field="候補の役職", max_len=30, min_len=1), "department": where})
+            where = _department_keys([where], field="候補の役職の部局")[0]
+        out.append({"name": clean_text(post.get("name"), field="候補の役職", max_len=100, min_len=1), "department": where})
     return out
 
 
@@ -263,19 +269,19 @@ def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
         seen.add(ident)
         entry = {
             "id": ident,
-            "name": clean_text(person.get("name"), field="候補の名前", max_len=40, min_len=1),
-            "departments": _department_keys(person.get("departments"), field="候補の所属", max_len=10),
+            "name": clean_text(person.get("name"), field="候補の名前", max_len=100, min_len=1),
+            "departments": _department_keys(person.get("departments"), field="候補の所属"),
             "lead": _count(person.get("lead", 0), field="主担当"),
             "helper": _count(person.get("helper", 0), field="副担当"),
             "overdue": _count(person.get("overdue", 0), field="期限超過"),
-            "history": _department_keys(person.get("history"), field="担当した部局", max_len=10),
+            "history": _department_keys(person.get("history"), field="担当した部局"),
         }
         if raci_history and person.get("raciHistory") is not None:
             held = person["raciHistory"]
             if not isinstance(held, dict):
                 raise InputError("承認・相談・報告の歴の指定が正しくありません")
             _only(held, {"accountable", "consulted", "informed"})
-            entry["raciHistory"] = {f: _department_keys(held.get(f), field="承認・相談・報告の歴", max_len=10)
+            entry["raciHistory"] = {f: _department_keys(held.get(f), field="承認・相談・報告の歴")
                                     for f in ("accountable", "consulted", "informed")}
         if raci_history and person.get("posts") is not None:
             entry["posts"] = _posts(person["posts"])
@@ -289,7 +295,6 @@ def screening_roster_input(value) -> list[dict]:
 
 
 _RACI_KEY_RE = re.compile(r"[RHACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})\Z")   # H は副担当(2026-12-28)
-SCREENING_RACI_SKIP_MAX = 20
 
 
 def screening_raci_choice(action: str, value) -> dict:
@@ -304,7 +309,7 @@ def screening_raci_choice(action: str, value) -> dict:
     _only(value, {"skip", "pick"})
 
     def keys(raw) -> list[str]:
-        if not isinstance(raw, list) or len(raw) > SCREENING_RACI_SKIP_MAX:
+        if not isinstance(raw, list):
             raise InputError("RACI の案の指定が正しくありません")
         out: list[str] = []
         for key in raw:
@@ -332,7 +337,7 @@ def taskdraft_input(payload: dict) -> dict:
             raise InputError("親タスクの指定が正しくありません")
         _only(parent, {"id", "title"})
         parent = {"id": _task_user(parent.get("id"), field="親タスク"),
-                  "title": clean_text(parent.get("title"), field="親タスクの題", max_len=120, min_len=1)}
+                  "title": clean_text(parent.get("title"), field="親タスクの題", max_len=TITLE_MAX, min_len=1)}
     roster = _roster(payload.get("roster", []))
     tasks_raw = payload.get("openTasks", [])
     if not isinstance(tasks_raw, list) or len(tasks_raw) > TASKDRAFT_OPEN_TASKS_MAX:
@@ -344,8 +349,8 @@ def taskdraft_input(payload: dict) -> dict:
         _only(task, {"title", "tags", "assigneeId", "deadline"})
         assignee = task.get("assigneeId")
         open_tasks.append({
-            "title": clean_text(task.get("title"), field="タスクの題", max_len=120, min_len=1),
-            "tags": _department_keys(task.get("tags"), field="タスクの部局", max_len=TASKDRAFT_TAGS_MAX),
+            "title": clean_text(task.get("title"), field="タスクの題", max_len=TITLE_MAX, min_len=1),
+            "tags": _department_keys(task.get("tags"), field="タスクの部局"),
             "assigneeId": None if assignee is None else _task_user(assignee, field="タスクの担当"),
             "deadline": _date_only(task.get("deadline"), field="タスクの期限"),
         })
@@ -353,7 +358,7 @@ def taskdraft_input(payload: dict) -> dict:
         "overview": clean_text(payload.get("overview"), field="概略", max_len=TASKDRAFT_OVERVIEW_MAX,
                                min_len=1, multiline=True),
         "deadline": _date_only(payload.get("deadline"), field="全体の期限"),
-        "tags": _department_keys(payload.get("tags"), field="部局", max_len=TASKDRAFT_TAGS_MAX),
+        "tags": _department_keys(payload.get("tags"), field="部局"),
         "parent": parent,
         "useSources": use_sources,
         "roster": roster,
@@ -402,16 +407,6 @@ def parse_due_input(text: str, now: datetime | None = None) -> datetime:
         return parse_due(value, now)
     except ParseError as error:
         raise InputError(str(error)) from error
-
-
-def may_complete(actor_id: int, is_admin: bool, rem: dict) -> bool:
-    """完了できるのは登録者・催促対象・役員(manage_guild)。reminders.py の /remind done と同じ規則。"""
-    return bool(is_admin or actor_id == rem.get("creator_id") or actor_id == rem.get("target_id"))
-
-
-def may_delete(actor_id: int, is_admin: bool, rem: dict) -> bool:
-    """削除できるのは登録者・役員(manage_guild)。reminders.py の /remind delete と同じ規則。"""
-    return bool(is_admin or actor_id == rem.get("creator_id"))
 
 
 def sniff_image_mime(data: bytes) -> str | None:

@@ -28,7 +28,7 @@ const similar = (...numbers: string[]) => row('H-001', { state: 'similar', messa
 describe('the 控え read again', () => {
   it('keeps what was chosen for a row that is as it was', () => {
     const d = { 'H-001': draft('skip', { reason: '合成の理由' }), 'H-002': draft('import', { witnessId: 'u-1' }) };
-    const p = plan(row('H-001'), row('H-002', { witness: 'required' }));
+    const p = plan(row('H-001'), row('H-002', { witness: 'optional' }));
     expect(carry(p, d, structuredClone(p))).toEqual(d);
   });
 
@@ -75,8 +75,11 @@ describe('what is sent', () => {
   });
 
   it('says what a choice still needs', () => {
-    const p = plan(row('H-001', { witness: 'required' }), row('H-002'), row('H-003'));
-    expect(missingOf(p, { 'H-002': draft('same'), 'H-003': draft('skip', { reason: ' ' }) }).map((m) => [m.number, m.field])).toEqual([['H-001', 'witnessId'], ['H-002', 'tx'], ['H-003', 'reason']]);
+    const p = plan(row('H-001', { witness: 'optional' }), row('H-002'), row('H-003'));
+    const d = { 'H-002': draft('same'), 'H-003': draft('skip', { reason: ' ' }) };
+    expect(missingOf(p, d).map((m) => [m.number, m.field])).toEqual([['H-002', 'tx']]);
+    // The one who watched and the reason are optional: sent as they are, empty or not at all.
+    expect(decisionsOf(p, { ...d, 'H-002': draft('same', { tx: 'T-1' }) })).toEqual([{ number: 'H-001', choice: 'import' }, { number: 'H-002', choice: 'same', tx: 'T-1' }, { number: 'H-003', choice: 'skip', reason: '' }]);
   });
 });
 

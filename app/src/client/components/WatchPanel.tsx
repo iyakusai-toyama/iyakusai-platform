@@ -21,13 +21,14 @@ import {
   type FeatureConfigView,
 } from '../../shared/feature-config';
 import { api, fmtDate, toFailure } from '../api';
+import { overLimit } from '../textLimit';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import './watch.css';
 
 // 設定 › 期限と見張り (2026-12-11, ../../docs/watch.md, access administrators): what breaks silently, on one screen.
 // Each check shows its level (正常・注意・警告・分からない — 分からない is never counted as fine), when it was last seen,
-// the days left of a deadline, and what to look at. The master administrators add, edit and delete the deadlines
+// the days left of a deadline, and what to look at. Whoever sees it adds, edits and deletes the deadlines
 // outside the app. Asked when the settings open and with 再読み込み (the server keeps its TLS handshakes a while).
 // Below the checks, the optional features (2026-12-11): on, not set up, or stopped and why, as the server's start saw
 // them; a stopped one counts as 警告 at the top.
@@ -53,10 +54,10 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', date: '', note: '' };
 
 function draftProblem(d: Draft): string | null {
   if (!d.name.trim()) return '名前を入力してください。';
-  if (d.name.trim().length > EXTERNAL_DEADLINE_LIMITS.name) return `名前は ${EXTERNAL_DEADLINE_LIMITS.name} 文字までです。`;
+  const name = overLimit('名前', d.name.trim(), EXTERNAL_DEADLINE_LIMITS.name);
+  if (name) return name;
   if (!isDeadlineDate(d.date)) return '期限の日付を入力してください。';
-  if (d.note.trim().length > EXTERNAL_DEADLINE_LIMITS.note) return `メモは ${EXTERNAL_DEADLINE_LIMITS.note} 文字までです。`;
-  return null;
+  return overLimit('メモ', d.note.trim(), EXTERNAL_DEADLINE_LIMITS.note);
 }
 
 export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean) => void }) {
@@ -136,7 +137,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
     <form className="watch-form" onSubmit={submit} data-testid="watch-deadline-form" aria-label={d.id === null ? '期限の追加' : '期限の編集'}>
       <label>
         名前（例：ドメイン iyakusai.example）
-        <input type="text" value={d.name} maxLength={EXTERNAL_DEADLINE_LIMITS.name} onChange={(e) => setDraft({ ...d, name: e.target.value })} required />
+        <input type="text" value={d.name} onChange={(e) => setDraft({ ...d, name: e.target.value })} required />
       </label>
       <label>
         期限（この日まで有効）
@@ -144,7 +145,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
       </label>
       <label>
         メモ（任意・どこで更新するか など。この画面にだけ表示）
-        <input type="text" value={d.note} maxLength={EXTERNAL_DEADLINE_LIMITS.note} onChange={(e) => setDraft({ ...d, note: e.target.value })} />
+        <input type="text" value={d.note} onChange={(e) => setDraft({ ...d, note: e.target.value })} />
       </label>
       <p className="hint">パスワード・契約番号・カード番号は入力しないでください。名前と日付は、期限が近づくと Discord の #システム課only にも知らせます。</p>
       <div className="watch-form-actions">
@@ -202,11 +203,11 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
           {!data.deadlines.available && <p className="hint">このサーバーには外の期限の保存先がありません。</p>}
           {data.deadlines.unreadable && (
             <p className="status error" role="alert" data-testid="watch-deadlines-unreadable">
-              保存した期限を読み込めません（{data.deadlines.unreadable}）。いまは空として表示しています。{data.deadlines.canEdit ? '追加して保存すると、新しい一覧に切り替わります（読めないファイルは別名で残ります）。' : ''}
+              保存した期限を読み込めません（{data.deadlines.unreadable}）。いまは空として表示しています。追加して保存すると、新しい一覧に切り替わります（読めないファイルは別名で残ります）。
             </p>
           )}
           {data.deadlines.available && data.deadlines.items.length === 0 && !data.deadlines.unreadable && (
-            <p className="empty">まだ登録がありません。{data.deadlines.canEdit ? 'ドメインやサーバーの契約の期限を追加してください。' : '追加できるのはマスター管理者です。'}</p>
+            <p className="empty">まだ登録がありません。ドメインやサーバーの契約の期限を追加してください。</p>
           )}
           {data.deadlines.items.length > 0 && (
             <ul className="watch-items" aria-label="外の期限" data-testid="watch-deadlines">
@@ -225,34 +226,33 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
                       </span>
                     </div>
                     {d.note && <p className="watch-item-summary">{d.note}</p>}
-                    {data.deadlines.canEdit &&
-                      (removing === d.id ? (
-                        <div className="watch-form-actions" role="group" aria-label={`「${d.name}」の削除の確認`}>
-                          <span>「{d.name}」を削除しますか？</span>
-                          <button type="button" className="danger" disabled={busy} onClick={() => remove(d)}>
-                            削除する
-                          </button>
-                          <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
-                            キャンセル
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="watch-form-actions">
-                          <button type="button" className="secondary" disabled={busy || draft !== null} onClick={() => (setDraft({ id: d.id, name: d.name, date: d.date, note: d.note }), setDone(null), setError(null))}>
-                            編集
-                          </button>
-                          <button type="button" className="secondary" disabled={busy || draft !== null} onClick={() => (setRemoving(d.id), setDone(null))}>
-                            削除
-                          </button>
-                        </div>
-                      ))}
+                    {removing === d.id ? (
+                      <div className="watch-form-actions" role="group" aria-label={`「${d.name}」の削除の確認`}>
+                        <span>「{d.name}」を削除しますか？</span>
+                        <button type="button" className="danger" disabled={busy} onClick={() => remove(d)}>
+                          削除する
+                        </button>
+                        <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
+                          キャンセル
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="watch-form-actions">
+                        <button type="button" className="secondary" disabled={busy || draft !== null} onClick={() => (setDraft({ id: d.id, name: d.name, date: d.date, note: d.note }), setDone(null), setError(null))}>
+                          編集
+                        </button>
+                        <button type="button" className="secondary" disabled={busy || draft !== null} onClick={() => (setRemoving(d.id), setDone(null))}>
+                          削除
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ),
               )}
             </ul>
           )}
-          {data.deadlines.canEdit && draft?.id === null && form(draft)}
-          {data.deadlines.canEdit && draft === null && data.deadlines.items.length < EXTERNAL_DEADLINE_LIMITS.items && (
+          {data.deadlines.available && draft?.id === null && form(draft)}
+          {data.deadlines.available && draft === null && (
             <p>
               <button type="button" disabled={busy} onClick={() => (setDraft(EMPTY_DRAFT), setDone(null), setError(null), setRemoving(null))}>
                 ＋ 期限を追加

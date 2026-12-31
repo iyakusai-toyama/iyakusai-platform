@@ -1,14 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView } from '../../../../shared/books';
-import { isAdvanceAccount, isSuspenseAccount, LEDGER_LIMITS, reclassSide, type TxKind } from '../../../../shared/books-ledger';
+import { isAdvanceAccount, isSuspenseAccount, reclassSide, type TxKind } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxDraft, TxView } from '../../../../shared/books-ledger-tx';
 import { counterpartyKey, type TxSuggestion, type TxSuggestionsResponse } from '../../../../shared/books-tx-suggest';
 import { departmentChoices } from '../../../../shared/departments';
-import { api, apiForm } from '../../../api';
+import { api } from '../../../api';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
 import { heldValues, useHeldForm } from '../../../heldForms';
 import { HeldLine } from '../../HeldForms';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
+import { sendReceipts } from '../receiptFiles';
 import { YenInput } from '../YenInput';
 import { yenProblem } from '../yenText';
 import { afterError, attachPicked, fieldsOf, FileboxPick, savedWords, type AfterSave } from '../filebox/FileboxPick';
@@ -18,7 +19,7 @@ import './tx-form.css';
 // from an account), 収入 (money came into one), 移動 (from an account to another: a deposit, a withdrawal) and 付け替え
 // (no money moves; an amount goes from one 科目 to another of the same kind, the old 振替). The kind comes first, as on
 // freee's entry, then the day, the amount and the accounts. 発生日 opens only when it is not the day the money moved (a
-// cost of last month paid now): the year and the number go by it. 直す keeps the number and needs a reason.
+// cost of last month paid now): the year and the number go by it. 直す keeps the number (a reason may be left).
 // Shorter to fill (2026-12-11, R5 of 会計の使いやすさ見直し): the kind is one row of small choices; the day and the
 // amount share a row on a wide screen; the 相手先 comes next and offers those written before — one chosen fills the
 // 口座・科目・部局 not touched yet from its last transaction of the same kind (as 証憑から選ぶ does); the 科目 says what
@@ -481,22 +482,10 @@ export function TxForm({
       setToken(newClientToken());
       let after: AfterSave | undefined;
       if (takesFiles && (files.length > 0 || picked)) {
-        let sent = 0;
-        let uploadError: string | null = null;
-        for (const file of files) {
-          try {
-            const body = new FormData();
-            body.append('file', file, file.name);
-            await apiForm(`/api/books/ledger/tx/${encodeURIComponent(saved.tx.id)}/receipts`, body);
-            sent += 1;
-          } catch (err) {
-            uploadError = failureOf(err).message;
-            break;
-          }
-        }
+        const upload = await sendReceipts(`/api/books/ledger/tx/${encodeURIComponent(saved.tx.id)}/receipts`, files);
         // The file of 証憑 last: taken by another person since, it fails alone (the transaction and the files stay).
         const pickedError = picked ? await attachPicked(picked, { kind: 'tx', id: saved.tx.id }) : null;
-        after = { sent, error: uploadError, picked: picked ? { item: picked, error: pickedError } : null };
+        after = { ...upload, picked: picked ? { item: picked, error: pickedError } : null };
       }
       if (mode === 'continue' && onContinue && !editing) {
         next(saved, after);
@@ -745,7 +734,6 @@ export function TxForm({
           <input
             type="text"
             value={counterparty}
-            maxLength={BOOKS_LIMITS.counterparty}
             onChange={(e) => setCounterparty(e.target.value)}
             aria-invalid={error?.field === 'counterparty'}
             list={counterpartyChoices.length > 0 ? `${ids}-counterparties` : undefined}
@@ -826,7 +814,7 @@ export function TxForm({
       )}
       <label>
         摘要
-        <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="tx-memo" />
+        <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="tx-memo" />
         <span className="hint">何のお金か</span>
       </label>
       {fieldError('memo')}
@@ -835,7 +823,6 @@ export function TxForm({
         <input
           type="text"
           value={shownDepartment}
-          maxLength={BOOKS_LIMITS.department}
           onChange={(e) => {
             setDepartment(e.target.value);
             touch('department');
@@ -858,8 +845,8 @@ export function TxForm({
       {editing && (
         <>
           <label>
-            変更する理由（記録に残ります）
-            <input type="text" value={reason} maxLength={LEDGER_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="tx-reason" />
+            変更する理由（任意・記録に残ります）
+            <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="tx-reason" />
           </label>
           {fieldError('reason')}
         </>

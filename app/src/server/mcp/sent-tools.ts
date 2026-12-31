@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { LIMITS } from '../../shared/api.js';
 import { MAIL_SENT_STATE_LABELS, type MailSentItem } from '../../shared/mailbox.js';
 import type { User } from '../domain/types.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
@@ -23,7 +24,7 @@ export function registerSentTools({ server, run, mail, reader }: { server: McpSe
         MAIL_NOTICE,
       ].join('\n'),
       inputSchema: z.object({
-        query: z.string().max(200).optional().describe('探す語句（空白で区切ると、すべてを含むもの）'),
+        query: z.string().max(LIMITS.queryMaxLength).optional().describe('探す語句（空白で区切ると、すべてを含むもの）'),
         mailboxId: z.string().regex(/^[a-z0-9-]{1,40}$/).optional().describe('受信箱の ID（mail_list_mailboxes の mailboxId）'),
         mine: z.boolean().optional().describe('接続した委員が送ったものだけ'),
         problemsOnly: z.boolean().optional().describe('送れなかったもの・送れたか分からないものだけ'),

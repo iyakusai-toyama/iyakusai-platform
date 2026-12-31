@@ -3,10 +3,12 @@ import { ApiFailure, api, fmtDate, fmtListDate, toFailure } from '../../api';
 import { useConfirm } from '../../confirm';
 import { passkeysSupported } from '../../passkey';
 import { reauthFailureMessage, reauthWithPasskey, reauthWithPassword } from '../../reauth';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { ImpactNote } from '../ImpactNote';
 import { ConfirmForm } from '../ConfirmForm';
 import { LoadStatus } from '../LoadStatus';
+import { OverLimit } from '../OverLimit';
 import { MFA_REQUIRED } from '../../../shared/mfa';
 import {
   VAULT_AWAY_MINUTES,
@@ -35,19 +37,21 @@ import './vault.css';
 
 // パスワード帳 (2026-11-23, its own tab). One screen: the groups as filters, a search, and the passwords with their copy
 // buttons, the most frequent task. Values (passwords, notes) are fetched one at a time on a button, kept in this
-// component's state only (never the address, the title, storage or a loader's cache), and dropped when the screen
-// locks: after as long without use as a typed password is good for (the server's revealMinutes: 60 minutes on the
-// committee's server since 2026-11-23, the chair's choice), when the tab is hidden, and when the screen is left.
-// A copied value is cleared from the clipboard 30 seconds later.
+// component's state only (never the address, the title, storage or a loader's cache), and dropped when the browser tab
+// is hidden (the list stays, 2026-12-31: people go back and forth to paste what they copied) and when the screen locks:
+// after as long without use as a typed password is good for (the server's revealMinutes: 60 minutes on the committee's
+// server since 2026-11-23, the chair's choice), and when the screen is left. A copied value is cleared from the
+// clipboard two minutes later.
 //
 // With 開くたびに2段階認証 on (2026-12-24, an administrator's setting), each opening asks for the second factor as well:
-// coming to this tab, after 閉じる, after the time without use, a reload. Going to another browser tab (to paste what was
-// copied) closes the screen as before, but back within VAULT_AWAY_MINUTES the same opening goes on.
+// coming to this tab, after 閉じる, after the time without use, a reload, and after more than VAULT_AWAY_MINUTES in another
+// browser tab (within them the same opening goes on).
 //
 // Words (2026-11-24, the chair's choice): a section is a グループ on the screen, an entry a パスワード, and the people
 // who may open a group are always 見られる人. The API and the code keep section/entry.
 
-const CLIPBOARD_CLEAR_MS = 30_000;
+const CLIPBOARD_CLEAR_MINUTES = 2;
+const CLIPBOARD_CLEAR_MS = CLIPBOARD_CLEAR_MINUTES * 60_000;
 const ALL = 'all';
 
 type Revealed = Record<string, Partial<Record<VaultRevealField, string>>>;
@@ -60,8 +64,7 @@ const COPY_LABELS: Record<CopyField, string> = { username: 'ユーザー名', em
 /** The list's narrower label for the same field (the form and the paper copy say it in full). */
 const LIST_LABELS: Record<CopyField, string> = { username: 'ユーザー名', email: '登録メール' };
 
-// The clipboard is cleared 30 seconds after a copy even when the book has closed meanwhile (the usual case: the person
-// went to another tab to paste). The timer lives outside the components, and a clear the browser refused because the
+// The clipboard is cleared that long after a copy even when the book has closed meanwhile. The timer lives outside the components, and a clear the browser refused because the
 // page was not in front is tried again when the page comes back.
 let clipboardDue: number | null = null;
 let clipboardTimer: number | null = null;
@@ -175,22 +178,8 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
   /** Until when this opening is good (開くたびに2段階認証), else null. */
   const [openUntil, setOpenUntil] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  // Left for another browser tab: when the opening ends if the person does not come back.
-  const awayUntil = useRef<number | null>(null);
-  const awayTimer = useRef<number | null>(null);
-  const endAway = useCallback(() => {
-    awayUntil.current = null;
-    if (awayTimer.current !== null) window.clearTimeout(awayTimer.current);
-    awayTimer.current = null;
-  }, []);
   // Leaving the password book (another tab of the app, signing out) ends its opening.
-  useEffect(
-    () => () => {
-      endAway();
-      closeVault();
-    },
-    [endAway],
-  );
+  useEffect(() => closeVault, []);
 
   const byId = useMemo(() => new Map(list.map((s) => [s.id, s])), [list]);
   // A group that went away (removed, or the person was taken off it) falls back to all.
@@ -221,22 +210,15 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     },
     [askPassword, askFactor],
   );
-  const close = useCallback(
-    (why: string, away = false) => {
-      endAway();
-      if (away) {
-        awayUntil.current = Date.now() + VAULT_AWAY_MINUTES * 60_000;
-        awayTimer.current = window.setTimeout(closeVault, VAULT_AWAY_MINUTES * 60_000);
-      } else closeVault();
-      setPhase('closed');
-      setClosedWhy(why);
-      setShowSettings(false);
-      setPrinting(null);
-      setPrintAsk(null);
-      setTool((t) => (t === 'events' ? null : t));
-    },
-    [endAway],
-  );
+  const close = useCallback((why: string) => {
+    closeVault();
+    setPhase('closed');
+    setClosedWhy(why);
+    setShowSettings(false);
+    setPrinting(null);
+    setPrintAsk(null);
+    setTool((t) => (t === 'events' ? null : t));
+  }, []);
   const showList = () => {
     setPhase('open');
     setOpenKey((n) => n + 1);
@@ -244,9 +226,6 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
   };
   /** The password is good: the list, or the second factor first when this opening needs one. */
   const reopen = () => {
-    // The timer alone would not do: a page the browser had put to sleep wakes with its timers late.
-    if (awayUntil.current !== null && Date.now() > awayUntil.current) closeVault();
-    endAway();
     if (required && !hasOpening()) askFactor();
     else showList();
   };
@@ -417,12 +396,14 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
               <OpenBook
                 key={openKey}
                 idleMinutes={meta.revealMinutes}
+                awayMinutes={required ? VAULT_AWAY_MINUTES : null}
                 selected={current}
                 sections={list}
                 byId={byId}
                 onClearFilter={() => setSelected(ALL)}
                 onFail={fail}
                 onClose={close}
+                onHidden={donePrinting}
                 onChanged={entriesChanged}
                 onAskPrint={askPrint}
                 onReauthed={reauthed}
@@ -440,25 +421,30 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
 /** The list and its values. Mounted while the book is open; closing it (or losing the password) unmounts it. */
 function OpenBook({
   idleMinutes,
+  awayMinutes,
   selected,
   sections,
   byId,
   onClearFilter,
   onFail,
   onClose,
+  onHidden,
   onChanged,
   onAskPrint,
   onReauthed,
   onReopened,
 }: {
   idleMinutes: number;
+  /** How long another browser tab may be in front before the book closes (開くたびに2段階認証); null: until the time without use. */
+  awayMinutes: number | null;
   selected: string;
   sections: VaultSectionSummary[];
   byId: Map<string, VaultSectionSummary>;
   onClearFilter: () => void;
   onFail: (err: unknown) => void;
-  /** `away`: only another browser tab was brought to the front. */
-  onClose: (why: string, away?: boolean) => void;
+  onClose: (why: string) => void;
+  /** Another browser tab came to the front: the values outside this list (a paper copy being printed) go too. */
+  onHidden: () => void;
   onChanged: () => void;
   onAskPrint: (sectionId: string) => void;
   onReauthed: () => void;
@@ -491,9 +477,9 @@ function OpenBook({
     editingRef.current = editing;
   }, [editing]);
 
-  // Hidden tab, or as long without use as a typed password is good for: close (which drops everything here). A form
-  // being filled in stays when the tab is hidden (people go to the service's own page to copy its address or ID):
-  // only the values shown in the list go, and the new password goes back to dots.
+  // Hidden tab: the values shown go, the new password of a form goes back to dots, and the rest stays (people go to the
+  // service's own page to paste what they copied, or to copy its address or ID). As long without use as a typed password
+  // is good for, or away for longer than awayMinutes with no form open: close (which drops everything here).
   const rootRef = useRef<HTMLDivElement>(null);
   const lastUse = useRef(0);
   useEffect(() => {
@@ -501,14 +487,23 @@ function OpenBook({
     const touch = () => {
       lastUse.current = Date.now();
     };
+    let awayUntil: number | null = null;
+    let awayTimer: number | undefined;
+    const leave = () => onClose(`${awayMinutes} 分以上離れていたため、閉じました。`);
     const hidden = () => {
-      if (document.visibilityState !== 'hidden') return;
-      if (editingRef.current) {
+      window.clearTimeout(awayTimer);
+      if (document.visibilityState === 'hidden') {
         setRevealed({});
         setMaskTick((n) => n + 1);
+        onHidden();
+        if (awayMinutes === null || editingRef.current) return;
+        awayUntil = Date.now() + awayMinutes * 60_000;
+        awayTimer = window.setTimeout(leave, awayMinutes * 60_000);
         return;
       }
-      onClose('画面を離れたため、非表示にしました。', true);
+      // The timer alone would not do: a page the browser had put to sleep wakes with its timers late.
+      if (awayUntil !== null && Date.now() > awayUntil) leave();
+      awayUntil = null;
     };
     const root = rootRef.current;
     root?.addEventListener('pointerdown', touch);
@@ -522,9 +517,10 @@ function OpenBook({
       root?.removeEventListener('pointerdown', touch);
       root?.removeEventListener('keydown', touch);
       document.removeEventListener('visibilitychange', hidden);
+      window.clearTimeout(awayTimer);
       window.clearInterval(timer);
     };
-  }, [onClose, idleMinutes]);
+  }, [onClose, onHidden, idleMinutes, awayMinutes]);
 
   const failHere = (err: unknown) => {
     if (isReauth(err) || isUnopened(err)) onFail(err);
@@ -542,7 +538,7 @@ function OpenBook({
       return;
     }
     scheduleClipboardClear();
-    setMessage({ text: `${what}をコピーしました（30 秒後に消去）。`, error: false });
+    setMessage({ text: `${what}をコピーしました（${CLIPBOARD_CLEAR_MINUTES} 分後に消去）。`, error: false });
   };
   const reveal = async (entry: VaultEntryItem, field: VaultRevealField, purpose: 'show' | 'copy' | 'edit'): Promise<string | null> => {
     setMessage(null);
@@ -563,7 +559,8 @@ function OpenBook({
       return;
     }
     const value = await reveal(entry, field, 'show');
-    if (value !== null) setRevealed((r) => ({ ...r, [entry.id]: { ...r[entry.id], [field]: value } }));
+    // Answered after the tab was hidden: not put on the page behind the person's back.
+    if (value !== null && document.visibilityState !== 'hidden') setRevealed((r) => ({ ...r, [entry.id]: { ...r[entry.id], [field]: value } }));
   };
 
   const editable = sections.filter((s) => vaultRoleRank(s.myRole) >= vaultRoleRank('edit'));
@@ -758,19 +755,22 @@ function NewSection({ startOpen = false, onCreated, onFail }: { startOpen?: bool
       setBusy(false);
     }
   };
+  const tooLong = overLimit('名前', name.trim(), VAULT_LIMITS.sectionName) !== null || overLimit('説明', note.trim(), VAULT_LIMITS.sectionNote) !== null;
   return (
     <form className="account-form vault-form vault-section-form" onSubmit={submit} data-testid="vault-section-form">
       <label>
         グループの名前
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={VAULT_LIMITS.sectionName} placeholder="例：システム" required data-testid="vault-section-name" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="例：システム" required data-testid="vault-section-name" />
       </label>
+      <OverLimit label="名前" value={name.trim()} max={VAULT_LIMITS.sectionName} />
       <label>
         説明（任意）
-        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={VAULT_LIMITS.sectionNote} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      <OverLimit label="説明" value={note.trim()} max={VAULT_LIMITS.sectionNote} />
       <p className="hint">作成した人がこのグループの「管理する」になります。</p>
       <div className="admin-actions">
-        <button type="submit" disabled={busy || name.trim() === ''} data-testid="vault-section-create">
+        <button type="submit" disabled={busy || name.trim() === '' || tooLong} data-testid="vault-section-create">
           {busy ? '作成中…' : '作成'}
         </button>
         {!startOpen && (
@@ -1052,29 +1052,39 @@ function EntryForm({
   };
   const oneGroup = sections.length === 1 && sections[0]!.id === sectionId;
   const saveLabel = entry ? '保存' : '登録';
+  const tooLong =
+    name.trim().length > VAULT_LIMITS.entryName ||
+    url.trim().length > VAULT_LIMITS.url ||
+    username.trim().length > VAULT_LIMITS.username ||
+    email.trim().length > VAULT_LIMITS.email ||
+    (changePassword && password.length > VAULT_LIMITS.password) ||
+    (notes ?? '').length > VAULT_LIMITS.notes ||
+    purpose.trim().length > VAULT_LIMITS.purpose;
 
   const form = (
     <form ref={formRef} className="account-form vault-form" onSubmit={submit} aria-label={entry ? `「${entry.name}」を編集` : 'パスワードを登録'} data-testid="vault-form">
       <h4>{entry ? `「${entry.name}」を編集` : 'パスワードを登録'}</h4>
       <label>
         サイト名
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={VAULT_LIMITS.entryName} required data-testid="vault-form-name" />
+        <input value={name} onChange={(e) => setName(e.target.value)} required data-testid="vault-form-name" />
       </label>
+      <OverLimit label="サイト名" value={name.trim()} max={VAULT_LIMITS.entryName} />
       <label>
         URL（任意）
-        <input value={url} onChange={(e) => setUrl(e.target.value)} maxLength={VAULT_LIMITS.url} inputMode="url" placeholder="https://" />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" placeholder="https://" />
       </label>
+      <OverLimit label="URL" value={url.trim()} max={VAULT_LIMITS.url} />
       <label>
         ユーザー名（任意）
-        <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={VAULT_LIMITS.username} autoComplete="off" autoCapitalize="off" spellCheck={false} data-testid="vault-form-username" />
+        <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} data-testid="vault-form-username" />
       </label>
+      <OverLimit label="ユーザー名" value={username.trim()} max={VAULT_LIMITS.username} />
       <label>
         登録メールアドレス（任意）
         <input
           type="text"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          maxLength={VAULT_LIMITS.email}
           inputMode="email"
           autoComplete="off"
           autoCapitalize="off"
@@ -1089,6 +1099,7 @@ function EntryForm({
           </span>
         )}
       </label>
+      <OverLimit label="登録メールアドレス" value={email.trim()} max={VAULT_LIMITS.email} />
       {changePassword ? (
         <div className="vault-password-field">
           <label htmlFor="vault-form-password">パスワード{entry ? '（新しい値）' : ''}</label>
@@ -1101,7 +1112,6 @@ function EntryForm({
               className={showPassword ? undefined : 'vault-masked'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              maxLength={VAULT_LIMITS.password}
               autoComplete="off"
               autoCapitalize="off"
               autoCorrect="off"
@@ -1124,6 +1134,7 @@ function EntryForm({
               ランダムに生成
             </button>
           </div>
+          <OverLimit label="パスワード" value={password} max={VAULT_LIMITS.password} />
         </div>
       ) : (
         <p className="vault-keep">
@@ -1141,15 +1152,19 @@ function EntryForm({
           </button>
         </p>
       ) : (
-        <label>
-          メモ（予備コード・連絡先など。任意）
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={VAULT_LIMITS.notes} rows={3} />
-        </label>
+        <>
+          <label>
+            メモ（予備コード・連絡先など。任意）
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} data-testid="vault-form-notes" />
+          </label>
+          <OverLimit label="メモ" value={notes} max={VAULT_LIMITS.notes} />
+        </>
       )}
       <label>
         用途（任意）
-        <input value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={VAULT_LIMITS.purpose} placeholder="例：協賛企業への請求書の送付" data-testid="vault-form-purpose" />
+        <input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="例：協賛企業への請求書の送付" data-testid="vault-form-purpose" />
       </label>
+      <OverLimit label="用途" value={purpose.trim()} max={VAULT_LIMITS.purpose} />
       <div className="vault-form-group">
         {oneGroup ? (
           <p className="vault-form-group-one" data-testid="vault-form-section-one">
@@ -1176,7 +1191,7 @@ function EntryForm({
             {saveLabel}します（入力内容は消えません）。
           </p>
           {reauthPasskey && (
-            <button type="button" className="secondary" onClick={() => void save(true)} disabled={busy} data-testid="vault-form-reauth-passkey">
+            <button type="button" className="secondary" onClick={() => void save(true)} disabled={busy || tooLong} data-testid="vault-form-reauth-passkey">
               パスキーで確認して{saveLabel}
             </button>
           )}
@@ -1209,7 +1224,7 @@ function EntryForm({
         </div>
       )}
       <div className="admin-actions">
-        <button type="submit" disabled={busy || reopening || name.trim() === '' || sectionId === '' || emailWrong || (reauth && reauthPassword === '')} data-testid="vault-form-save">
+        <button type="submit" disabled={busy || reopening || name.trim() === '' || sectionId === '' || emailWrong || tooLong || (reauth && reauthPassword === '')} data-testid="vault-form-save">
           {busy ? (entry ? '保存中…' : '登録中…') : saveLabel}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>

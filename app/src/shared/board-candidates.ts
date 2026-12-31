@@ -10,26 +10,25 @@ export const BOARD_CANDIDATES_HREF = '#/board/candidates';
 export const boardFromCandidateHref = (id: string) => `#/board?new=1&from=${encodeURIComponent(id)}`;
 
 export const BOARD_CANDIDATE_LIMITS = {
-  /** Drafts one search may give. */
-  items: 12,
+  /** Drafts one search may give: more than one comes to, only so that an answer has an end. The Bot leaves what does not fit for the next search. */
+  items: 1000,
+  /** The title, and the reason: how long the Bot is asked to write them. */
   title: 80,
-  body: 1500,
+  body: 4000,
   reason: 120,
   /** Messages and mails a draft names as what it is from. */
-  sources: 4,
-  excerpt: 600,
-  /** A draft nobody dealt with is taken off the list after these days. */
-  openDays: 30,
+  sources: 100,
+  excerpt: 4000,
   /** 処理済み shows at most this many. */
   handled: 100,
   /** The comment a draft is given back with, and what the Bot says it did with it. */
   comment: 10_000,
-  note: 400,
+  note: 4000,
 } as const;
 
 /** open: to be dealt with; posted: a notice was made of it; dismissed: 不要; replaced: a later search gave a newer draft. */
 export type BoardCandidateState = 'open' | 'posted' | 'dismissed' | 'replaced';
-/** As the screen tells it: an open one whose day has passed, or that is too old, is 期限切れ. */
+/** As the screen tells it: an open one whose day has passed is 期限切れ. */
 export type BoardCandidateStatus = BoardCandidateState | 'expired';
 export const BOARD_CANDIDATE_STATUS_LABELS: Record<BoardCandidateStatus, string> = { open: '未処理', posted: '掲載済み', dismissed: '不要', replaced: '新しい候補あり', expired: '期限切れ' };
 
@@ -127,8 +126,6 @@ export interface BoardCandidateResponse {
   candidate: BoardCandidate;
 }
 
-export function boardCandidateStatus(c: { state: BoardCandidateState; endsOn: string | null; foundAt: string }, today: string, now: string): BoardCandidateStatus {
-  if (c.state !== 'open') return c.state;
-  const old = Date.parse(now) - Date.parse(c.foundAt) > BOARD_CANDIDATE_LIMITS.openDays * 86_400_000;
-  return old || (c.endsOn !== null && c.endsOn < today) ? 'expired' : 'open';
+export function boardCandidateStatus(c: { state: BoardCandidateState; endsOn: string | null }, today: string): BoardCandidateStatus {
+  return c.state === 'open' && c.endsOn !== null && c.endsOn < today ? 'expired' : c.state;
 }

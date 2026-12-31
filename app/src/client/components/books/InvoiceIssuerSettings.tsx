@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { INVOICE_ISSUER_LIMITS, type InvoiceIssuer } from '../../../shared/books-invoice-print';
+import type { InvoiceIssuer } from '../../../shared/books-invoice-print';
 import { INVOICE_TAX_MODE_LABELS, INVOICE_TAX_MODES, INVOICE_TAX_NOTICE, type InvoiceTaxMode } from '../../../shared/books-invoice-tax';
 import type { SignatureView } from '../../../shared/signature';
 import { api, fmtDate } from '../../api';
@@ -148,7 +148,6 @@ function IssuerForm({ issuer, onCancel, onSaved, onConflict }: { issuer: Invoice
       <textarea
         value={text[key]}
         rows={rows}
-        maxLength={INVOICE_ISSUER_LIMITS[key]}
         placeholder={EXAMPLES[key]}
         onChange={(e) => setText({ ...text, [key]: e.target.value })}
         aria-invalid={error?.field === key}

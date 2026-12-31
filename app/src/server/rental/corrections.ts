@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { NOT_VOIDED, type Actor, type CorrectionState, type RentalStore } from './store.js';
-import { borrowerName, canonical, itemCode, operationUuid, RentalError, textField, utcNow } from './validate.js';
+import { borrowerName, canonical, itemCode, lengthProblem, MAX_REASON, operationUuid, RentalError, textField, utcNow } from './validate.js';
 
 // Corrections of registrations made by mistake (requested 2026-10-18): undo an item's latest
 // registration, fix the group of its latest loan, or release an item left "要確認" by a return.
@@ -16,8 +16,10 @@ const ACTIVE = ['loaned', 'borrowed'];
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const parse = (text: unknown): Row | null => (text ? (JSON.parse(String(text)) as Row) : null);
 
-function line(body: Record<string, unknown>, key: string, max: number): string {
-  const value = textField(body, key, max);
+function reasonLine(body: Record<string, unknown>): string {
+  const long = lengthProblem('理由', body.reason, MAX_REASON);
+  if (long) throw new RentalError(400, long);
+  const value = textField(body, 'reason', MAX_REASON);
   if ([...value].some((ch) => ch.codePointAt(0)! < 32 || ch.codePointAt(0) === 127)) throw new RentalError(400, '理由は改行なしで入力してください。');
   return value;
 }
@@ -114,9 +116,9 @@ export class OperationCorrections {
     const store = this.store;
     const p = this.plan(code);
     const describe = (op: Row) => this.describe(op, p.fix);
-    const operations = store.all('SELECT id,action,metadata,server_at FROM operations WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC LIMIT 20', code, p.generation).map(describe);
+    const operations = store.all('SELECT id,action,metadata,server_at FROM operations WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC', code, p.generation).map(describe);
     const corrections = store
-      .all('SELECT kind,operation_id,actor_name,server_at,reason,before_json,after_json FROM operation_corrections WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC LIMIT 20', code, p.generation)
+      .all('SELECT kind,operation_id,actor_name,server_at,reason,before_json,after_json FROM operation_corrections WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC', code, p.generation)
       .map((r) => {
         const before = parse(r.before_json) as { item?: { status?: string }; borrower?: { name?: string } } | null;
         const after = parse(r.after_json) as { item?: { status?: string }; borrower?: { name?: string }; action?: string } | null;
@@ -160,8 +162,7 @@ export class OperationCorrections {
     if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || typeof ledgerGeneration !== 'number' || !Number.isSafeInteger(ledgerGeneration) || ledgerGeneration < 0) {
       throw new RentalError(400, '表示中の物品と台帳の版を指定してください。');
     }
-    const reason = line(body, 'reason', 200);
-    if (kind !== 'borrower' && !reason) throw new RentalError(400, kind === 'void' ? '取り消す理由を入力してください。' : '確認した内容を入力してください。', 'reason_required');
+    const reason = reasonLine(body);
     const target = kind === 'release' ? null : operationUuid(body.target_operation_id);
     if (kind === 'release' && body.target_operation_id != null) throw new RentalError(400, '要確認の解除に登録の指定は要りません。');
     const borrower = kind === 'borrower' ? borrowerName(body.borrower) : null;

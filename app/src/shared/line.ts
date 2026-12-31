@@ -7,6 +7,8 @@ import type { ConnectView } from './connect.js';
 export const LINE_LIMITS = {
   /** Text message limit of the Messaging API. */
   replyMaxLength: 5000,
+  /** The committee's own name for a conversation (one line of the list and of a confirmation). */
+  nameMaxLength: 200,
 } as const;
 
 export type InboxSource = 'email' | 'line';
@@ -168,7 +170,7 @@ export interface LineDraftView {
   /** An uploaded image to send after the text (2026-11-02), and its preview on this server. */
   imageId?: string | null;
   imagePreviewUrl?: string | null;
-  /** Up to four images and three files (2026-11-10). */
+  /** Up to four images, and the files linked in the text (2026-11-10). */
   images?: { id: string; previewUrl: string }[];
   files?: LineFileView[];
 }
@@ -254,7 +256,7 @@ export interface LineMergeTarget {
 }
 
 export interface LinePreviewResponse {
-  /** Opaque, single-use, short-lived confirmation reference. */
+  /** Opaque, single-use confirmation reference, valid until expiresAt. */
   consentId: string;
   expiresAt: string;
   draftId: string;
@@ -339,11 +341,12 @@ export interface LineMediaResponse {
 /**
  * Images and files with a message (2026-11-10). LINE has no file message, so a file goes as a link in the text:
  * the app publishes it under a name nobody can guess until the date the sender chose (1, 7 or 30 days). A message
- * is the text and up to four images (LINE takes five messages per request).
+ * is the text and up to four images (LINE takes five messages per request); with an image or a file the text may be
+ * empty. Every file is two more lines of the one text (5,000 characters), which is why their number has a bound.
  */
 export const LINE_ATTACH_LIMITS = {
   imagesMax: 4,
-  filesMax: 3,
+  filesMax: 10,
   fileMaxBytes: 15 * 1024 * 1024,
   publicDays: [1, 7, 30],
   defaultPublicDays: 7,

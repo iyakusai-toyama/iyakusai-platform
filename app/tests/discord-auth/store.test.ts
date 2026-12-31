@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { AccountStateError, migrateFromMinimum, mergeWithTrial, type AccountState } from '../../src/server/discord-auth/store.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AccountStateError, AccountStore, migrateFromMinimum, mergeWithTrial, type AccountMfa, type AccountState } from '../../src/server/discord-auth/store.js';
 import { CHAIR, GUILD, MEMBER, OTHER } from './helpers.js';
 
 // Synthetic records only: password records are placeholders, never real scrypt output.
@@ -63,5 +66,44 @@ describe('merging the production accounts with the trial at the switch', () => {
     const trial = trialFrom(atTrial);
     expect(() => mergeWithTrial(minimum([minimumAccount(CHAIR, 1, 2, 1), minimumAccount(MEMBER, 2, 2, 2)], 4), trial)).toThrow(AccountStateError);
     expect(() => mergeWithTrial(minimum([minimumAccount(CHAIR, 1, 2, 1), minimumAccount(MEMBER, 2, 2, 2), minimumAccount(OTHER, 9, 2, 3)], 10), trial)).toThrow(AccountStateError);
+  });
+});
+
+describe('more than ten passkeys and remembered browsers', () => {
+  // The versions before 2026-12-31 refuse the whole account file past ten of either where they read them.
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-accounts-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const passkey = (n: number) => ({ id: `credential-${String(n).padStart(8, '0')}`, publicKey: 'c3ludGhldGljLXB1YmxpYy1rZXk', alg: -7, signCount: 0, backupEligible: false, transports: [], label: `合成の端末 ${n}`, createdAt: 1, lastUsedAt: null });
+  const device = (n: number) => ({ hash: digest(500 + n), version: 2, expiresAt: 9_000_000_000_000 });
+  const mfaWith = (n: number): AccountMfa => ({ userHandle: 'u'.repeat(43), totp: null, passkeys: Array.from({ length: n }, (_, i) => passkey(i)), backupCodes: [], backupCodesAt: null, enrolledAt: 1, devices: Array.from({ length: n }, (_, i) => device(i)) });
+  const opened = () => {
+    const file = path.join(dir, 'accounts.json');
+    const store = AccountStore.open(file, { createIfMissing: true });
+    store.transact((s) => {
+      Object.assign(s, migrateFromMinimum(minimum([minimumAccount(MEMBER, 1, 2, 1)], 2)));
+      s.accounts[MEMBER]!.mfa = mfaWith(14);
+    });
+    return { file, inFile: () => JSON.parse(readFileSync(file, 'utf8')) as { accounts: Record<string, { mfa: AccountMfa }> }, reopened: () => AccountStore.open(file).read((s) => s.accounts[MEMBER]!.mfa!) };
+  };
+
+  it('come back as they were, with ten of each where the older versions look', () => {
+    const { inFile, reopened } = opened();
+    const kept = inFile().accounts[MEMBER]!.mfa;
+    expect(kept.passkeys).toHaveLength(10);
+    expect(kept.devices.map((d) => d.hash)).toEqual(Array.from({ length: 10 }, (_, i) => digest(504 + i)));
+    expect(reopened()).toEqual(mfaWith(14));
+  });
+
+  it('do not bring back the browsers an older version has forgotten meanwhile', () => {
+    const { file, inFile, reopened } = opened();
+    const state = inFile();
+    state.accounts[MEMBER]!.mfa.devices = [device(99)];
+    writeFileSync(file, JSON.stringify(state));
+    expect(reopened().devices).toEqual([device(99)]);
+    expect(reopened().passkeys).toHaveLength(14);
   });
 });

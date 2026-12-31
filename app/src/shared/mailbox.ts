@@ -110,7 +110,7 @@ export interface MailSendOptions {
   fromName: string;
   /** Added to every message as BCC (the committee archive), or null. */
   bcc: string | null;
-  /** From mailboxes this person may also put a reply deadline on (the edit grant too); empty when none (2026-11-03). */
+  /** From mailboxes this person may also put a reply deadline on (the edit or the send grant there); empty when none (2026-11-03). */
   dueMailboxIds?: string[];
   maxAttachmentBytes: number;
   /** To, Cc and Bcc together, the archive BCC not counted. */
@@ -201,6 +201,30 @@ export interface MailSendResponse {
  */
 export const MANY_SENDS_AN_HOUR = 30;
 
+/** Above this many recipients the check before sending says how many the mail goes to (a notice, never a refusal). */
+export const MANY_RECIPIENTS = 30;
+
+/**
+ * Mail to BCC alone: a mail needs an address in To, so it goes to the committee's own From address, as is usual for
+ * mail to many people who do not know each other. The other mail keeps its To, and so does one in 個人情報送信モード
+ * (`privately`): its text and files would stay in that mailbox.
+ */
+export function toOrSender(to: string[], bcc: string[], fromAddress: string, privately = false): string[] {
+  return !privately && to.length === 0 && bcc.length > 0 ? [fromAddress] : to;
+}
+
+/** Why a mail with nobody in To is not sent. */
+export const toMissing = (privately = false): string =>
+  privately
+    ? '宛先を入力してください。個人情報送信モードでは、BCC だけでは送信できません（宛先の代わりに入る委員会のアドレスに、本文と添付が残るため）。'
+    : '宛先を入力してください。BCC だけで送信するときは、空のままで構いません。';
+
+/** Why a mail to more than `max` recipients (To, Cc and Bcc) is not sent, and what to do. */
+export function tooManyRecipients(count: number, max: number): string {
+  const why = max === 99 ? 'Gmail が 1 通で送れるのは 100 件までで、記録用の BCC に 1 件使うため、' : '';
+  return `${why}1 通の宛先・CC・BCC は合わせて ${max} 件までです（いま ${count} 件）。宛先を ${max} 件以下に分けて、${Math.ceil(count / max)} 通で送信してください。`;
+}
+
 /** Error code: the connection ended after the message was handed over; it may have been sent. Do not send it again. */
 export const SEND_UNKNOWN = 'send_unknown';
 /** Error code: this message (its clientToken) is being sent right now, or was sent. */
@@ -233,8 +257,8 @@ export const MAIL_APPROVAL_STATE_LABELS: Record<MailApprovalState, string> = {
   withdrawn: '取り下げ',
 };
 
-export const MAIL_APPROVAL_NOTE_MAX = 1000;
-export const MAIL_APPROVAL_COMMENT_MAX = 1000;
+export const MAIL_APPROVAL_NOTE_MAX = 10_000;
+export const MAIL_APPROVAL_COMMENT_MAX = 10_000;
 
 /** GET /api/mail/status: what waits for this person. */
 export interface MailApprovalCounts {
@@ -263,12 +287,14 @@ export interface MailApprovalMessage {
   markThreadDone: boolean;
   /** When the author wants it sent (an ISO instant, 2026-12-31); null or absent (older requests): once it is approved. */
   sendAt?: string | null;
+  /** The files, named once a reviewer changed them (what they are now, and in `submitted` what the author attached). */
+  attachments?: { filename: string; size: number }[];
   /** 個人情報送信モード: its text (`body` is then empty) and files are deleted once it is sent or withdrawn. */
   privateSend?: MailPrivateSend | null;
 }
 
-/** The fields a reviewer may change before approving (attachments stay the author's). */
-export const MAIL_APPROVAL_EDIT_FIELDS = ['to', 'cc', 'bcc', 'subject', 'body', 'replyTo', 'replyDue'] as const;
+/** The fields a reviewer may change before approving. */
+export const MAIL_APPROVAL_EDIT_FIELDS = ['to', 'cc', 'bcc', 'subject', 'body', 'replyTo', 'replyDue', 'attachments'] as const;
 export type MailApprovalEditField = (typeof MAIL_APPROVAL_EDIT_FIELDS)[number];
 
 export const MAIL_APPROVAL_FIELD_LABELS: Record<MailApprovalEditField, string> = {
@@ -279,6 +305,7 @@ export const MAIL_APPROVAL_FIELD_LABELS: Record<MailApprovalEditField, string> =
   body: '本文',
   replyTo: '返信先',
   replyDue: '回答期限',
+  attachments: '添付ファイル',
 };
 
 export interface MailApprovalSummary {
@@ -333,7 +360,7 @@ export interface MailApprovalDetail extends MailApprovalSummary {
   changedFields: MailApprovalEditField[];
   /** The author's words to the reviewer. */
   note: string;
-  /** The reviewer's words with the return; null unless it was returned. */
+  /** The reviewer's words with the return (empty: none were written); null unless it was returned. */
   returnComment: string | null;
   /** 書いた人への申し送り (2026-12-31): the reviewer's words to the author with the approval; null while it is not approved, or none. */
   approvalComment?: string | null;
@@ -351,7 +378,10 @@ export interface MailApprovalDetail extends MailApprovalSummary {
   history: { at: string; actorName: string; action: MailApprovalAction; detail: string | null }[];
 }
 
-/** GET /api/mail/approvals. */
+/** Finished requests one step of 「続きを読む」 adds. */
+export const MAIL_APPROVALS_DONE_STEP = 30;
+
+/** GET /api/mail/approvals?done=N (N: how many of the finished ones; absent: MAIL_APPROVALS_DONE_STEP). */
 export interface MailApprovalsResponse {
   /** The signed-in person reviews at least one mailbox. */
   reviewer: boolean;
@@ -361,8 +391,10 @@ export interface MailApprovalsResponse {
   mine: MailApprovalSummary[];
   /** Scheduled mail the person wrote or may review, the next to go first (2026-12-31). */
   scheduled?: MailApprovalSummary[];
-  /** Finished ones (sent, withdrawn, unknown) the person wrote or decided, newest first, the latest only. */
+  /** Finished ones (sent, withdrawn, unknown) the person wrote or decided, newest first, the latest N. */
   done: MailApprovalSummary[];
+  /** There are older finished ones than `done` holds. */
+  doneMore?: boolean;
 }
 
 /** POST /api/mail/approvals/:id/approve. */
@@ -387,9 +419,11 @@ export interface MailApprovalSubmitRequest extends MailSendRequest {
   /** PUT only: the request's version as read, and the attachments kept from it (by idx). */
   expectedVersion?: number;
   keepAttachments?: number[];
+  /** PUT only: the screen said the mail goes without an approval from the chosen mailbox. */
+  direct?: boolean;
 }
 
-/** PATCH /api/mail/approvals/:id (a reviewer changes the mail before approving). */
+/** PATCH /api/mail/approvals/:id (a reviewer changes the mail before approving): JSON, or multipart as above to add files. */
 export interface MailApprovalEditRequest {
   expectedVersion: number;
   to: string[];
@@ -399,26 +433,34 @@ export interface MailApprovalEditRequest {
   body: string;
   replyTo: string | null;
   replyDue: string | null;
+  /** The files kept (by idx); absent: all of them. */
+  keepAttachments?: number[];
 }
 
 export const MAIL_SUBJECT_MAX = 300;
 export const MAIL_BODY_MAX = 100_000;
-export const MAIL_ATTACHMENTS_MAX = 10;
+/** Files of one mail: what the mailbox can read back when it stores the sent mail (mailbox/parse.ts). Their total size is the limit people meet. */
+export const MAIL_ATTACHMENTS_MAX = 200;
 
 const ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
 export const isMailAddress = (value: string): boolean => value.length <= 254 && ADDRESS.test(value);
 
+/** Above the longest name the address book gives (contacts.ts); a longer one is a list that lost its separators. */
+const RECIPIENT_NAME_MAX = 500;
+/** One recipient as typed: the name and the address, with room to spare. */
+export const RECIPIENT_MAX = 900;
+
 /** One recipient as typed: "address", "<address>" or "名前 <address>" (the name may be quoted). Null when it is not one. */
 export function parseRecipient(value: string): { name: string | null; address: string } | null {
   const v = value.trim();
   // eslint-disable-next-line no-control-regex
-  if (!v || v.length > 400 || /[\u0000-\u001f\u007f]/.test(v)) return null;
+  if (!v || v.length > RECIPIENT_MAX || /[\u0000-\u001f\u007f]/.test(v)) return null;
   const angle = /^(.*?)\s*<([^<>\s]+)>$/.exec(v);
   const address = (angle ? angle[2]! : v).trim();
   if (!isMailAddress(address)) return null;
   const name = angle ? angle[1]!.trim().replace(/^"(.*)"$/, '$1').trim() : '';
-  if (/[<>"]/.test(name) || name.length > 100) return null;
+  if (/[<>"]/.test(name) || name.length > RECIPIENT_NAME_MAX) return null;
   return { name: name || null, address };
 }
 

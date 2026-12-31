@@ -41,8 +41,11 @@ function inkOf(g: CanvasRenderingContext2D, width: number, height: number): numb
   return ink;
 }
 
-/** Opens the PDF with pdf.js under the app's CSP; `read` gets the document; destroyed afterwards (or when `stop` aborts). */
-async function withPdf<T>(data: ArrayBuffer, read: (doc: PdfDoc) => Promise<T>, stop?: AbortSignal, ms = DRAW_MS): Promise<T | null> {
+/**
+ * Opens the PDF with pdf.js under the app's CSP; `read` gets the document; destroyed afterwards (or when `stop` aborts).
+ * It is given up after `ms`, counted again from each time `read` calls `goOn`.
+ */
+async function withPdf<T>(data: ArrayBuffer, read: (doc: PdfDoc, goOn: () => void) => Promise<T>, stop?: AbortSignal, ms = DRAW_MS): Promise<T | null> {
   const lib = await pdfjs();
   if (!lib || stop?.aborted) return null;
   const base = new URL('/pdfjs/', window.location.origin).href;
@@ -56,10 +59,14 @@ async function withPdf<T>(data: ArrayBuffer, read: (doc: PdfDoc) => Promise<T>, 
     stopAtErrors: false,
   });
   const end = () => void task.destroy();
-  const timer = window.setTimeout(end, ms);
+  let timer = window.setTimeout(end, ms);
+  const goOn = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(end, ms);
+  };
   stop?.addEventListener('abort', end, { once: true });
   try {
-    return await read(await task.promise);
+    return await read(await task.promise, goOn);
   } catch {
     return null;
   } finally {
@@ -108,9 +115,10 @@ const PAGE_PICTURE_PX = 320;
 export async function pdfPagePictures(data: ArrayBuffer, onPage: (pageNumber: number, url: string | null) => void, stop: AbortSignal, px = PAGE_PICTURE_PX): Promise<boolean> {
   const done = await withPdf(
     data,
-    async (doc) => {
+    async (doc, goOn) => {
       for (let n = 1; n <= doc.numPages; n += 1) {
         if (stop.aborted) return true;
+        goOn();
         const url = await drawPage(doc, n, px).then(
           (drawn) => (drawn ? drawn.canvas.toDataURL('image/jpeg', 0.75) : null),
           () => null,
@@ -120,7 +128,7 @@ export async function pdfPagePictures(data: ArrayBuffer, onPage: (pageNumber: nu
       return true;
     },
     stop,
-    // A page at a time: as long as a scan of many receipts needs, but not without end.
+    // A page at a time, each with this long: a scan of 300 receipts is drawn to its end, one stuck page is not waited for.
     DRAW_MS * 3,
   );
   return done === true;

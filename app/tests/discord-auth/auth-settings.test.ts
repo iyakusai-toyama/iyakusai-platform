@@ -15,6 +15,7 @@ import { CHAIR, MEMBER, OTHER, PASSWORD, register, setup, SHARED_PC } from './he
 // refused. Synthetic IDs and numbers only.
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const ENV_RANGE = '99000100-99000199';
 const STAFF = '99000150';
 const NEW_SHARED = '1000000000000001888';
@@ -92,28 +93,28 @@ describe('before anything is saved here', () => {
 });
 
 describe('the bulk issue window', () => {
-  it('opens for at most 72 hours, closes, applies at once and stays after a restart', async () => {
+  it('opens for at most eight days, closes, applies at once and stays after a restart', async () => {
     const ctx = setup({ authSettingsFile: file() });
     await register(ctx, CHAIR, '21000001');
     const now = ctx.clock.now;
     expect(ctx.service.bulkRegistrationOpen()).toBe(false);
-    expect(refusal(() => ctx.service.setBulkRegistration(CHAIR, now + 73 * HOUR, 0))).toBe('invalid');
+    expect(refusal(() => ctx.service.setBulkRegistration(CHAIR, now + 8 * DAY + 1, 0))).toBe('invalid');
     expect(refusal(() => ctx.service.setBulkRegistration(CHAIR, now - 1, 0))).toBe('invalid');
-    ctx.service.setBulkRegistration(CHAIR, now + 72 * HOUR, 0);
+    ctx.service.setBulkRegistration(CHAIR, now + 8 * DAY, 0);
     expect(ctx.service.bulkRegistrationOpen()).toBe(true);
-    expect(ctx.service.authSettingsState().bulk).toMatchObject({ source: 'saved', until: now + 72 * HOUR, updatedBy: CHAIR });
+    expect(ctx.service.authSettingsState().bulk).toMatchObject({ source: 'saved', until: now + 8 * DAY, updatedBy: CHAIR });
     // The configuration no longer applies once saved here.
     ctx.config.bulkRegistrationUntil = null;
     expect(ctx.service.bulkRegistrationOpen()).toBe(true);
-    ctx.clock.now += 72 * HOUR;
+    ctx.clock.now += 8 * DAY;
     expect(ctx.service.bulkRegistrationOpen()).toBe(false);
     expect(refusal(() => ctx.service.setBulkRegistration(CHAIR, null, 0))).toBe('conflict');
     ctx.service.setBulkRegistration(CHAIR, null, 1);
     const again = new AuthSettings(file(), ctx.config);
     expect(again.current()).toMatchObject({ version: 2, bulk: { source: 'saved', until: null } });
     expect(again.current().history.map((h) => h.change)).toEqual([
-      { kind: 'bulk', before: null, after: new Date(now + 72 * HOUR).toISOString() },
-      { kind: 'bulk', before: new Date(now + 72 * HOUR).toISOString(), after: null },
+      { kind: 'bulk', before: null, after: new Date(now + 8 * DAY).toISOString() },
+      { kind: 'bulk', before: new Date(now + 8 * DAY).toISOString(), after: null },
     ]);
   });
 
@@ -156,9 +157,21 @@ describe('the shared accounts', () => {
     expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: CHAIR, note: '' }], 0))).toBe('invalid');
     expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: '12', note: '' }], 0))).toBe('invalid');
     expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: NEW_SHARED, note: '' }, { discordUserId: NEW_SHARED, note: '' }], 0))).toBe('invalid');
-    expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: NEW_SHARED, note: 'あ'.repeat(41) }], 0))).toBe('invalid');
+    expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: NEW_SHARED, note: 'あ'.repeat(1_001) }], 0))).toBe('invalid');
     expect(refusal(() => ctx.service.setSharedAccounts(MEMBER, [{ discordUserId: NEW_SHARED, note: '' }], 0))).toBe('saved');
     expect(existsSync(file())).toBe(true);
+  });
+
+  it('take any number of accounts and long notes, written so that an older version still reads the file', async () => {
+    const ctx = setup({ authSettingsFile: file() });
+    await register(ctx, CHAIR, '21000001');
+    const accounts = Array.from({ length: 60 }, (_, i) => ({ discordUserId: `10000000000000030${String(i).padStart(2, '0')}`, note: i === 0 ? `${'あ'.repeat(39)} ${'い'.repeat(200)}` : '' }));
+    ctx.service.setSharedAccounts(CHAIR, accounts, 0);
+    expect(new AuthSettings(file(), ctx.config).current().shared.accounts).toEqual(accounts);
+    // The versions before 2026-12-31 refuse the whole file past 50 accounts or 40 characters of a note.
+    const written = (JSON.parse(readFileSync(file(), 'utf8')) as { sharedAccounts: { accounts: { note: string }[] } }).sharedAccounts.accounts;
+    expect(written).toHaveLength(50);
+    expect(written.every((a) => a.note.length <= 40 && a.note === a.note.trim())).toBe(true);
   });
 });
 

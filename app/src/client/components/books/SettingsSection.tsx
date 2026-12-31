@@ -611,12 +611,12 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       {locked && <p className="hint">仕訳で使っている科目のため、名前と種類は変更できません。使わなくなったら「無効」にしてください。</p>}
       <label>
         科目名（弥生の勘定科目）
-        <input type="text" value={input.name} maxLength={BOOKS_LIMITS.accountName} disabled={locked} onChange={(e) => set('name', e.target.value)} aria-invalid={error?.field === 'name'} data-testid="account-name" />
+        <input type="text" value={input.name} disabled={locked} onChange={(e) => set('name', e.target.value)} aria-invalid={error?.field === 'name'} data-testid="account-name" />
       </label>
       {fieldError('name')}
       <label>
         補助科目（なければ空）
-        <input type="text" value={input.sub} maxLength={BOOKS_LIMITS.accountName} disabled={locked} onChange={(e) => set('sub', e.target.value)} aria-invalid={error?.field === 'sub'} />
+        <input type="text" value={input.sub} disabled={locked} onChange={(e) => set('sub', e.target.value)} aria-invalid={error?.field === 'sub'} />
       </label>
       {fieldError('sub')}
       <label>
@@ -645,7 +645,6 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
               inputMode="numeric"
               autoComplete="off"
               value={accountNumber}
-              maxLength={BOOKS_LIMITS.accountNumber}
               onChange={(e) => setAccountNumber(e.target.value)}
               aria-invalid={error?.field === 'accountNumber'}
               aria-describedby="account-number-hint"
@@ -660,22 +659,23 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       )}
       <label>
         区分（決算書の見出し・空なら種類の名前）
-        <input type="text" value={input.group} maxLength={BOOKS_LIMITS.accountLabel} onChange={(e) => set('group', e.target.value)} />
+        <input type="text" value={input.group} onChange={(e) => set('group', e.target.value)} aria-invalid={error?.field === 'group'} />
       </label>
+      {fieldError('group')}
       <label>
         画面での名前（空なら科目名）
-        <input type="text" value={input.label} maxLength={BOOKS_LIMITS.accountLabel} onChange={(e) => set('label', e.target.value)} />
+        <input type="text" value={input.label} onChange={(e) => set('label', e.target.value)} aria-invalid={error?.field === 'label'} />
       </label>
       {fieldError('label')}
       <label>
         税区分（弥生の税区分）
-        <input type="text" value={input.taxClass} maxLength={BOOKS_LIMITS.taxClass} onChange={(e) => set('taxClass', e.target.value)} />
+        <input type="text" value={input.taxClass} onChange={(e) => set('taxClass', e.target.value)} aria-invalid={error?.field === 'taxClass'} />
       </label>
       {fieldError('taxClass')}
       {/* 科目の説明 (2026-12-11, R12): shown under the 科目 where it is chosen (記帳・立替精算の申請). */}
       <label>
         説明（何に使う科目か・例。空でもよい）
-        <textarea value={note} rows={2} maxLength={BOOKS_LIMITS.accountNote} onChange={(e) => setNote(e.target.value)} aria-invalid={error?.field === 'note'} aria-describedby="account-note-hint" data-testid="account-note-input" />
+        <textarea value={note} rows={2} onChange={(e) => setNote(e.target.value)} aria-invalid={error?.field === 'note'} aria-describedby="account-note-hint" data-testid="account-note-input" />
         <span className="hint" id="account-note-hint">
           例: 文具・コピー用紙など。印刷は広告宣伝費。{BOOKS_LIMITS.accountNote} 文字まで。
         </span>

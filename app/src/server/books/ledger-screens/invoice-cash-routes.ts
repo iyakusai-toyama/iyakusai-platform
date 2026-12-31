@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, BOOKS_LIMITS } from '../../../shared/books.js';
+import { ACCOUNT_ID, BOOKS_LIMITS, oneLine } from '../../../shared/books.js';
 import type { InvoiceBookedResponse, InvoiceUnconfirmResponse } from '../../../shared/books-invoices.js';
-import { validateReason } from '../../../shared/books-ledger.js';
-import { depositKey, normalizePayerName, PAYMENT_LIMITS } from '../../../shared/payments.js';
+import { LEDGER_LIMITS, validateReason } from '../../../shared/books-ledger.js';
+import { depositKey, normalizePayerName, PAYMENT_LIMITS, validateNote } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked, unconfirmInvoicePayment } from '../../payments/confirm.js';
 import { stateOf } from '../../payments/store.js';
@@ -25,8 +25,9 @@ const bodySchema = z.strictObject({
   amountYen: z.number().int().min(1).max(BOOKS_LIMITS.amountMax),
   cashAccountId: z.string().regex(ACCOUNT_ID),
   categoryId: z.string().regex(ACCOUNT_ID),
-  memo: z.string().max(150).optional(),
-  acceptShortNote: z.string().max(200).optional(),
+  memo: z.string().max(BOOKS_LIMITS.memo * 2).optional(),
+  /** Sent (even empty): what is short of the invoice is accepted, and the invoice is paid. */
+  acceptShortNote: z.string().max(PAYMENT_LIMITS.note * 2).optional(),
 });
 
 const invoiceParams = z.strictObject({ invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/) });
@@ -36,10 +37,14 @@ const unconfirmBody = z.strictObject({
   depositIds: z.array(z.string().regex(/^dp_[0-9a-f]{16}$/)).min(1).max(PAYMENT_LIMITS.confirmMax),
   /** Withdraw the transactions the books made from these deposits (and untie their statement lines). */
   voidBooked: z.boolean(),
-  reason: z.string().max(400).optional(),
+  reason: z.string().max(LEDGER_LIMITS.reason * 2).optional(),
 });
 
 export const CASH_RECEIVE_LABEL = '請求から現金で直接受領';
+
+/** 入金確認's 摘要 of cash received: a short name of the money (it is part of the line's key). The books keep the memo whole. */
+const DESCRIPTION_MAX = 120;
+const shortened = (text: string) => (text.length > DESCRIPTION_MAX ? `${text.slice(0, DESCRIPTION_MAX - 1)}…` : text);
 
 export function registerInvoiceCashRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
@@ -86,9 +91,12 @@ export function registerInvoiceCashRoutes(app: FastifyInstance, ctx: BooksRouteC
     }
 
     const now = deps.clock();
-    const shortNote = body.acceptShortNote?.trim() ?? '';
+    const shortNote = body.acceptShortNote === undefined ? null : paymentsChecked(() => validateNote(body.acceptShortNote, '差額のメモ'));
+    const orgName = deps.organizations?.get(invoice.org_id)?.data.name ?? invoice.org_name;
+    // Checked before 入金確認 is written: the books refuse a longer one.
+    const memo = ctx.checked(() => oneLine(`現金受領 ${orgName}（請求 ${invoice.number}）${body.memo?.trim() ? `・${body.memo.trim()}` : ''}`, BOOKS_LIMITS.memo, '摘要', 'memo'));
     const memoText = body.memo?.trim() || `現金受領 ${invoice.number}`;
-    const description = `現金受領 ${invoice.number} ${memoText}`.slice(0, 120);
+    const description = shortened(`現金受領 ${invoice.number} ${memoText}`);
     const fields = { bookedOn: body.date, description, amountYen: body.amountYen, balanceYen: null };
     const dupKey = depositKey(fields);
     const importId = payments.addImport(
@@ -100,7 +108,7 @@ export function registerInvoiceCashRoutes(app: FastifyInstance, ctx: BooksRouteC
     const deposit = payments.deposits().find((d) => d.import_id === importId) ?? null;
     if (!deposit) throw new Error('cash deposit row is missing');
 
-    const acceptShort = shortNote.length > 0 && body.amountYen < remaining ? { note: shortNote } : null;
+    const acceptShort = shortNote !== null && body.amountYen < remaining ? { note: shortNote } : null;
     const confirmed = paymentsChecked(() =>
       confirmInvoicePayment(payments, deps.organizations, {
         invoiceId: invoice.id,
@@ -113,7 +121,6 @@ export function registerInvoiceCashRoutes(app: FastifyInstance, ctx: BooksRouteC
     );
     if (!confirmed) throw notFound();
 
-    const orgName = deps.organizations?.get(invoice.org_id)?.data.name ?? invoice.org_name;
     const tx = ctx.checked(() =>
       ctx.store.tx(() =>
         createTx(
@@ -128,7 +135,7 @@ export function registerInvoiceCashRoutes(app: FastifyInstance, ctx: BooksRouteC
             categoryId: category.id,
             toCategoryId: null,
             counterparty: orgName,
-            memo: `現金受領 ${orgName}（請求 ${invoice.number}）${body.memo?.trim() ? `・${body.memo.trim()}` : ''}`.slice(0, 200),
+            memo,
             department: '',
             source: 'payments',
             sourceRef: deposit.id,

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { CASH_CLOSE_RULES, CASH_DEFAULT_CHECK_YEN, CASH_DEFAULT_CLOSE_RULE, CASH_LIMITS, type CashCloseRule, type CashCountInput } from '../../../shared/books-cash.js';
+import { CASH_DEFAULT_CHECK_YEN, type CashCountInput } from '../../../shared/books-cash.js';
 import { newId, type BooksStore } from '../store.js';
 
 // The rows of 現金出納帳・金庫 (cash_entries, cash_counts; schema.ts) and its settings (books' settings table, keys
@@ -110,17 +110,9 @@ export class CashStore {
     return this.books.setting<number>('cash.settingsVersion', 1);
   }
 
-  /** 月の締め without a count since the month began (K3): stop the close (the default) or leave it to 手で確認. */
-  closeRule(): CashCloseRule {
-    const v = this.books.setting<unknown>('cash.closeRule', CASH_DEFAULT_CLOSE_RULE);
-    return (CASH_CLOSE_RULES as readonly unknown[]).includes(v) ? (v as CashCloseRule) : CASH_DEFAULT_CLOSE_RULE;
-  }
-
-  /** closeRule null: the one kept stays (a screen of before K3 does not send it). */
-  saveSettings(checkYen: number, accountIds: string[], closeRule: CashCloseRule | null = null): void {
+  saveSettings(checkYen: number, accountIds: string[]): void {
     this.books.setSetting('cash.checkYen', checkYen);
     this.books.setSetting('cash.accountIds', accountIds);
-    if (closeRule !== null) this.books.setSetting('cash.closeRule', closeRule);
     this.books.setSetting('cash.settingsVersion', this.settingsVersion() + 1);
   }
 
@@ -160,14 +152,14 @@ export class CashStore {
     return Number((this.db.prepare(`SELECT count(*) AS n FROM cash_entries WHERE ${WAITING}`).get() as { n: number }).n);
   }
 
-  /** Those waiting for this member's check: named as the person who watched, not the one who put them in. */
+  /** Those this member can check: all but the ones they put in. */
   waitingFor(memberId: string): number {
-    return Number((this.db.prepare(`SELECT count(*) AS n FROM cash_entries WHERE ${WAITING} AND witness_id=? AND entered_by<>?`).get(memberId, memberId) as { n: number }).n);
+    return Number((this.db.prepare(`SELECT count(*) AS n FROM cash_entries WHERE ${WAITING} AND entered_by<>?`).get(memberId) as { n: number }).n);
   }
 
   /** The movements of the days between two days, newest first. */
-  entriesBetween(from: string, to: string, limit: number = CASH_LIMITS.shown): CashEntryRow[] {
-    return (this.db.prepare('SELECT * FROM cash_entries WHERE date>=? AND date<=? ORDER BY date DESC, entered_at DESC LIMIT ?').all(from, to, limit) as Raw[]).map(entryOf);
+  entriesBetween(from: string, to: string): CashEntryRow[] {
+    return (this.db.prepare('SELECT * FROM cash_entries WHERE date>=? AND date<=? ORDER BY date DESC, entered_at DESC').all(from, to) as Raw[]).map(entryOf);
   }
 
   // ---- counts (実査)
@@ -191,8 +183,13 @@ export class CashStore {
   }
 
   /** The counts of the days between two days, newest first. */
-  countsBetween(from: string, to: string, limit: number = CASH_LIMITS.shown): CashCountRow[] {
-    return (this.db.prepare('SELECT * FROM cash_counts WHERE counted_on>=? AND counted_on<=? ORDER BY counted_on DESC, created_at DESC LIMIT ?').all(from, to, limit) as Raw[]).map(countOf);
+  countsBetween(from: string, to: string): CashCountRow[] {
+    return (this.db.prepare('SELECT * FROM cash_counts WHERE counted_on>=? AND counted_on<=? ORDER BY counted_on DESC, created_at DESC').all(from, to) as Raw[]).map(countOf);
+  }
+
+  /** The reason of a count's difference, written or changed later; the figures counted stay as they are. */
+  setCountReason(id: string, reason: string): void {
+    this.db.prepare('UPDATE cash_counts SET reason=? WHERE id=?').run(reason, id);
   }
 
   /** The newest count of an account (the day counted, then the time it was kept), or null. */

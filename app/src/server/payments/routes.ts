@@ -157,7 +157,7 @@ function historyText(h: HistoryRow): string {
       if (h.subject === 'deposit') return `請求 ${s('number')} の入金として確定しました`;
       return [
         (Array.isArray(d.depositIds) ? (d.depositIds as unknown[]).length : 0) > 0 ? `入金を確認しました（${yen(n('amountYen'))}・${s('lastOn')}）` : '',
-        d.acceptShort === true ? `不足を認めて入金済みにしました${s('note') ? `（${s('note')}）` : ''}` : '',
+        d.acceptShort === true ? `不足${n('shortYen') > 0 ? ` ${yen(n('shortYen'))} ` : ''}を認めて入金済みにしました${s('note') ? `（${s('note')}）` : ''}` : '',
       ]
         .filter(Boolean)
         .join('。');
@@ -286,7 +286,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
 
   /** The import times and the invoice labels the deposit views show. */
   const depositContext = () => {
-    const importedAt = new Map(store.imports(10_000).map((i) => [i.id, i.at]));
+    const importedAt = new Map(store.imports().map((i) => [i.id, i.at]));
     const labels = new Map<string, string>();
     const label = (invoiceId: string) => {
       if (!labels.has(invoiceId)) {
@@ -498,7 +498,6 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const body = deps.parse(confirmBody, request.body);
     if (new Set(body.depositIds).size !== body.depositIds.length) throw new DomainError('validation', '同じ入金が 2 回選ばれています。');
     const acceptShort = body.acceptShort ? { note: checked(() => validateNote(body.acceptShort!.note, '不足を認める理由')) } : null;
-    if (acceptShort && !acceptShort.note) throw new DomainError('validation', '不足を認める理由（振込手数料など）を書いてください。', { field: 'note' });
     const now = deps.clock();
     // The one confirmation (confirm.ts), which 口座's 請求への照合 calls too.
     const result = checked(() => confirmInvoicePayment(store, orgs, { invoiceId, expectedVersion: body.expectedVersion, depositIds: body.depositIds, acceptShort, actor: user.id, now }));
@@ -537,9 +536,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const ctx = depositContext();
     if (d.invoice_id) ctx.label(d.invoice_id);
     const candidates = usable(d)
-      ? rankInvoicesFor(rankDeposit(d), store.openInvoices().map(rankInvoice))
-          .slice(0, 30)
-          .map((c) => ({ invoice: invoiceView(store.invoice(c.invoice.id)!), score: c.score, amountFit: c.amountFit, reasons: c.reasons }))
+      ? rankInvoicesFor(rankDeposit(d), store.openInvoices().map(rankInvoice)).map((c) => ({ invoice: invoiceView(store.invoice(c.invoice.id)!), score: c.score, amountFit: c.amountFit, reasons: c.reasons }))
       : [];
     return { deposit: depositView(d, ctx.importedAt, ctx.labels), candidates, history: store.history('deposit', d.id).map(historyView) };
   });

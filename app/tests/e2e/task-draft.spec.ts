@@ -134,7 +134,7 @@ test('an outline becomes a checked proposal, and the chosen tasks are created un
   await expect(trash.locator('.task-draft-tags > summary')).toContainText('部局：会場課');
   await expect(trash.locator('input[data-department="kaijo"]')).toBeHidden();
   await goods.getByLabel('起票する').uncheck();
-  await expect(goods.getByLabel('タイトル（必須・120 文字以内）')).toHaveCount(0);
+  await expect(goods.getByLabel('タイトル（必須）')).toHaveCount(0);
   await tent.getByLabel(/^タイトル/).fill('テントを撤去して返却場所へ運ぶ');
   await shot(page, 'review-1440');
 
@@ -162,6 +162,32 @@ test('an outline becomes a checked proposal, and the chosen tasks are created un
   await shot(page, 'done-1440');
   await done.getByRole('button', { name: '親タスクを開く' }).click();
   await expect(page).toHaveURL(new RegExp(`task=${project!.id}`));
+});
+
+test('helpers proposed without a lead are shown and registered; a title over the limit says so and is not cut', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const world = await installWorld(page, { persona: 'officer', nested: true, helping: true });
+  await installDraftFake(page, { draft: { ...DRAFT, parent: null, items: [item({ title: '看板を運ぶ', helperIds: [ICHIRO, SAKURA], helperNames: ['試験 一郎', '見本 さくら'], reason: '主担当は決まっていません。' })] } });
+  await page.goto('/#/tasks?ws=dept-kikaku');
+  const form = await openDraftForm(page);
+  await form.getByLabel(/^概略/).fill('看板を運ぶ');
+  await form.getByRole('button', { name: 'Bot に下書きしてもらう' }).click();
+  const row = page.getByTestId('task-draft-review').getByTestId('task-draft-row');
+  await expect(row.getByLabel('主担当')).toHaveValue('');
+  await expect(row.locator('.chip.helper-chip')).toHaveText([/試験 一郎/, /見本 さくら/]);
+  const long = '看'.repeat(301);
+  await row.getByTestId('task-draft-title').fill(long);
+  await expect(row.locator('.field-failed')).toHaveText('タイトルは 300 文字までです（いま 301 文字）。');
+  await expect(row.getByTestId('task-draft-title')).toHaveValue(long);
+  await page.getByRole('button', { name: '選んだ 1 件を起票する' }).click();
+  await expect(row.locator('.status.error')).toHaveText('タイトルは 300 文字までです（いま 301 文字）。');
+  expect(world.calls.filter((c) => c.startsWith('POST /api/tasks/'))).toHaveLength(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await shot(page, 'too-long-390');
+  await row.getByTestId('task-draft-title').fill('看板を運ぶ');
+  await page.getByRole('button', { name: '選んだ 1 件を起票する' }).click();
+  await expect(page.getByTestId('task-draft-done')).toBeVisible();
+  expect(world.tasks[0]).toMatchObject({ title: '看板を運ぶ', assigneeId: null, helperIds: [ICHIRO, SAKURA] });
 });
 
 test('drafting from a project puts the tasks under it and proposes no new parent', async ({ page }) => {

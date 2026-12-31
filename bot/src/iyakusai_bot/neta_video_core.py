@@ -130,7 +130,6 @@ class VideoSettings:
     render_timeout_sec: int = 180
     queue_timeout_sec: int = 360
     max_waiting: int = 2
-    cooldown_sec: int = 60
     local_spool_confirmed: bool = False
     guild_ids: tuple[int, ...] = ()
     channel_ids: tuple[int, ...] = ()
@@ -139,7 +138,8 @@ class VideoSettings:
     def from_mapping(cls, raw: dict, *, private_root: Path | None = None) -> "VideoSettings":
         if not isinstance(raw, dict) or type(raw.get("enabled", False)) is not bool:
             raise VideoError("settings_invalid")
-        allowed = set(cls.__dataclass_fields__) - {"spool_root"}
+        # cooldown_sec(1 人の間隔)はやめた。書いてある設定でも動くように、名前だけ受けて使わない
+        allowed = set(cls.__dataclass_fields__) - {"spool_root"} | {"cooldown_sec"}
         if set(raw) - allowed:
             raise VideoError("settings_invalid")
         if not raw.get("enabled", False):
@@ -149,7 +149,7 @@ class VideoSettings:
         numbers = {"height": (360, 720, 720), "fps": (12, 30, 24),
                    "max_bytes": (512 * 1024, 8 * 1024 * 1024, 8 * 1024 * 1024),
                    "render_timeout_sec": (10, 240, 180), "queue_timeout_sec": (10, 360, 360),
-                   "max_waiting": (0, 2, 2), "cooldown_sec": (1, 600, 60)}
+                   "max_waiting": (0, 2, 2)}
         values = {k: _int(raw.get(k, default), low, high, "settings_invalid")
                   for k, (low, high, default) in numbers.items()}
         if values["height"] not in (360, 480, 720):
@@ -308,7 +308,6 @@ class VideoQueue:
         self.settings = settings; self.runner = runner
         self.jobs: dict[str, VideoJob] = {}; self.pending = deque()
         self.wake = asyncio.Event(); self.loop_task = None; self.closed = False
-        self.cooldowns = {}
 
     def submit(self, guild: int, user: int, text: str, template: str = "fanfare", *, max_bytes: int | None = None) -> VideoJob:
         if self.closed or not self.settings.enabled:
@@ -319,16 +318,13 @@ class VideoQueue:
         owner = (guild, user); now = time.monotonic()
         if any(j.owner == owner and not j.future.done() for j in self.jobs.values()):
             raise VideoError("already_pending")
-        self.cooldowns = {k: v for k, v in self.cooldowns.items() if v > now}
-        if self.cooldowns.get(owner, 0) > now:
-            raise VideoError("cooldown")
         if sum(j.state == "rendering" or not j.future.done() for j in self.jobs.values()) >= self.settings.max_waiting + 1:
             raise VideoError("queue_full")
         limit = min(self.settings.max_bytes, max_bytes if max_bytes is not None else self.settings.max_bytes)
         if limit < 512 * 1024:
             raise VideoError("video_size")
         job = VideoJob(uuid.uuid4().hex[:16], owner, text, template, limit, now, asyncio.get_running_loop().create_future())
-        self.jobs[job.id] = job; self.pending.append(job); self.cooldowns[owner] = now + self.settings.cooldown_sec
+        self.jobs[job.id] = job; self.pending.append(job)
         if self.loop_task is None or self.loop_task.done():
             self.loop_task = asyncio.create_task(self._loop())
         self.wake.set()
@@ -385,4 +381,4 @@ class VideoQueue:
         self.wake.set()
         if self.loop_task:
             await self.loop_task
-        self.jobs.clear(); self.pending.clear(); self.cooldowns.clear()
+        self.jobs.clear(); self.pending.clear()

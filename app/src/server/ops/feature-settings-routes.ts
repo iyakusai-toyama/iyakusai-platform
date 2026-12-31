@@ -5,6 +5,7 @@ import {
   cleanSenderDomain,
   FEATURE_SETTINGS_LIMITS,
   retentionDaysProblem,
+  SENDER_DOMAIN,
   senderDomainProblem,
   type AvailabilityCheckResult,
   type FeatureSettingsResponse,
@@ -48,8 +49,8 @@ const daysQuery = z.strictObject({ days: z.coerce.number().int().min(0).max(100_
 const domainQuery = z.strictObject({ domain: z.string().max(FEATURE_SETTINGS_LIMITS.domain * 2) });
 const checkBody = z.strictObject({ calendarId: z.string().max(400) });
 
-/** Calendar checks at most, in CHECK_WINDOW_MS (each asks Google once). */
-const CHECKS_PER_WINDOW = 10;
+/** Calendar checks at most, in CHECK_WINDOW_MS: each asks Google once, on the quota スケジュールの共有 itself uses. */
+const CHECKS_PER_WINDOW = 100;
 const CHECK_WINDOW_MS = 10 * 60_000;
 
 /** The routes. Without the settings (no mail configuration) none of them exist (404). */
@@ -87,7 +88,6 @@ export function registerFeatureSettingsRoutes(app: FastifyInstance, settings: Fe
                 value: effective.line.monthlyLimit,
                 file: base.line.monthlyLimit,
                 saved: saved?.lineMonthlyLimit?.value ?? null,
-                max: settings.lineMonthlyLimitMax()!,
                 problem: settings.problem('lineMonthlyLimit'),
                 ...stamp(saved?.lineMonthlyLimit),
               },
@@ -119,7 +119,6 @@ export function registerFeatureSettingsRoutes(app: FastifyInstance, settings: Fe
         file: [...base.restrictedSenderDomains],
         added: (saved?.restrictedSenderDomains?.added ?? []).filter((d) => !base.restrictedSenderDomains.includes(d)),
         own: [...base.ownDomains],
-        max: FEATURE_SETTINGS_LIMITS.restrictedSenders,
         problem: settings.problem('restrictedSenderDomains'),
         ...stamp(saved?.restrictedSenderDomains),
       },
@@ -167,6 +166,11 @@ export function registerFeatureSettingsRoutes(app: FastifyInstance, settings: Fe
     return saving(request, { kind: 'restrictedSenderDomains', add: body.domain }, body.expectedVersion);
   });
 
+  app.post('/api/feature-settings/restricted-senders/remove', async (request): Promise<FeatureSettingsResponse> => {
+    const body = deps.parse(senderBody, request.body);
+    return saving(request, { kind: 'restrictedSenderDomains', remove: body.domain }, body.expectedVersion);
+  });
+
   app.get('/api/feature-settings/minutes-retention/preview', async (request): Promise<MinutesRetentionPreview> => {
     editor(request);
     const max = settings.minutesRetentionMax();
@@ -181,7 +185,7 @@ export function registerFeatureSettingsRoutes(app: FastifyInstance, settings: Fe
     editor(request);
     const domain = cleanSenderDomain(deps.parse(domainQuery, request.query).domain);
     const problem = senderDomainProblem(domain, settings.base.ownDomains, settings.effective().restrictedSenderDomains);
-    return { domain, problem, messages: problem || !deps.mailFromDomain ? 0 : deps.mailFromDomain(domain) };
+    return { domain, problem, messages: deps.mailFromDomain && SENDER_DOMAIN.test(domain) ? deps.mailFromDomain(domain) : 0 };
   });
 
   let checking = false;
@@ -200,7 +204,7 @@ export function registerFeatureSettingsRoutes(app: FastifyInstance, settings: Fe
     const at = now();
     while (checks.length > 0 && at - checks[0]! > CHECK_WINDOW_MS) checks.shift();
     if (checking) throw new HttpError(429, { error: 'rate_limited', message: '別の確認が終わるまで待ってください。' });
-    if (checks.length >= CHECKS_PER_WINDOW) throw new HttpError(429, { error: 'rate_limited', message: `確認は ${CHECK_WINDOW_MS / 60_000} 分に ${CHECKS_PER_WINDOW} 回までです。しばらく待ってからやり直してください。` });
+    if (checks.length >= CHECKS_PER_WINDOW) throw new HttpError(429, { error: 'rate_limited', message: `確認は ${CHECK_WINDOW_MS / 60_000} 分に ${CHECKS_PER_WINDOW} 回までです。約 ${Math.max(1, Math.ceil((checks[0]! + CHECK_WINDOW_MS - at) / 60_000))} 分待ってからやり直してください。` });
     checking = true;
     checks.push(at);
     try {

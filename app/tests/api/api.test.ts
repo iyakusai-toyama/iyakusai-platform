@@ -375,7 +375,7 @@ describe('mutations, history and conflicts', () => {
       [{ expectedVersion: '1', status: 'done' }, 400],
       [{ expectedVersion: 1, status: 'done', extra: true }, 400],
       [{ expectedVersion: 1, labels: 'not-array' }, 400],
-      [{ expectedVersion: 1, labels: ['x'.repeat(21)] }, 422],
+      [{ expectedVersion: 1, labels: ['x'.repeat(101)] }, 422],
       [{ expectedVersion: 1, labels: [''] }, 422],
       [{ expectedVersion: 1, assigneeId: VIEWER_B }, 422],
       [{ expectedVersion: 1, assigneeId: 'U PPER' }, 400],
@@ -396,7 +396,7 @@ describe('mutations, history and conflicts', () => {
     expect((await t.call(EDITOR_A, 'POST', `/api/receipts/${R.salesQuote}/notes`, { text: 'x' })).status).toBe(400);
     expect((await t.call(EDITOR_A, 'GET', '/api/receipts/not-an-id')).status).toBe(400);
     expect((await t.call(EDITOR_A, 'GET', '/api/threads?pageSize=100')).status).toBe(200);
-    for (const q of ['page=0', 'pageSize=101', 'pageSize=500', 'status=closed', `q=${'x'.repeat(101)}`, 'unknown=1', 'mailboxId=../x']) {
+    for (const q of ['page=0', 'pageSize=101', 'pageSize=500', 'status=closed', `q=${'x'.repeat(501)}`, 'unknown=1', 'mailboxId=../x']) {
       expect((await t.call(EDITOR_A, 'GET', `/api/threads?${q}`)).status, q).toBe(400);
     }
     expect(JSON.stringify(t.store.current)).toBe(before);

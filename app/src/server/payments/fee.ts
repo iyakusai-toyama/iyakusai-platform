@@ -1,4 +1,3 @@
-import { TRANSFER_FEE_MAX, yen } from '../../shared/payments.js';
 import type { PaymentsStore } from './store.js';
 
 // 記帳テストの指摘 N11 の残り (2026-12-20): a payment the payer took the bank's fee off (請求 5,000円・入金 4,560円),
@@ -13,8 +12,9 @@ export type DepositFee = { feeYen: number; why: null } | { feeYen: null; why: st
  * The difference of a confirmed deposit that can be booked as 支払手数料, or null with the reason. Only when all hold:
  * the deposit is on an invoice (a deposit is on one at most: the store's partial unique index); that invoice has no
  * other live deposit (several deposits of one invoice, or one deposit of several invoices, are not split: which of
- * them was the fee taken off is not known); its shortfall was accepted; and the difference (the invoice's amount less
- * its deposits) is 1 to TRANSFER_FEE_MAX (a bank's fee, not a discount or money not paid). Read only.
+ * them was the fee taken off is not known); its shortfall was accepted; and there is a difference (the invoice's amount
+ * less its deposits). One larger than a bank's fee (TRANSFER_FEE_MAX) may be a discount or money not paid: the screens
+ * say so and do not choose it by themselves, and the person decides. Read only.
  */
 export function depositFee(store: PaymentsStore, depositId: string): DepositFee {
   const deposit = store.deposit(depositId);
@@ -28,6 +28,5 @@ export function depositFee(store: PaymentsStore, depositId: string): DepositFee 
   if (invoice.short_accepted !== 1) return { feeYen: null, why: `請求 ${invoice.number} は、不足を認めて確定していません。` };
   const short = invoice.amount_yen - invoice.paid_yen;
   if (short < 1) return { feeYen: null, why: `請求 ${invoice.number} の額と入金の額に差額がありません。` };
-  if (short > TRANSFER_FEE_MAX) return { feeYen: null, why: `差額（${yen(short)}）が振込手数料としては大きいため、支払手数料として記帳できません（${yen(TRANSFER_FEE_MAX)} まで）。` };
   return { feeYen: short, why: null };
 }

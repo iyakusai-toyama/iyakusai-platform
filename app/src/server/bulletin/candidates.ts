@@ -80,7 +80,7 @@ const ATTEMPTS = 3;
 const SETTLED = '書き直す前に、この候補が処理済みになりました。';
 /** How far back the Bot is told what there already is. */
 const KNOWN_DAYS = 60;
-const KNOWN_MAX = 100;
+const KNOWN_MAX = 1000;
 
 export interface CandidateRow extends BoardCandidateDraft {
   id: string;
@@ -247,7 +247,7 @@ export class BoardCandidates {
   // ---- the drafts
 
   status(c: CandidateRow): BoardCandidateStatus {
-    return boardCandidateStatus(c, this.today(), this.clock());
+    return boardCandidateStatus(c, this.today());
   }
 
   get(id: string): CandidateRow | null {

@@ -4,17 +4,15 @@
  * (line.json `send`), the days the meeting recordings are kept (minutes.json `audioRetentionDays`), and the senders
  * whose mail only the access administrators see (mailbox.json `restrictedSenderDomains`) — plus a button that checks
  * the calendar connection of スケジュールの共有. They are changed on a screen of the access administrators and apply at
- * once. The files give the first values; the screen may only make them stricter (a lower limit, groups stopped, fewer
- * days, more senders hidden), never looser, because the limit bills, groups reach people outside, the recordings were
- * consented to for so many days, and a hidden sender keeps sign-in mail from the other members.
+ * once. The files give the first values; a value saved here is used instead of the file's, higher or lower (2026-12-31).
+ * Only the days of the recordings cannot go above the file's: the people recorded were told that number.
  */
 
-/**
- * How high the screen may set the official LINE's monthly limit, in messages: the larger of line.json's
- * `send.monthlyLimit` and this. 0 (now): never above the file. The limit is what LINE bills by, so raising this is the
- * chair's decision (for a paid plan, the plan's messages); it is the one place to change.
- */
-export const LINE_MONTHLY_LIMIT_SCREEN_MAX = 0;
+/** The most the monthly limit can be, as line.json's `send.monthlyLimit` (a sanity check of the number, not a policy). */
+export const LINE_MONTHLY_LIMIT_MAX = 100_000;
+
+/** The messages a month LINE sends without a paid plan. A higher limit can be saved; the screen says that it may cost. */
+export const LINE_FREE_MONTHLY_MESSAGES = 200;
 
 /**
  * How many days the screen may keep the meeting recordings: the larger of minutes.json's `audioRetentionDays` and this.
@@ -26,12 +24,10 @@ export const MINUTES_RETENTION_SCREEN_MAX = 0;
 export const FEATURE_SETTINGS_LIMITS = {
   /** Fewest days the recordings are kept, set on the screen (a correction after the confirmation may still need them). */
   minutesRetentionMin: 1,
-  /** Senders added on the screen at most. */
-  restrictedSenders: 50,
   /** Characters of a sender's domain (as mailbox.json). */
   domain: 190,
-  /** Changes kept in the record. */
-  history: 50,
+  /** Changes kept in the record (2026-12-31; 50 before): years of them. */
+  history: 1000,
 } as const;
 
 /** The largest value the screen may set, from the file's value and the constant above. */
@@ -95,9 +91,9 @@ export function retentionDaysProblem(days: number, max: number): string | null {
   return null;
 }
 
-/** Why `limit` cannot be the monthly limit on the screen (`max`: the largest allowed), or null. */
-export function monthlyLimitProblem(limit: number, max: number): string | null {
-  if (!Number.isInteger(limit) || limit < 1 || limit > max) return `上限は 1〜${max} 通の整数で入力してください。`;
+/** Why `limit` cannot be the monthly limit on the screen, or null. */
+export function monthlyLimitProblem(limit: number): string | null {
+  if (!Number.isInteger(limit) || limit < 1 || limit > LINE_MONTHLY_LIMIT_MAX) return `上限は 1〜${LINE_MONTHLY_LIMIT_MAX.toLocaleString('ja-JP')} 通の整数で入力してください。`;
   return null;
 }
 
@@ -113,7 +109,7 @@ export const FEATURE_SETTINGS_ITEM_LABELS: Record<FeatureSettingsItem, string> =
 
 /**
  * One change in the record. `before` and `after` are the values in force (a number of messages or days, "allowed" or
- * "stopped", a domain added); `after` null with `reset`: back to the file's value.
+ * "stopped"; for the senders, `after` is a domain added and `before` one removed). `reset`: back to the file's value.
  */
 export interface FeatureSettingsChange {
   item: FeatureSettingsItem;
@@ -146,10 +142,8 @@ export interface FeatureSettingsResponse {
       value: number;
       /** line.json's. */
       file: number;
-      /** Saved here (may be above what applies now, when the file was lowered later), or null. */
+      /** Saved here, or null. */
       saved: number | null;
-      /** The largest the screen may set. */
-      max: number;
       /** Why the value saved here is not used (the file's applies), or null. */
       problem: string | null;
     };
@@ -176,13 +170,12 @@ export interface FeatureSettingsResponse {
   } | null;
   /** Senders whose every message only the access administrators read (subject, text and attachments). */
   restrictedSenders: Stamp & {
-    /** mailbox.json's: never removed from the screen. */
+    /** mailbox.json's: not removed from the screen. */
     file: string[];
-    /** Added on this screen, in the order added. */
+    /** Added on this screen (and removable here), in the order added. */
     added: string[];
     /** The committee's own domains (never added). */
     own: string[];
-    max: number;
     problem: string | null;
   };
   /** スケジュールの共有; null without availability.json. */
@@ -200,7 +193,7 @@ export interface LineMonthlyLimitSave {
   expectedVersion: number;
 }
 
-/** PUT /api/feature-settings/line-groups: stop sending to groups and rooms, or go back to line.json's (false). */
+/** PUT /api/feature-settings/line-groups: stop sending to groups and rooms, or allow it. */
 export interface LineGroupsSave {
   stopped: boolean;
   expectedVersion: number;
@@ -219,13 +212,13 @@ export interface MinutesRetentionPreview {
   deleted: number;
 }
 
-/** POST /api/feature-settings/restricted-senders: one domain added (never removed from the screen). */
-export interface RestrictedSenderAdd {
+/** POST /api/feature-settings/restricted-senders (one domain added) and …/remove (one added here removed). */
+export interface RestrictedSenderSave {
   domain: string;
   expectedVersion: number;
 }
 
-/** GET /api/feature-settings/restricted-senders/preview?domain=…: the mail already kept that it would hide. */
+/** GET /api/feature-settings/restricted-senders/preview?domain=…: the mail kept now that adding hides, or removing shows. */
 export interface RestrictedSenderPreview {
   domain: string;
   /** Why it cannot be added, or null. */

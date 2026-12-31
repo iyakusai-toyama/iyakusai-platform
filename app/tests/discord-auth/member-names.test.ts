@@ -71,14 +71,21 @@ describe('the names that apply', () => {
     expect(new NameRoster(path.join(dir, 'absent.json'), path.join(dir, 'other.json')).current().initialUnreadable).toBeNull();
   });
 
-  it('refuse a save from a version read before, write nothing when the name is the same, and keep the last 30 changes', () => {
+  it('refuse a save from a version read before, write nothing when the name is the same, and keep the changes', () => {
     const roster = new NameRoster(null, savedFile);
     roster.setName(MEMBER, '合成 総務', CHAIR, AT, 0);
     expect(() => roster.setName(MEMBER, '合成 別名', CHAIR, AT, 0)).toThrow(MemberNameConflict);
     expect(roster.setName(MEMBER, '合成 総務', OTHER, AT, 1)).toMatchObject({ version: 1, updatedBy: CHAIR });
-    for (let i = 0; i < MEMBER_NAME_LIMITS.history + 5; i += 1) roster.setName(MEMBER, `合成 総務 ${i}`, CHAIR, AT, roster.current().version);
-    expect(roster.current().history).toHaveLength(MEMBER_NAME_LIMITS.history);
-    expect(new NameRoster(null, savedFile).current().history).toHaveLength(MEMBER_NAME_LIMITS.history);
+    for (let i = 0; i < 34; i += 1) roster.setName(MEMBER, `合成 総務 ${i}`, CHAIR, AT, roster.current().version);
+    expect(roster.current().history).toHaveLength(35);
+    expect(new NameRoster(null, savedFile).current().history).toHaveLength(35);
+    // Years later: the oldest goes, so the file does not grow without end.
+    const file = savedNames();
+    writeFileSync(savedFile, JSON.stringify({ ...file, history: Array.from({ length: MEMBER_NAME_LIMITS.history }, () => file.history[0]) }));
+    const old = new NameRoster(null, savedFile);
+    old.setName(MEMBER, '合成 新しい名', CHAIR, AT, old.current().version);
+    expect(old.current().history).toHaveLength(MEMBER_NAME_LIMITS.history);
+    expect(old.current().history.at(-1)).toMatchObject({ after: '合成 新しい名' });
     // Some 36 durable writes (each with fsync): slow on a loaded Windows machine.
   }, 30_000);
 

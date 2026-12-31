@@ -3,7 +3,7 @@ import type { BatchKind } from '../../shared/connect.js';
 import type { GasAccount, GasAnswer, GasCheck, GasConnection, GasMessage, GasMode, GasQueueResponse, GasSaved, GasSettings, GasStatus, GasWaiting } from '../../shared/gasConnect.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
-import { APPROVAL_NOTICE_MAX_TARGETS, type ApprovalNotifier } from '../mailbox/approval-notice.js';
+import type { ApprovalNotifier } from '../mailbox/approval-notice.js';
 import type { People } from '../mailbox/service.js';
 import type { Batches, BatchOrigin } from './batches.js';
 import { GasStore, type ConnectionRow, type RequestRow } from './gas-store.js';
@@ -448,7 +448,7 @@ export class GasIntegrations implements BatchOrigin {
       const people = () => {
         const all = this.deps.people.list().filter((u) => !u.disabled);
         const senders = all.filter((u) => this.account(u, connection.kind, connection.account_id)?.automatic);
-        return (senders.length > 0 ? senders : all.filter((u) => u.canManageAccess)).slice(0, APPROVAL_NOTICE_MAX_TARGETS);
+        return senders.length > 0 ? senders : all.filter((u) => u.canManageAccess);
       };
       const targets = owner || also ? [owner, also].filter((u): u is User => !!u && !u.disabled) : people();
       if (targets.length === 0) return;

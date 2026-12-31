@@ -11,7 +11,9 @@ import { writeFileDurable } from '../durable-file.js';
 
 export const OIDC_CLIENTS_FILE = 'oidc-clients.json';
 export const SITE_ROLES_FILE = 'site-roles.json';
-const HISTORY = 100;
+/** Changes of the clients kept in the file (those of the roles are all kept). */
+/** Changes kept in the record (2026-12-31; 100 before): years of them. */
+const HISTORY = 1000;
 
 export class StateConflict extends Error {
   constructor() {
@@ -243,7 +245,7 @@ function parseRoles(raw: unknown): SiteRolesState | string {
   const history = Array.isArray(raw.history)
     ? (raw.history as unknown[]).filter(isObject).map((h) => ({ at: String(h.at), actor: String(h.actor), target: String(h.target), before: role(h.before), after: role(h.after) }))
     : [];
-  return { version: raw.version as number, roles, history: history.slice(-HISTORY) };
+  return { version: raw.version as number, roles, history };
 }
 
 export class SiteRoleTable {
@@ -275,7 +277,7 @@ export class SiteRoleTable {
       if (before === role) return;
       if (role) s.roles[target] = role;
       else delete s.roles[target];
-      s.history = [...s.history, { at, actor, target, before, after: role }].slice(-HISTORY);
+      s.history = [...s.history, { at, actor, target, before, after: role }];
     });
   }
 }

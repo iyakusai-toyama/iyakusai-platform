@@ -10,7 +10,7 @@ import { newCashEntryId, type CashEntryRow, type CashStore } from './store.js';
 
 export interface EnterCashOptions {
   clientToken: string | null;
-  /** From this amount on the movement waits for the check of the person who watched. */
+  /** From this amount on the movement waits for the check of a second person. */
   checkYen: number;
   actor: string;
   now: string;
@@ -47,7 +47,7 @@ export function enterCash(ledger: LedgerStore, cash: CashStore, input: CashEntry
   return { entry, tx };
 }
 
-/** Who may be named as the person who watched: the members with 会計を見る (they see 現金の立ち会い確認). */
+/** Who may be named as the person who watched: the members with 会計を見る (they see 現金の出し入れの確認). */
 export const cashWitnesses = ({ deps, can }: Pick<BooksRouteContext, 'deps' | 'can'>): CashPerson[] =>
   deps.people
     .list()

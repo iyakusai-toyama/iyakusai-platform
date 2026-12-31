@@ -25,12 +25,12 @@ from .mail_style import MAIL_STYLE
 # documents.DOC_TYPES・assistant_cog.DOC_TYPE_LABELS の「メール文面」と同じ値(試験で照合)
 MAIL_KIND_VALUE = "メール文面(件名+本文)"
 
-# 字数の上限。合計(見出しを含む)が /doc の内容の上限 2000 字に収まるように決めた
-# (アプリは /doc として送るので、連携口と統合アプリのサーバーの検査はそのまま通る)。
-MAX_TO = 100
-MAX_SENDER = 60
-MAX_PURPOSE = 900
-MAX_RECEIVED = 800
+# 字数の上限。普段は当たらない大きさで、合計(見出しを含む)が /doc の内容の上限(assistant_logic.DOC_CONTENT_MAX)に
+# 収まる(アプリは /doc として送るので、連携口と統合アプリのサーバーの検査はそのまま通る)。アプリの MAIL_LIMITS と同じ値。
+MAX_TO = 500
+MAX_SENDER = 300
+MAX_PURPOSE = 10_000
+MAX_RECEIVED = 30_000
 
 L_TO = "【相手】"
 L_SENDER = "【差出人】"

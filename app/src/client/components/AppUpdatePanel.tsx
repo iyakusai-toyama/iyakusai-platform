@@ -154,6 +154,13 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     const timer = window.setTimeout(() => setRound((n) => n + 1), APP_UPDATE_LIMITS.pollMs);
     return () => window.clearTimeout(timer);
   }, [inFlight, checkActive, loader.loading, round]);
+  // Read once more when the minute after a check is over, so that 今すぐ確かめる can be pressed again without a reload.
+  const checkOpensIn = data && checkedAt ? Date.parse(checkedAt) + APP_UPDATE_LIMITS.refreshGapMs - Date.parse(data.readAt) : 0;
+  useEffect(() => {
+    if (checkOpensIn <= 0 || inFlight || checkActive || loader.loading) return;
+    const timer = window.setTimeout(() => setRound((n) => n + 1), checkOpensIn + 500);
+    return () => window.clearTimeout(timer);
+  }, [checkOpensIn, inFlight, checkActive, loader.loading, round]);
   const checkNote: { tone: 'ok' | 'warning' | 'error'; text: string } | null = checkError
     ? { tone: 'error', text: checkError }
     : checkDone && checkedAt

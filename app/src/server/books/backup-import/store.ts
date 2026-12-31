@@ -54,7 +54,7 @@ export function backupResults(store: BooksStore, file: string): BackupResult[] {
   const ledger = LedgerStore.of(store);
   return rows.map((r) => {
     const tx = r.txId ? ledger.tx(r.txId) : null;
-    const text = r.result === 'skipped' ? `取り込みませんでした：${r.reason}` : tx?.voided ? '取り込んだ取引は、取り消されています' : r.result === 'same' ? '帳簿にあった取引と結び付けました' : '帳簿に取り込みました';
+    const text = r.result === 'skipped' ? `取り込みませんでした${r.reason ? `：${r.reason}` : ''}` : tx?.voided ? '取り込んだ取引は、取り消されています' : r.result === 'same' ? '帳簿にあった取引と結び付けました' : '帳簿に取り込みました';
     return { number: r.number, tx: tx?.number ?? null, at: fmtDate(r.at), text };
   });
 }

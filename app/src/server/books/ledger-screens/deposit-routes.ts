@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, yen, type DepositsBookResponse, type DepositToBook } from '../../../shared/books.js';
+import { ACCOUNT_ID, overAtOnce, yen, type DepositsBookResponse, type DepositToBook } from '../../../shared/books.js';
 import { ORG_KIND_LABELS } from '../../../shared/organizations.js';
-import { validateReason, type LineRef, type Tx } from '../../../shared/books-ledger.js';
+import { LEDGER_LIMITS, validateReason, type LineRef, type Tx } from '../../../shared/books-ledger.js';
 import { STATEMENT_FEE_ACCOUNT_NAME } from '../../../shared/books-statements.js';
 import { DomainError } from '../../domain/types.js';
 import { depositFee } from '../../payments/fee.js';
@@ -26,6 +26,8 @@ import type { BooksStore } from '../store.js';
 
 const DEPOSIT_ID = /^dp_[0-9a-f]{16}$/;
 const MARK_NOTE = '別に記帳済み（弥生など）';
+/** まとめて記帳: LEDGER_LIMITS.settleMax deposits with their accounts (about 140 bytes each), with room to say how many when more are sent. */
+const BOOK_BODY = 512 * 1024;
 
 /** The live transactions the books made from a deposit: its 収入, and a 支払手数料 booked with it (the id and its #…). */
 export const bookedOfDeposit = (ledger: LedgerStore, depositId: string): Tx[] =>
@@ -198,7 +200,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
     };
   });
 
-  app.post('/api/books/ledger/deposits/book', async (request): Promise<DepositsBookResponse> => {
+  app.post('/api/books/ledger/deposits/book', { bodyLimit: BOOK_BODY }, async (request): Promise<DepositsBookResponse> => {
     const user = ctx.editor(request);
     inLedger();
     const body = deps.parse(
@@ -213,11 +215,11 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
               feeAsExpense: z.boolean().optional(),
             }),
           )
-          .min(1)
-          .max(200),
+          .min(1),
       }),
       request.body,
     );
+    if (body.items.length > LEDGER_LIMITS.settleMax) throw new DomainError('validation', overAtOnce('帳簿に登録できる', LEDGER_LIMITS.settleMax, body.items.length));
     const toBook = new Map(state().toBook.map((d) => [d.depositId, d]));
     const conflictOf = () => new DomainError('conflict', '記帳できない入金があります（確定されていない・もう帳簿にある）。再読み込みしてください。');
     // Everything refused for certain is refused before the books are written: a deposit not waiting, then a fee that
@@ -256,7 +258,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
   app.post('/api/books/ledger/deposits/mark', async (request) => {
     const user = ctx.editor(request);
     inLedger();
-    const body = deps.parse(z.strictObject({ depositId: z.string().regex(DEPOSIT_ID), note: z.string().max(400) }), request.body);
+    const body = deps.parse(z.strictObject({ depositId: z.string().regex(DEPOSIT_ID), note: z.string().max(LEDGER_LIMITS.note * 2) }), request.body);
     if (!state().toBook.some((d) => d.depositId === body.depositId)) throw new DomainError('conflict', '印を付けられない入金です（確定されていない・もう帳簿にある）。再読み込みしてください。');
     ctx.checked(() => linkLine(LedgerStore.of(store), lineOf(body.depositId), [], body.note.trim() || MARK_NOTE, w(user.id)));
     ctx.changed();
@@ -282,7 +284,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
   app.post('/api/books/ledger/deposits/unbook', async (request) => {
     const user = ctx.editor(request);
     inLedger();
-    const body = deps.parse(z.strictObject({ depositId: z.string().regex(DEPOSIT_ID), reason: z.string().max(400) }), request.body);
+    const body = deps.parse(z.strictObject({ depositId: z.string().regex(DEPOSIT_ID), reason: z.string().max(LEDGER_LIMITS.reason * 2) }), request.body);
     const reason = ctx.checked(() => validateReason(body.reason));
     const ledger = LedgerStore.of(store);
     const txs = bookedOfDeposit(ledger, body.depositId);

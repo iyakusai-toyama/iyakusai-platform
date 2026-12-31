@@ -63,8 +63,11 @@ describe('the Bot proofreading request for an official LINE message', () => {
     expect(content).toContain('最初の 2 行で用件が分かるか');
   });
 
-  it('cuts a long text to the doc limit and says so', () => {
-    const { content, cut } = composeLineReviewRequest({ accountName: '合成', audience: '1:1 の相手 1 人', body: 'あ'.repeat(5000) });
+  it('sends the longest message whole, and cuts and says so only past the doc limit', () => {
+    const longest = composeLineReviewRequest({ accountName: '合成', audience: '1:1 の相手 1 人', body: 'あ'.repeat(5000) });
+    expect(longest.cut).toBe(false);
+    expect(longest.content.endsWith('あ'.repeat(5000))).toBe(true);
+    const { content, cut } = composeLineReviewRequest({ accountName: '合成', audience: '1:1 の相手 1 人', body: 'あ'.repeat(ASSISTANT_LIMITS.docContentMax) });
     expect(cut).toBe(true);
     expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
     expect(content).toContain('（長いので、ここから後は省きました）');

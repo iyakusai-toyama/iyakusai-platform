@@ -43,8 +43,6 @@ export const RACI_HINTS: Record<RaciRole, string> = {
   consulted: '進める前に意見を聞く相手',
   informed: '決まったことや終わったことを知らせる相手',
 };
-/** How many each role takes (the Bot's RACI_MAX). */
-export const RACI_MAX: Record<RaciRole, number> = { accountable: 1, consulted: 10, informed: 10 };
 /** One entry as sent to the Task API. */
 export type RaciRef = { kind: 'person'; id: string } | { kind: 'department'; key: string };
 /** One entry as the Task API shows it. */
@@ -97,7 +95,7 @@ export const TASK_SOURCE_LABELS: Record<string, string> = {
   system: 'サンプル初期化',
 };
 
-export const TASK_LIMITS = { titleMax: 120, textMax: 2000, tagsMax: 5, helpersMax: 10 } as const;
+export const TASK_LIMITS = { titleMax: 300, textMax: 20_000 } as const;
 
 export interface TaskWorkspace {
   id: string;
@@ -136,7 +134,7 @@ export interface TaskView {
   parentId?: string | null;
   /**
    * Helpers (副担当, 2026-10-28): members who help the assignee (the main one), in the order they were
-   * added. Only on a task with an assignee, and never the assignee. Absent from a Task service without them.
+   * added. A person can be a helper even when the main assignee is empty. Absent from a Task service without them.
    */
   helperIds?: string[];
   helpers?: { id: string; displayName: string; active: boolean }[];
@@ -147,6 +145,10 @@ export interface TaskView {
 /** The assignee or one of the helpers (what "自分の担当" and the assignee filter match). */
 export const isAssignedTo = (task: Pick<TaskView, 'assigneeId' | 'helperIds'>, userId: string): boolean =>
   task.assigneeId === userId || (task.helperIds ?? []).includes(userId);
+
+/** A task is unassigned when it has neither a main assignee nor a helper (the Task service's filter). */
+export const isUnassigned = (task: Pick<TaskView, 'assigneeId' | 'helperIds'>): boolean =>
+  task.assigneeId === null && !task.helperIds?.length;
 
 /** "#12" for the Task API's "task-12" (what Discord's /todo shows); other IDs as they are. */
 export const taskNumber = (taskId: string): string => {

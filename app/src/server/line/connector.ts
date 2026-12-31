@@ -11,6 +11,7 @@ export interface LinePushRequest {
   /** Stored, verified target ID. Never taken from a client. */
   to: string;
   targetType: 'user' | 'group' | 'room';
+  /** Empty: the images alone. */
   text: string;
   /** An image after the text (2026-11-02): public HTTPS URLs LINE fetches. One request, one message per recipient. */
   image?: { originalUrl: string; previewUrl: string } | null;

@@ -111,6 +111,12 @@ class ParseRaciTests(unittest.TestCase):
         self.assertEqual([e["ref"] for e in out["alt"]["A"]], ["yakuin"])
         self.assertEqual([e["ref"] for e in out["C"]], ["soumu"])      # R の人・A の部局は重ねない(総務部は会計課の部)
 
+    def test_everyone_the_source_names_goes_in(self):
+        roster = [person(str(1000 + n), f"合成 {n:02}番", ["kikaku"]) for n in range(1, 13)]
+        self.refs = [msg("D1", "9", "、".join(p["name"] + "さん" for p in roster) + "に相談してから知らせてください")]
+        out = self.parse({"C": [{"who": f"P{n}", "basis": ["named"]} for n in range(1, 13)]}, roster=roster)
+        self.assertEqual(len(out["C"]), 12)
+
     def test_a_department_whose_member_spoke_may_be_consulted(self):
         out = self.parse({"C": [{"who": "kikaku", "basis": ["talk"]}, {"who": "koho", "basis": ["talk"]}]})
         self.assertEqual([(e["ref"], e["basis"], e["details"]) for e in out["C"]],

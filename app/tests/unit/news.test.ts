@@ -8,7 +8,7 @@ import { seedNewsDemo } from '../../src/server/news/seed.js';
 import { NewsService, type NewsAnswer } from '../../src/server/news/service.js';
 import { NewsStore } from '../../src/server/news/store.js';
 import { boardHash, parseBoardQuery } from '../../src/shared/bulletin.js';
-import { NEWS_LIMITS, NEWS_LINKS, newsDayLabel, newsFormProblem, newsMonth, newsMonthLabel, newsParagraphs, newsTextProblem, type NewsInput } from '../../src/shared/news.js';
+import { NEWS_EDIT_LIMITS, NEWS_LIMITS, NEWS_LINKS, newsDayLabel, newsFormProblem, newsMonth, newsMonthLabel, newsParagraphs, newsTextProblem, type NewsInput } from '../../src/shared/news.js';
 import type { UpdateLogItem } from '../../src/shared/update-log.js';
 
 // 事務 › News: the rules for a text, which changes the Bot is given and what becomes of its answers, and what is new for
@@ -24,14 +24,26 @@ describe('the rules for a text', () => {
     expect(newsFormProblem(item())).toBeNull();
     expect(newsTextProblem(item())).toBeNull();
     expect(newsFormProblem(item({ title: ' ' }))).toContain('題');
-    expect(newsFormProblem(item({ title: 'あ'.repeat(NEWS_LIMITS.title + 1) }))).toContain('題が長すぎ');
     expect(newsFormProblem(item({ title: '一行目\n二行目' }))).toContain('使えない文字');
     expect(newsFormProblem(item({ body: '\n\n' }))).toContain('本文がありません');
-    expect(newsFormProblem(item({ body: 'あ\n\nい\n\nう\n\nえ' }))).toContain('段落が多すぎ');
-    expect(newsFormProblem(item({ body: 'あ'.repeat(NEWS_LIMITS.body + 1) }))).toContain('本文が長すぎ');
     expect(newsFormProblem(item({ href: 'https://example.com/' }))).toContain('リンク先');
     expect(newsFormProblem(item({ href: null }))).toBeNull();
     for (const { href } of NEWS_LINKS) expect(newsFormProblem(item({ href }))).toBeNull();
+  });
+
+  it('keeps the Bot to its length; an administrator may write longer and in more paragraphs', () => {
+    const long: [Partial<NewsInput>, string][] = [
+      [{ title: 'あ'.repeat(NEWS_LIMITS.title + 1) }, '題が長すぎ'],
+      [{ body: 'あ\n\nい\n\nう\n\nえ' }, '段落が多すぎ'],
+      [{ body: 'あ'.repeat(NEWS_LIMITS.body + 1) }, '本文が長すぎ'],
+    ];
+    for (const [over, reason] of long) {
+      expect(newsTextProblem(item(over))).toContain(reason);
+      expect(newsFormProblem(item(over))).toBeNull();
+    }
+    expect(newsFormProblem(item({ title: 'あ'.repeat(NEWS_EDIT_LIMITS.title) }))).toBeNull();
+    expect(newsFormProblem(item({ title: 'あ'.repeat(NEWS_EDIT_LIMITS.title + 1) }))).toBe('題は 300 文字までです（いま 301 文字）。');
+    expect(newsFormProblem(item({ body: 'あ'.repeat(NEWS_EDIT_LIMITS.body + 1) }))).toBe('本文は 10,000 文字までです（いま 10,001 文字）。');
   });
 
   it('refuses what is not for every member in a text nobody read first', () => {
@@ -139,8 +151,10 @@ describe('what the Bot is given, and what becomes of its answer', () => {
     const prs = (n: number) => Array.from({ length: n }, (_, i) => ({ number: i + 1, title: '合成' }));
     changes = [change('a', at(0), { prs: prs(20) }), change('b', at(1), { prs: prs(20) })];
     expect(next()).toEqual(['a']);
-    changes = [change('big', at(0), { prs: prs(80) })];
+    // More in one change than are read at a time: the others are told by their titles.
+    changes = [change('big', at(0), { prs: [...prs(NEWS_LIMITS.batchPrs), { number: 98, title: '残りの一' }, { number: 99, title: '残りの二' }] })];
     expect(news.next()!.releases[0]!.prs).toHaveLength(NEWS_LIMITS.batchPrs);
+    expect(news.next()!.releases[0]!.detail).toContain('ほかに入った変更：残りの一／残りの二');
   });
 
   it('puts nothing on for changes with nothing for the members, and does not ask again', () => {

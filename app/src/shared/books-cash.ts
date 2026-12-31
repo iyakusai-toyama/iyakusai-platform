@@ -1,8 +1,9 @@
 // 現金出納帳・金庫 (担当 B, 2026-12-04; the chair's decision of 2026-12-03: the app is the cash book, the paper book
 // stops). After the switch to the single-entry book (版 '2'), the cash that goes in or out of the safe is put in on the
 // spot from a phone: each movement is a transaction of the book at once (source 'cash'), and one of 100,000 yen or
-// more (the line is a setting) waits for the person who watched (立ち会った人) to check it in the app. A count of the
-// safe (実査) keeps the pieces of each note and coin, the book's balance of that day and the reason of a difference.
+// more (the line is a setting) waits for a second person to check it in the app: anyone with 会計を見る but the one who
+// put it in. A count of the safe (実査) keeps the pieces of each note and coin, the book's balance of that day and the
+// reason of a difference, if one was written.
 // The rules shared by the server and the screens. Synthetic data only in tests; no personal data in this file.
 
 import { ACCOUNT_ID, BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine } from './books.js';
@@ -19,11 +20,9 @@ export const CASH_LIMITS = {
   /** Pieces of one note or coin in a count. */
   pieces: 99_999,
   /** The reason of a difference, a sending back or a withdrawal. */
-  reason: 200,
+  reason: 2000,
   /** Cash accounts chosen in the settings. */
   accounts: 50,
-  /** Movements and counts of a year on the screen (the newest). */
-  shown: 500,
 } as const;
 
 /** The line of the second person's check when the settings say nothing (要件 §4 B: 10 万円以上). */
@@ -48,13 +47,13 @@ export interface CashEntryInput {
   counterparty: string;
   memo: string;
   department: string;
-  /** The member who watched (立ち会った人). Needed from the line on; that person checks it in the app. */
+  /** The member who watched (立ち会った人), when one is named. */
   witnessId: string | null;
 }
 
 /**
  * pending: waits for the second person's check (the money is in the book already); confirmed: checked; recorded: under
- * the line, no check needed; returned: the person who watched sent it back (the transaction is withdrawn); voided:
+ * the line, no check needed; returned: the second person sent it back (the transaction is withdrawn); voided:
  * withdrawn by 会計の確定.
  */
 export const CASH_ENTRY_STATES = ['pending', 'confirmed', 'recorded', 'returned', 'voided'] as const;
@@ -94,9 +93,11 @@ export interface CashEntryView {
   checkYen: number;
   state: CashEntryState;
   checkedAt: string | null;
+  checkedById: string | null;
   checkedByName: string;
   voidReason: string;
   voidedAt: string | null;
+  voidedById: string | null;
   voidedByName: string;
   version: number;
   /** What the person reading may do with it. */
@@ -112,7 +113,7 @@ export interface CashCountInput {
   /** The total counted (the sum of the pieces when they were put in). */
   countedYen: number;
   witnessId: string | null;
-  /** Why the count and the book differ (needed when they do). */
+  /** Why the count and the book differ; it can be written later too. */
   reason: string;
 }
 
@@ -131,7 +132,6 @@ export interface CashCountView {
    * What is left of the difference to put in the book from this count (N5, 2026-12-20): differenceYen less what the
    * movements booked from it (差を記帳する, `booked`) moved, those withdrawn giving theirs back. Movements put in
    * otherwise (出し入れ, even of the same day) are never taken off: a forgotten one found later is counted again.
-   * The record itself never changes.
    */
   unbookedYen: number;
   /** The movements that put its difference in the book, still in the book. */
@@ -145,21 +145,11 @@ export interface CashCountView {
   createdAt: string;
 }
 
-/**
- * 月の締め without a count of the safe since the month began (K3, 2026-12-20): 'stop' keeps the close from going on
- * (残りあり, as before: the default); 'manual' lets it close as 手で確認, named in the close's record.
- */
-export const CASH_CLOSE_RULES = ['stop', 'manual'] as const;
-export type CashCloseRule = (typeof CASH_CLOSE_RULES)[number];
-export const CASH_DEFAULT_CLOSE_RULE: CashCloseRule = 'stop';
-
 export interface CashSettings {
   /** The line of the second person's check (yen, inclusive). */
   checkYen: number;
   /** The money accounts that are cash (the safe, the change…). null: those whose 科目名 holds 現金. */
   accountIds: string[] | null;
-  /** 月の締め without a count since the month began. */
-  closeRule: CashCloseRule;
   version: number;
 }
 
@@ -211,7 +201,7 @@ export interface CashScreen {
   witnesses: CashPerson[];
   /** Every movement waiting for its check, of any year, oldest first. */
   pending: CashEntryView[];
-  /** The year's movements, newest first (at most CASH_LIMITS.shown). */
+  /** The year's movements, newest first. */
   entries: CashEntryView[];
   /** The year's counts, newest first. */
   counts: CashCountView[];
@@ -310,8 +300,7 @@ export function validateCashCount(input: unknown): CashCountInput {
   return { accountId, countedOn, denominations, countedYen, witnessId: person(o.witnessId, 'witnessId'), reason: oneLine(o.reason, CASH_LIMITS.reason, '差の理由', 'reason') };
 }
 
-/** The settings to keep; closeRule null: not sent (a screen of before K3), the one kept stays. */
-export function validateCashSettings(input: unknown): { checkYen: number; accountIds: string[]; closeRule: CashCloseRule | null } {
+export function validateCashSettings(input: unknown): { checkYen: number; accountIds: string[] } {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '設定の形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const checkYen = o.checkYen;
@@ -319,10 +308,5 @@ export function validateCashSettings(input: unknown): { checkYen: number; accoun
   if (!Array.isArray(o.accountIds) || o.accountIds.length === 0) return fail('accountIds', '現金の口座を 1 つ以上選んでください。');
   if (o.accountIds.length > CASH_LIMITS.accounts) return fail('accountIds', `現金の口座は ${CASH_LIMITS.accounts} までです。`);
   const ids = o.accountIds.map((id) => accountRef(id, 'accountIds', '現金の口座を選び直してください。'));
-  let closeRule: CashCloseRule | null = null;
-  if (!none(o.closeRule)) {
-    if (typeof o.closeRule !== 'string' || !(CASH_CLOSE_RULES as readonly string[]).includes(o.closeRule)) return fail('closeRule', '月の締めで実査が無いときの扱いを、選び直してください。');
-    closeRule = o.closeRule as CashCloseRule;
-  }
-  return { checkYen, accountIds: [...new Set(ids)], closeRule };
+  return { checkYen, accountIds: [...new Set(ids)] };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { dateLabel, jstDate } from '../../../shared/calendar';
-import { DAYOF_PRIORITY_LABELS, findDayOfPost, sortDayOfPosts, type DayOfBoardResponse, type DayOfPostView } from '../../../shared/dayof';
+import { DAYOF_PRIORITY_LABELS, findDayOfPost, isLongDayOfText, sortDayOfPosts, type DayOfBoardResponse, type DayOfPostView } from '../../../shared/dayof';
 import { DECISION_STATUS_LABELS } from '../../../shared/decisions';
 import type { TaskContextResponse } from '../../../shared/tasks';
 import { toFailure } from '../../api';
@@ -8,6 +8,7 @@ import { decisionHref } from '../decisions/decisionLinks';
 import { departmentsOf } from '../tasks/common';
 import { DecisionQuickForm, type DepartmentChoice } from './DecisionQuickForm';
 import { dayofApi, useDayOfBoard, type DayOfBoardState } from './dayofApi';
+import { FoldedText } from './FoldedText';
 import { PostForm } from './PostForm';
 import './dayof.css';
 
@@ -24,11 +25,13 @@ import './dayof.css';
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 /**
  * The time, with the date in front for a notice of an earlier day (an open notice stays on the board for the rest of
- * the period; the period is at most 14 days, so the month and the day are enough).
+ * the period), and the year too for one of another year.
  */
 const stampOf = (iso: string, today: string) => {
   const day = jstDate(new Date(iso));
-  return day === today ? timeOf(iso) : `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${timeOf(iso)}`;
+  if (day === today) return timeOf(iso);
+  const year = day.slice(0, 4) === today.slice(0, 4) ? '' : `${day.slice(0, 4)}/`;
+  return `${year}${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${timeOf(iso)}`;
 };
 
 /** The first line of a decision's text, short (the register may hold a long one). */
@@ -212,7 +215,7 @@ function ActivePanel({ board, data, tasks }: { board: DayOfBoardState; data: Day
       {data.rules && (
         <details className="dayof-rules" open data-testid="dayof-rules">
           <summary>決め方（誰が何を決めるか）</summary>
-          <p>{data.rules}</p>
+          <FoldedText text={data.rules} long={isLongDayOfText(data.rules, 800, 24)} />
         </details>
       )}
 
@@ -424,11 +427,11 @@ function PostRow({
         {fresh && <span className="dayof-tag dayof-tag-new">新着</span>}
         <span className="row-sub">
           {meta}
-          {post.edited && '・編集あり'}
+          {post.edited && (post.editedByName ? `・${post.editedByName}が編集` : '・編集あり')}
           {post.staffVisible && '・臨時スタッフにも表示'}
         </span>
       </div>
-      <p className="dayof-body">{post.body}</p>
+      <FoldedText className="dayof-body" text={post.body} />
       {post.status === 'resolved' && post.resolvedAt && (
         <span className="row-sub">
           {stampOf(post.resolvedAt, today)} に{post.resolvedByName ?? ''}が対応済みにしました

@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseRentalConfig } from '../../src/server/config.js';
 import { actorLabel, createDriveSyncHandler, itemFolderName, jstStamp, SYNC_CLIENT, type SyncRequest, type SyncResponse } from '../../src/server/rental/drive-sync.js';
 import { RentalStore } from '../../src/server/rental/store.js';
-import { BLUE, metadata, RED } from './helpers.js';
+import { MAX_PHOTOS } from '../../src/server/rental/validate.js';
+import { BLUE, metadata, RED, variant } from './helpers.js';
 
 // The copy to Google Drive as the Apps Script sees it: signed requests, the queue of operations whose
 // files are not on Drive yet, the report back, and the sheet's contents.
@@ -72,7 +73,7 @@ interface Listed {
 const pending = (limit = 20) => (get(`/v1/rental/sync/pending?limit=${limit}`).json as { operations: Listed[] }).operations;
 const statusOf = (id: string) => store.db.prepare('SELECT status,error,attempts FROM operations WHERE id=?').get(id) as { status: string; error: string | null; attempts: number };
 
-function lend(code = 'IY-100123', changes: Record<string, unknown> = {}, photos = [RED, BLUE], actor = STAFF) {
+function lend(code = 'IY-100123', changes: Record<string, unknown> = {}, photos: Buffer[] = [RED, BLUE], actor = STAFF) {
   const meta = metadata({ item_code: code, borrower: '模擬店A', ...changes });
   return store.submit(meta, photos, actor);
 }
@@ -154,6 +155,15 @@ describe('the report back', () => {
     expect(pending()).toEqual([]);
     expect(store.operation(receipt.operation_id).status).toBe('complete');
     expect(store.driveSyncStatus()).toMatchObject({ waiting: 0, errors: 0, last_saved_at: new Date(clock.now).toISOString() });
+  });
+
+  it('completes an operation with as many photos as a loan takes, reported at once', () => {
+    const receipt = lend('IY-100123', {}, Array.from({ length: MAX_PHOTOS }, (_, i) => variant(`photo ${i}`)));
+    const [op] = pending();
+    expect(op!.files).toHaveLength(MAX_PHOTOS + 1);
+    expect(saveAll(op!)).toMatchObject({ status: 200, json: { status: 'complete', drive_synced_count: MAX_PHOTOS } });
+    expect(store.operation(receipt.operation_id).status).toBe('complete');
+    expect(pending()).toEqual([]);
   });
 
   it('accepts the same Drive file again and refuses another one', () => {

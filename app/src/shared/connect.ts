@@ -414,14 +414,18 @@ export interface BatchChecksResponse {
   findings: RowsFinding[];
 }
 
-/** GET /api/connect/batches?kind=… */
+/** Finished batches one step of 「続きを読む」 adds. */
+export const BATCHES_DONE_STEP = 30;
+
+/** GET /api/connect/batches?kind=…&done=N (N: how many of the finished ones; absent: BATCHES_DONE_STEP). */
 export interface BatchListResponse {
   /** Waiting for this person's approval, the oldest first. */
   review: BatchSummary[];
   /** Theirs (or approved by them) that is not finished: being sent, paused, waiting or returned. */
   open: BatchSummary[];
-  /** Finished, the newest first. */
+  /** Finished, the newest first: as many as were asked for. */
   done: BatchSummary[];
+  doneMore: boolean;
 }
 
 /** GET /api/connect/line/:accountId/usage: LINE's own count of the month, read just before the last check. */

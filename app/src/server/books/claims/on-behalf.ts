@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, type ClaimInput, type ClaimView } from '../../../shared/books.js';
+import { ACCOUNT_ID, CLAIM_ID, type ClaimInput, type ClaimView } from '../../../shared/books.js';
 import type { ClaimantChoice } from '../../../shared/books-claims.js';
 import { FILEBOX_FEATURE, FILEBOX_ID } from '../../../shared/books-filebox.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../../shared/mailbox.js';
@@ -16,13 +16,13 @@ import { claimsStore, type ClaimRow } from './store.js';
 // claim for the member who spent, from a file of 証憑 or with photos, when no claim was filed (a receipt handed over on
 // paper). The claim then goes the usual way (確認待ち → 承認 → 返金待ち → 返金済み), with these differences:
 // - who recorded it is kept (claim_recorders) and shown; that member may not approve it (the chair's decision (a),
-//   2026-12-19: someone else with 会計の確定 checks it, as nobody but 会計課 saw the receipt). Its own member may not
-//   record it either (it would be their own claim approved by nobody else's eyes but the approver's).
-// - its member sees it among their own claims but does not change or withdraw it; 会計の確定 withdraws it, and the
-//   files of 証憑 on it go back to the box (as for any claim taken back: withdrawClaim).
-// - a claim is not edited after it was recorded: withdraw it and record it again (the form fills itself from the file).
+//   2026-12-19: someone else with 会計の確定 checks it, as nobody but 会計課 saw the receipt).
+// - until it is approved, its member and 会計の確定 both may change it, withdraw it and add or take off its receipts
+//   (2026-12-31, claims/routes.ts); taken back, the files of 証憑 on it go back to the box (withdrawClaim).
 // - paid back on the spot (2026-12-19): recorded, approved and paid back at once by the recorder, then checked by
 //   another member with 会計の確定 (承認する, spot-approve); 月の締め waits for that (month-close/checks.ts).
+// - one's own (2026-12-31): recorded from a file of 証憑 like anyone's, it is an ordinary claim of one's own (nobody
+//   recorded it for them), approved and paid back by another member. Not on the spot: nobody pays themselves back.
 //   The chair (2026-12-19): that later look is called 承認 on the screens, not 確認.
 // What is not here (AI's choices, design v1 §6): someone who is not a committee member, a message to the member.
 
@@ -37,20 +37,20 @@ export function withdrawClaim(store: BooksStore, id: string, expectedVersion: nu
   });
 }
 
-/** The committee members a claim may be recorded for (not temporary staff, not disabled), the person asking left out. */
+/** The committee members a claim, or an account to pay back to, may be recorded for (not temporary staff, not disabled). */
 export function claimantChoices(ctx: BooksRouteContext, asking: User): ClaimantChoice[] {
   const isMember = (u: User) =>
     !u.disabled && !isTemporaryStaffLoginId(u.id) && ctx.deps.discordUserIdOf(u.id) !== null && !departmentsOfLabel(u.roleLabel).includes(TEMPORARY_STAFF_DEPARTMENT);
   return ctx.deps.people
     .list()
-    .filter((u) => u.id !== asking.id && isMember(u))
-    .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel).filter((d) => d !== TEMPORARY_STAFF_DEPARTMENT) }))
+    .filter(isMember)
+    .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel).filter((d) => d !== TEMPORARY_STAFF_DEPARTMENT), ...(u.id === asking.id ? { self: true } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const fileboxRef = z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) });
-const OWN = 'ご自身の立替は、代わりに登録できません。「立替精算を申請する」から申請してください（承認はほかの人がします）。';
+const OWN_SPOT = 'ご自身の立替は「その場で返金した」では登録できません。返金はほかの「会計の確定」の権限がある人がします。';
 
 export function registerClaimsOnBehalfRoutes(
   app: FastifyInstance,
@@ -94,7 +94,6 @@ export function registerClaimsOnBehalfRoutes(
         fileboxItems: z
           .array(fileboxRef)
           .min(1)
-          .max(BOOKS_LIMITS.receipts)
           .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。')
           .optional(),
         paidOnTheSpot: z
@@ -103,7 +102,8 @@ export function registerClaimsOnBehalfRoutes(
       }),
       request.body,
     );
-    if (body.claimantId === user.id) throw new DomainError('forbidden', OWN);
+    const own = body.claimantId === user.id;
+    if (own && body.paidOnTheSpot) throw new DomainError('forbidden', OWN_SPOT);
     const claimant = claimantChoices(ctx, user).find((c) => c.id === body.claimantId);
     if (!claimant) throw new DomainError('validation', '立て替えた人を選び直してください（委員だけを選べます）。', { field: 'claimantId' });
     const input = h.claimInput(body.claim);
@@ -118,7 +118,7 @@ export function registerClaimsOnBehalfRoutes(
           // The same click sent again: the claim it made, as it is now (paid back already, its file on it).
           const again = claims.claimByToken(body.clientToken);
           if (again) return again;
-          const made = claims.createClaimIn(input, ctx.yearOf(input.spentOn), { id: claimant.id, name: claimant.name }, body.clientToken, now, user.id);
+          const made = claims.createClaimIn(input, ctx.yearOf(input.spentOn), { id: claimant.id, name: claimant.name }, body.clientToken, now, own ? null : user.id);
           if (fileItems.length > 0 && !files.attachManyIn(fileItems, { kind: 'claim', id: made.id }, user.id, now)) throw notFound();
           if (!spot) return made;
           const paid = h.settleOnSpot(made, spot.accountId, spot.paidOn, spot.moneyAccountId, user.id, now);

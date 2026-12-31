@@ -12,28 +12,40 @@ export const BOOKS_LIMITS = {
   /** 口座番号 of a money account (2026-12-12): digits, and hyphens for ゆうちょ's 記号と番号. */
   accountNumber: 20,
   taxClass: 32,
-  memo: 200,
-  counterparty: 60,
+  /** 摘要. What 弥生 takes is shorter (books-yayoi-ledger.ts): the export cuts and says so. */
+  memo: 2000,
+  counterparty: 200,
   department: 40,
-  note: 200,
-  purpose: 200,
+  note: 2000,
+  /** 品名・用途 of a claim. Its 摘要 in the books holds it whole, with the number, the payee and the name (memo). */
+  purpose: 1000,
   amountMax: 999_999_999,
   /** Lines of one journal (弥生 takes at most 100 lines a journal). */
   journalLines: 100,
   /**
-   * Receipts on one claim, journal or transaction. 20 since 2026-12-19 (5 before): a shopping run's receipts go on one
-   * entry, as they did in 弥生 (新歓費用 15,740円 = 5 receipts), and a run for food may bring more (the chair: "その案で作る").
+   * Receipts on one claim, journal or transaction (200 since 2026-12-31; 20 before). Not a rule of the committee: the
+   * screens draw them all, and what is chosen together travels in one address (bundle-candidates).
    */
-  receipts: 20,
-  receiptBytes: 10 * 1024 * 1024,
-  receiptName: 120,
+  receipts: 200,
+  /**
+   * One receipt's file (15 MB since 2026-12-31; 10 before). The proxy in front of the app takes at most 17,000,000 bytes
+   * a request: this, the list's small picture and the form around them stay under it.
+   */
+  receiptBytes: 15 * 1024 * 1024,
+  /** As long as a file's name can be (255), so that none is cut. */
+  receiptName: 255,
   /** Rows of one 弥生 file (弥生会計 Next takes at most 5,000 lines a file). */
   yayoiRows: 5000,
   fiscalYearMin: 2000,
   fiscalYearMax: 2100,
-  /** Claims settled together in one action. */
-  settleMax: 50,
+  /** Claims settled together in one action: as many as fit in a request's body (64 KB). */
+  settleMax: 1000,
+  /** The words searched in the book's list: they travel in the address. */
+  query: 1000,
 } as const;
+
+/** Said when more are chosen than one action takes: how many it takes and how many were chosen. */
+export const overAtOnce = (what: string, max: number, chosen: number): string => `一度に${what}のは ${max.toLocaleString('ja-JP')} 件までです（選んだのは ${chosen.toLocaleString('ja-JP')} 件）。分けてください。`;
 
 export class BooksValidationError extends Error {
   constructor(
@@ -578,6 +590,8 @@ export interface ReceiptView {
   type: ReceiptType;
   bytes: number;
   uploadedAt: string;
+  /** On a claim: added by its member after it was approved (会計課 has not seen it at the approval). */
+  addedAfterApproval?: boolean;
 }
 
 export interface ClaimView {
@@ -612,8 +626,8 @@ export interface ClaimView {
    */
   imported?: { accrualRef: string; paymentRef: string; at: string } | null;
   /**
-   * Recorded by 会計の確定 for its member (代わりに登録, 2026-12-19): who recorded it. Null: its member filed it. That
-   * member does not approve it; its own member does not change or withdraw it (会計課 does).
+   * Recorded by 会計の確定 for its member (代わりに登録, 2026-12-19): who recorded it. Null: its member filed it. Who
+   * recorded it does not approve it. Until it is approved, its member and 会計課 both may change and withdraw it.
    */
   recordedByName?: string | null;
   /** Whether the person asking recorded it (their approval is refused). */
@@ -802,6 +816,8 @@ export interface YayoiExportPlan {
   changed: { id: string; number: string; date: string; amountYen: number }[];
   /** Characters 弥生 cannot read (Shift_JIS) in the journals to send, with where they are. */
   unencodable: { number: string; field: string; chars: string }[];
+  /** The journals whose 摘要 is longer than 弥生 takes: its end is left out of the file. */
+  shortened: string[];
   batches: { id: string; at: string; actorName: string; count: number; from: string | null; to: string | null }[];
 }
 

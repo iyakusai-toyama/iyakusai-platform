@@ -81,6 +81,8 @@ const linesBody = z.strictObject({
     .max(STATEMENT_LIMITS.bulk),
   note: z.string().max(STATEMENT_LIMITS.note * 2).optional(),
 });
+/** STATEMENT_LIMITS.bulk lines of an id and a version are more than the app's own limit of a body (64 KB). */
+const BULK_BODY = 1024 * 1024;
 const importParams = z.strictObject({ importId: z.string().regex(STATEMENT_IMPORT_ID) });
 
 // eslint-disable-next-line no-control-regex
@@ -205,7 +207,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
           statementBalance: accountLines.has(a.id) ? ctx.checked(() => reconcileAccount({ ledger, accountId: a.id, lines: accountLines.get(a.id)!, statuses, start: startOf(a.id) }).last) : null,
         };
       });
-    const imports: StatementImportView[] = statements.imports(STATEMENT_LIMITS.imports).map((i) => ({
+    const imports: StatementImportView[] = statements.imports().map((i) => ({
       id: i.id,
       accountId: i.accountId,
       accountName: nameOfAccount(i.accountId),
@@ -333,7 +335,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     });
   };
 
-  app.post('/api/books/ledger/statements/exclude', async (request): Promise<{ excluded: number }> => {
+  app.post('/api/books/ledger/statements/exclude', { bodyLimit: BULK_BODY }, async (request): Promise<{ excluded: number }> => {
     const { user, ledger } = open(request, 'editor');
     const body = deps.parse(linesBody, request.body);
     const note = ctx.checked(() => oneLine(body.note ?? '', STATEMENT_LIMITS.note, 'メモ', 'note'));
@@ -352,7 +354,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     return { excluded };
   });
 
-  app.post('/api/books/ledger/statements/restore', async (request): Promise<{ restored: number }> => {
+  app.post('/api/books/ledger/statements/restore', { bodyLimit: BULK_BODY }, async (request): Promise<{ restored: number }> => {
     const { user } = open(request, 'editor');
     const body = deps.parse(linesBody, request.body);
     const restored = ctx.store.tx(() => {

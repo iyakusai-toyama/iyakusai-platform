@@ -1,4 +1,5 @@
 import { ASSISTANT_LIMITS, cleanText } from './assistant.js';
+import { MAIL_LIMITS } from './mailDraft.js';
 import { withoutQuotedHistory } from './quotedHistory.js';
 import { isSignatureRule, markSignature } from './signature.js';
 
@@ -10,10 +11,10 @@ import { isSignatureRule, markSignature } from './signature.js';
 // older than that. The labels must match mail_review.py; change both together.
 //
 // What goes: the subject, the recipients' names (no addresses), what the person wrote above the signature, and, for
-// a reply, the start of the quoted mail as reference, so the Bot can see whether it is answered. The signature is
+// a reply, the quoted mail as reference, so the Bot can see whether it is answered. The signature is
 // the committee's own, put in by this app: sending it made the Bot ask for phone numbers and posts, and call the
-// hidden addresses half-written (2026-11/12). Addresses are hidden. The whole request fits the doc limit; a long
-// body is cut and says so.
+// hidden addresses half-written (2026-11/12). Addresses are hidden. The whole request fits the doc limit; what is too
+// long is cut and says so.
 
 export interface MailReviewInput {
   subject: string;
@@ -37,9 +38,6 @@ const HEAD = [
 const L_RECEIVED = '【返信元のメール(参考)】';
 const NO_NAME = '（名前なし）';
 const CUT = '（長いので、ここから後は省きました）';
-/** How much of the quoted mail goes along, at most (it is there only to see what is answered). */
-export const RECEIVED_MAX = 600;
-
 const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 /** The line above a quote: this app's reply ("2026/12/04 10:35 名前 <アドレス>:"), Outlook's, Gmail's in English. */
 const QUOTE_HEAD = /^\s*(?:\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}\s.*[:：]|-{3,}\s*Original Message\s*-{3,}|On .+ wrote:)\s*$/i;
@@ -74,7 +72,8 @@ export function composeMailReviewRequest(input: MailReviewInput): { content: str
   // Only the message answered: the earlier mail it carries under itself (Outlook's Original Message, "On … wrote:")
   // is left out, as for the Bot's reply draft (quotedHistory.ts).
   const quoted = hide(withoutQuotedHistory(parts.quoted));
-  const left = Math.min(RECEIVED_MAX, room - own.length - L_RECEIVED.length - 2);
-  const received = quoted && left > 50 ? `\n${L_RECEIVED}\n${quoted.slice(0, left)}` : '';
-  return { content: `${top}${own}${received}`, cut: false };
+  if (!quoted) return { content: `${top}${own}`, cut: false };
+  const left = Math.max(0, Math.min(MAIL_LIMITS.receivedMax, room - own.length - L_RECEIVED.length - 2));
+  const cut = quoted.length > left;
+  return { content: `${top}${own}\n${L_RECEIVED}\n${cut ? `${quoted.slice(0, left)}\n${CUT}` : quoted}`, cut };
 }

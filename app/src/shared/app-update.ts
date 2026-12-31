@@ -62,7 +62,7 @@ export const APP_UPDATE_LIMITS = {
   pollMs: 10_000,
   /** The result of a run is posted to Discord while it is younger than this (status.json stays until the next run). */
   noticeDays: 7,
-  /** 今すぐ確かめる: at most once in this long, and not this soon after the host's last check (the host skips it too). */
+  /** 今すぐ確かめる: not this soon after the host's last check (the host's tool answers such a request without looking at main). */
   refreshGapMs: 60_000,
   /** ...and the screen follows a check asked for this long (asking again every pollMs) before it gives up. */
   refreshFollowMs: 3 * 60_000,

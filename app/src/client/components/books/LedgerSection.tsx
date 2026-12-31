@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksMe, type BooksSettings, type BooksSummary, type JournalList, type JournalView } from '../../../shared/books';
+import { yen, type AccountView, type BooksHistoryView, type BooksMe, type BooksSettings, type BooksSummary, type JournalList, type JournalView } from '../../../shared/books';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -139,7 +139,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
     return (
       <>
         {back}
-        <JournalPane key={`${pane.id}:${refresh}`} id={pane.id} canEdit={me.canEdit} onChanged={(text) => { reload(); if (text) setNotice({ text }); }} onEdit={(journal) => open({ kind: 'edit', journal })} />
+        <JournalPane key={`${pane.id}:${refresh}`} id={pane.id} canEdit={me.canEdit} onChanged={(text) => { reload(); setNotice(text ? { text } : null); }} onEdit={(journal) => open({ kind: 'edit', journal })} />
       </>
     );
   };
@@ -212,7 +212,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
         <label htmlFor="ledger-search" className="sr-only">
           帳簿を検索
         </label>
-        <input id="ledger-search" className="list-search" type="search" value={typed} placeholder="摘要・取引先・科目・金額・番号" maxLength={100} onChange={(e) => setTyped(e.target.value)} data-testid="ledger-search" />
+        <input id="ledger-search" className="list-search" type="search" value={typed} placeholder="摘要・取引先・科目・金額・番号" onChange={(e) => setTyped(e.target.value)} data-testid="ledger-search" />
         <label className="books-inline-field">
           口座・科目
           <select value={accountId} onChange={(e) => setAccountId(e.target.value)} data-testid="ledger-account">
@@ -365,7 +365,7 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
             <div className="pay-row-extra">
               <label>
                 取り消しの理由
-                <input type="text" value={note} maxLength={BOOKS_LIMITS.note} onChange={(e) => setNote(e.target.value)} autoFocus />
+                <input type="text" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
               </label>
               <div className="actions">
                 <button type="button" className="danger" disabled={busy} onClick={() => void act('void', { expectedVersion: j.version, note }, `${j.number} を取り消しました（合計には入りません）。`)}>
@@ -431,7 +431,7 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
           ))}
         </tbody>
       </table>
-      <Receipts receipts={j.receipts} uploadUrl={`/api/books/journals/${encodeURIComponent(j.id)}/receipts`} canChange={canEdit && !j.voided} onChanged={() => { loader.retry(); onChanged(null); }} />
+      <Receipts receipts={j.receipts} uploadUrl={`/api/books/journals/${encodeURIComponent(j.id)}/receipts`} canChange={canEdit && !j.voided} onChanged={onChanged} />
       <History items={data.history} />
     </div>
   );

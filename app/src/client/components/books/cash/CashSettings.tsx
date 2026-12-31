@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { yen } from '../../../../shared/books';
-import { CASH_CLOSE_RULES, type CashCloseRule, type CashScreen, type CashSettings as Settings } from '../../../../shared/books-cash';
+import type { CashScreen, CashSettings as Settings } from '../../../../shared/books-cash';
 import { api } from '../../../api';
 import { failureOf, parseYen, type Failure } from '../common';
 import { YenInput } from '../YenInput';
@@ -9,19 +9,10 @@ import { YenInput } from '../YenInput';
 // 万円以上; a setting, not in the code), and which money accounts are cash (the safe, the change…). Kept with a version
 // (409 for an older screen). A movement keeps the line of the day it was put in.
 
-// K3 (2026-12-20): what 月の締め does when a cash account has no count since the month began (stop it, as before, or
-// leave it to 手で確認).
-
-const CLOSE_RULE_WORDS: Record<CashCloseRule, [string, string]> = {
-  stop: ['締めを止める', 'その月の初日より後に数えた記録が無いと、締められません（今までどおり）。'],
-  manual: ['止めずに「手で確認」にする', '締めは止めず、締めの記録に「手で確認の項目：現金の実査」と残します。金庫を数えない月がある委員会向けです。'],
-};
-
 export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved: () => void }) {
   const chosen = screen.settings.accountIds ?? screen.cashAccounts.map((a) => a.accountId);
   const [checkYen, setCheckYen] = useState(String(screen.settings.checkYen));
   const [ids, setIds] = useState<string[]>(chosen);
-  const [closeRule, setCloseRule] = useState<CashCloseRule>(screen.settings.closeRule);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [saved, setSaved] = useState<Settings | null>(null);
@@ -37,7 +28,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ settings: Settings }>('PUT', '/api/books/ledger/cash/settings', { expectedVersion: screen.settings.version, settings: { checkYen: line, accountIds: ids, closeRule } });
+      const res = await api<{ settings: Settings }>('PUT', '/api/books/ledger/cash/settings', { expectedVersion: screen.settings.version, settings: { checkYen: line, accountIds: ids } });
       setSaved(res.settings);
       onSaved();
     } catch (err) {
@@ -53,7 +44,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
       <label>
         2 人目の確認が要る金額（円以上）
         <YenInput value={checkYen} onValue={setCheckYen} aria-invalid={error?.field === 'checkYen'} data-testid="cash-settings-check" />
-        <span className="hint">この金額以上の出し入れは、立ち会った人がアプリで確認するまで「確認待ち」になります。変えても、すでに登録した出し入れはそのときの金額のままです。</span>
+        <span className="hint">この金額以上の出し入れは、登録した人とは別の人（「会計を見る」の権限がある人）がアプリで確認するまで「確認待ち」になります。変えても、すでに登録した出し入れはそのときの金額のままです。</span>
       </label>
       {error?.field === 'checkYen' && (
         <p className="field-error" role="alert">
@@ -75,24 +66,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
           {error.message}
         </p>
       )}
-      <fieldset className="cash-accounts" data-testid="cash-settings-close-rule">
-        <legend>月次締めで、その月に金庫を数えた記録が無いとき</legend>
-        {CASH_CLOSE_RULES.map((r) => (
-          <label key={r} className="checkbox">
-            <input type="radio" name="cash-close-rule" value={r} checked={closeRule === r} onChange={() => setCloseRule(r)} data-testid={`cash-settings-close-${r}`} />
-            <span>
-              {CLOSE_RULE_WORDS[r][0]}
-              <span className="hint cash-close-rule-note">{CLOSE_RULE_WORDS[r][1]}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      {error?.field === 'closeRule' && (
-        <p className="field-error" role="alert">
-          {error.message}
-        </p>
-      )}
-      {error && error.field !== 'checkYen' && error.field !== 'accountIds' && error.field !== 'closeRule' && (
+      {error && error.field !== 'checkYen' && error.field !== 'accountIds' && (
         <p className="status error" role="alert">
           {error.message}
         </p>

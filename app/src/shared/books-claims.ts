@@ -221,6 +221,8 @@ export interface ClaimantChoice {
   id: string;
   name: string;
   departments: string[];
+  /** The person asking: recorded as an ordinary claim of their own; their 返金先 is saved on their own screen. */
+  self?: boolean;
 }
 
 // ---- 立替の確認の決まり (2026-12-20, 記帳テスト N7): set in 会計設定, shown where a claim is filed and checked.

@@ -20,6 +20,8 @@ import {
 import { decisionApi, forgetDecisionMeta, loadDecisionTasks } from './decisionsApi';
 import { parseWords } from './decisionLinks';
 import { taskOfNumber } from './taskChoices';
+import { overLimit } from '../../textLimit';
+import { OverLimit } from '../OverLimit';
 import { TaskLinksField } from './TaskLinksField';
 
 // The form of a decision: a new one, an edit of an active one, or a change (a new decision that replaces it).
@@ -58,9 +60,15 @@ const SUBMIT: Record<DecisionFormMode, string> = { new: '登録する', edit: '�
 
 const toDraft = (sources: DecisionSource[]): DraftSource[] => sources.map((s) => ({ kind: s.kind, label: s.label, refId: s.refId ?? '', link: s.link ?? '' }));
 
+const sourceOver = (s: DraftSource, i: number): string | null =>
+  overLimit(`出典 ${i + 1} の名前`, s.label.trim(), DECISION_LIMITS.sourceLabel) ??
+  overLimit(`出典 ${i + 1} の参照 ID`, s.refId.trim(), DECISION_LIMITS.sourceRef) ??
+  overLimit(`出典 ${i + 1} のリンク`, s.link.trim(), DECISION_LIMITS.sourceLink);
+
 /** The first thing that stops the save, in words for the screen (the server checks the same rules). */
 function firstProblem(f: {
   title: string;
+  body: string;
   departments: string[];
   decidedOn: string;
   venue: DecisionVenue;
@@ -76,8 +84,13 @@ function firstProblem(f: {
   if (f.venue === 'other' && !f.venueOther.trim()) return '決めた場が「その他」のときは、場を書いてください。';
   const bad = f.sources.findIndex((s) => (s.label.trim() === '' && (s.refId.trim() !== '' || s.link.trim() !== '')) || (s.link.trim() !== '' && !s.link.trim().startsWith('#/')));
   if (bad >= 0) return `出典 ${bad + 1} に名前を入力するか、リンクをこのアプリの中の場所（#/ で始まる）にしてください。`;
-  if (f.mode === 'change' && !f.changeNote.trim()) return '何を変えたかを一言書いてください。';
-  return null;
+  return (
+    overLimit('決定の内容', f.title.trim(), DECISION_LIMITS.title) ??
+    overLimit('詳しい内容', f.body, DECISION_LIMITS.body) ??
+    (f.venue === 'other' ? overLimit('場の名前', f.venueOther.trim(), DECISION_LIMITS.venueOther) : null) ??
+    f.sources.map((s, i) => sourceOver(s, i)).find((x) => x !== null) ??
+    (f.mode === 'change' ? overLimit('何を変えたか', f.changeNote.trim(), DECISION_LIMITS.note) : null)
+  );
 }
 
 export function DecisionForm({ mode, initial, base, departments, onSaved, onCancel, onReload }: Props) {
@@ -110,7 +123,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const problem = firstProblem({ title, departments: chosen, decidedOn, venue, venueOther, sources, changeNote, mode });
+    const problem = firstProblem({ title, body, departments: chosen, decidedOn, venue, venueOther, sources, changeNote, mode });
     if (problem) {
       setConflict(false);
       setError(problem);
@@ -177,12 +190,14 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
 
       <div className="field">
         <label htmlFor={`${id}-title-input`}>決定の内容（1 行）</label>
-        <input id={`${id}-title-input`} type="text" value={title} maxLength={DECISION_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required aria-required="true" data-testid="decision-title" />
+        <input id={`${id}-title-input`} type="text" value={title} onChange={(e) => setTitle(e.target.value)} required aria-required="true" data-testid="decision-title" />
+        <OverLimit label="決定の内容" value={title.trim()} max={DECISION_LIMITS.title} />
       </div>
 
       <div className="field">
         <label htmlFor={`${id}-body`}>詳しい内容（任意）</label>
-        <textarea id={`${id}-body`} rows={5} value={body} maxLength={DECISION_LIMITS.body} onChange={(e) => setBody(e.target.value)} />
+        <textarea id={`${id}-body`} rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
+        <OverLimit label="詳しい内容" value={body} max={DECISION_LIMITS.body} />
       </div>
 
       <fieldset className="field decision-depts">
@@ -220,12 +235,13 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
       {venue === 'other' && (
         <div className="field">
           <label htmlFor={`${id}-venue-other`}>場の名前</label>
-          <input id={`${id}-venue-other`} type="text" value={venueOther} maxLength={DECISION_LIMITS.venueOther} onChange={(e) => setVenueOther(e.target.value)} />
+          <input id={`${id}-venue-other`} type="text" value={venueOther} onChange={(e) => setVenueOther(e.target.value)} />
+          <OverLimit label="場の名前" value={venueOther.trim()} max={DECISION_LIMITS.venueOther} />
         </div>
       )}
 
       <fieldset className="field decision-sources">
-        <legend>出典（任意・{DECISION_LIMITS.sources} 件まで）</legend>
+        <legend>出典（任意）</legend>
         {sources.map((s, i) => (
           <div key={i} className="source-row">
             <div className="field">
@@ -240,35 +256,39 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
             </div>
             <div className="field">
               <label htmlFor={`${id}-label-${i}`}>出典の名前（件名・日付など）</label>
-              <input id={`${id}-label-${i}`} type="text" value={s.label} maxLength={DECISION_LIMITS.sourceLabel} onChange={(e) => updateSource(i, { label: e.target.value })} />
+              <input id={`${id}-label-${i}`} type="text" value={s.label} onChange={(e) => updateSource(i, { label: e.target.value })} />
             </div>
             <div className="field">
               <label htmlFor={`${id}-ref-${i}`}>参照 ID（任意）</label>
-              <input id={`${id}-ref-${i}`} type="text" value={s.refId} maxLength={DECISION_LIMITS.sourceRef} onChange={(e) => updateSource(i, { refId: e.target.value })} />
+              <input id={`${id}-ref-${i}`} type="text" value={s.refId} onChange={(e) => updateSource(i, { refId: e.target.value })} />
             </div>
             <div className="field">
               <label htmlFor={`${id}-link-${i}`}>アプリの中のリンク（任意）</label>
-              <input id={`${id}-link-${i}`} type="text" value={s.link} maxLength={DECISION_LIMITS.sourceLink} onChange={(e) => updateSource(i, { link: e.target.value })} />
+              <input id={`${id}-link-${i}`} type="text" value={s.link} onChange={(e) => updateSource(i, { link: e.target.value })} />
             </div>
             <button type="button" className="secondary" onClick={() => setSources((list) => list.filter((_, j) => j !== i))}>
               この出典を削除
             </button>
+            {sourceOver(s, i) && (
+              <p className="field-failed" role="alert">
+                {sourceOver(s, i)}
+              </p>
+            )}
           </div>
         ))}
         <p className="hint">リンクは「#/」で始まるアプリ内の場所です。手入力では空欄で構いません。</p>
-        {sources.length < DECISION_LIMITS.sources && (
-          <button type="button" className="secondary" onClick={() => setSources((list) => [...list, { kind: 'manual', label: '', refId: '', link: '' }])}>
-            出典を追加
-          </button>
-        )}
+        <button type="button" className="secondary" onClick={() => setSources((list) => [...list, { kind: 'manual', label: '', refId: '', link: '' }])}>
+          出典を追加
+        </button>
       </fieldset>
 
       <TaskLinksField id={`${id}-tasks`} tasks={tasks.data} loading={tasks.loading} value={taskIds} onChange={setTaskIds} query={taskQuery} onQuery={setTaskQuery} disabled={busy} />
 
       {mode === 'change' && (
         <div className="field">
-          <label htmlFor={`${id}-change-note`}>何を変えたか（一言・必須）</label>
-          <input id={`${id}-change-note`} type="text" value={changeNote} maxLength={DECISION_LIMITS.note} onChange={(e) => setChangeNote(e.target.value)} required aria-required="true" data-testid="decision-change-note" />
+          <label htmlFor={`${id}-change-note`}>何を変えたか（一言・任意）</label>
+          <input id={`${id}-change-note`} type="text" value={changeNote} onChange={(e) => setChangeNote(e.target.value)} data-testid="decision-change-note" />
+          <OverLimit label="何を変えたか" value={changeNote.trim()} max={DECISION_LIMITS.note} />
         </div>
       )}
 

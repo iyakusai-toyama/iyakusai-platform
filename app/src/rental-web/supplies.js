@@ -23,6 +23,9 @@
     basket: new Map(),
     // The attachment counts typed for the basket, keyed by "item id|attachment id". Cleared when the item's count changes.
     lendFound: new Map(),
+    // The items of the basket whose attachments are not checked this time (点検しないで記録).
+    lendUnchecked: new Set(),
+    lendChecks: new Map(),
     picking: null,
     busy: false,
     open: null,
@@ -226,7 +229,8 @@
   }
 
   // One count per attachment (在った数). `valueOf(a)` gives the number shown; `onType(a, text)` hears every change.
-  function attachmentFields(attachments, valueOf, onType) {
+  // The tick records without a check: `read(name)` then answers null, and the loan shows as not checked.
+  function attachmentFields(attachments, valueOf, { onType, unchecked = false, onUnchecked } = {}) {
     const inputs = attachments.map((a) => ({
       a,
       input: el('input', {
@@ -234,11 +238,22 @@
         oninput: (event) => { if (onType) onType(a, event.target.value); },
       }),
     }));
+    const counts = el('div', { class: 'stack', hidden: unchecked }, inputs.map(({ a, input }) => el('label', {}, `${a.name}（在った数・1個につき ${a.expected_per_unit} 個）`, input)));
+    const skip = el('input', { type: 'checkbox', checked: unchecked, onchange: () => {
+      counts.hidden = skip.checked;
+      if (onUnchecked) onUnchecked(skip.checked);
+    } });
     return {
       inputs,
-      node: inputs.length
-        ? el('div', { class: 'stack' }, inputs.map(({ a, input }) => el('label', {}, `${a.name}（在った数・1個につき ${a.expected_per_unit} 個）`, input)))
-        : null,
+      /** The counts for the request: null when not checked, [] without attachments, undefined after a wrong number was named. */
+      read: (name) => {
+        if (inputs.length && skip.checked) return null;
+        const found = inputs.map(({ a, input }) => ({ attachment_id: a.id, found: parseCount(input.value) }));
+        if (!found.some((f) => f.found === null)) return found;
+        say(`${name}の在った数は 0 以上の整数で入力してください。`, 'error');
+        return undefined;
+      },
+      node: inputs.length ? el('div', { class: 'stack' }, counts, el('label', { class: 'tick' }, skip, '付属品を点検しないで記録する')) : null,
     };
   }
 
@@ -435,8 +450,16 @@
     renderLend();
   }
 
+  function clearBasket() {
+    state.basket.clear();
+    state.lendFound.clear();
+    state.lendUnchecked.clear();
+    state.picking = null;
+  }
+
   function clearFound(itemId) {
     for (const key of [...state.lendFound.keys()]) if (key.startsWith(`${itemId}|`)) state.lendFound.delete(key);
+    if (!state.basket.has(itemId)) state.lendUnchecked.delete(itemId);
   }
 
   function unpick(id) {
@@ -458,12 +481,16 @@
     }));
     if (!entries.length) $('basket-list').replaceChildren(el('li', { class: 'small' }, '押した物品がここに並びます。'));
     // The attachments of each item in the basket are counted at the lend (借用時の点検); they start from the full count.
+    state.lendChecks = new Map();
     $('basket-checks').replaceChildren(...entries.flatMap(([id, n]) => {
       const item = findItem(id);
       if (!item || !item.attachments.length) return [];
-      const fields = attachmentFields(item.attachments,
-        (a) => state.lendFound.get(`${id}|${a.id}`) ?? String(a.expected_per_unit * n),
-        (a, text) => state.lendFound.set(`${id}|${a.id}`, text));
+      const fields = attachmentFields(item.attachments, (a) => state.lendFound.get(`${id}|${a.id}`) ?? String(a.expected_per_unit * n), {
+        onType: (a, text) => state.lendFound.set(`${id}|${a.id}`, text),
+        unchecked: state.lendUnchecked.has(id),
+        onUnchecked: (on) => (on ? state.lendUnchecked.add(id) : state.lendUnchecked.delete(id)),
+      });
+      state.lendChecks.set(id, fields);
       return [el('div', { class: 'check-block' }, el('h4', { text: `${item.name} ×${n}：付属品の在った数` }), fields.node)];
     }));
     const ready = total > 0 && isRegistered(state.group.trim()) && can(LOAN) && !state.busy;
@@ -497,11 +524,9 @@
     for (const [id, qty] of state.basket.entries()) {
       const item = findItem(id);
       if (!item) return say('物品の数を再読み込みしてから、もう一度選んでください。', 'error');
-      const attachments = item.attachments.map((a) => ({
-        attachment_id: a.id,
-        found: parseCount(state.lendFound.get(`${id}|${a.id}`) ?? String(a.expected_per_unit * qty)),
-      }));
-      if (attachments.some((x) => x.found === null)) return say(`${item.name}の在った数は 0 以上の整数で入力してください。`, 'error');
+      const checks = state.lendChecks.get(id);
+      const attachments = checks ? checks.read(item.name) : [];
+      if (attachments === undefined) return;
       lines.push({ item_id: id, qty, expected_version: item.version, attachments });
     }
     const total = lines.reduce((sum, l) => sum + l.qty, 0);
@@ -509,9 +534,7 @@
     renderBasket();
     try {
       const result = await sendOnce('lend', `${API}/lend`, { group, lines });
-      state.basket.clear();
-      state.lendFound.clear();
-      state.picking = null;
+      clearBasket();
       const missing = result.checks.reduce((sum, c) => sum + c.missing_total, 0);
       say(`${group}に ${total} 個貸しました。${missing ? `付属品の欠品 ${missing} 個があります。` : ''}`, missing ? 'warn' : 'ok');
       await loadAll();
@@ -596,7 +619,7 @@
   function openPanel(item, open) {
     if (open.mode === 'consume') return consumeForm(item);
     if (open.mode === 'return') return returnForm(item);
-    if (open.mode === 'stock') return stockForm(item, open);
+    if (open.mode === 'stock') return stockForm(item);
     if (open.mode === 'edit') return editForm(item, open);
     if (open.mode === 'remove') return removeForm(item);
     if (open.mode === 'attachments') return attachmentPanel(item, open);
@@ -606,7 +629,7 @@
 
   function consumeForm(item) {
     const qty = el('input', { type: 'number', min: 1, max: item.on_hand, step: 1, inputmode: 'numeric', value: 1, 'aria-label': '使った数' });
-    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': 'メモ' });
+    const memo = el('input', { autocomplete: 'off', 'aria-label': 'メモ' });
     return el('form', { class: 'sub-form', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
@@ -627,7 +650,7 @@
     const select = el('select', { 'aria-label': '返却する団体' },item.lent_by_group.map((g) => el('option', { value: g.group, text: `${g.group}（貸出中 ${g.lent}）` })));
     const ok = el('input', { type: 'number', min: 0, max: item.lent, step: 1, inputmode: 'numeric', value: first ? first.lent : 0, 'aria-label': '返った数' });
     const lost = el('input', { type: 'number', min: 0, max: item.lent, step: 1, inputmode: 'numeric', value: 0, 'aria-label': '紛失・破損の数' });
-    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': 'メモ' });
+    const memo = el('input', { autocomplete: 'off', 'aria-label': 'メモ' });
     const counts = attachmentFields(item.attachments, (a) => a.expected_per_unit * (first ? first.lent : 0));
     const follow = () => {
       for (const { a, input } of counts.inputs) input.value = String(a.expected_per_unit * Math.max(0, Number(ok.value) || 0));
@@ -650,16 +673,16 @@
     el('button', { type: 'submit', class: 'primary full' }, '返却を記録する'));
   }
 
-  // One return of one item from one group. The counts of the attachments of the returned units go in the same
-  // request, so the return and its check are kept or lost together. Lost units count as units, so their
+  // One return of one item from one group. The counts of the attachments of the returned units (unless they are not
+  // checked this time) go in the same request, so the return and its check are kept or lost together. Lost units count as units, so their
   // attachments show as missing unless the screen says otherwise.
   async function sendReturn(form, { group, item, ok, lost, memo, counts }) {
     const okN = parseCount(ok.value);
     const lostN = parseCount(lost.value);
     if (okN === null || lostN === null) return say('返った数と紛失・破損の数は 0 以上の整数で入力してください。', 'error');
     if (okN + lostN < 1) return say('返った数か紛失・破損の数を 1 以上にしてください。', 'error');
-    const found = counts.inputs.map(({ a, input }) => ({ attachment_id: a.id, found: parseCount(input.value) }));
-    if (found.some((f) => f.found === null)) return say('在った数は 0 以上の整数で入力してください。', 'error');
+    const found = counts.read(item.name);
+    if (found === undefined) return;
     const body = { group, lines: [{ item_id: item.id, qty: okN, lost: lostN, note: memo.value, expected_version: item.version, attachments: found }] };
     await busy(form, async () => {
       try {
@@ -676,24 +699,21 @@
     });
   }
 
-  function stockForm(item, open) {
-    const delta = el('input', { type: 'number', step: 1, inputmode: 'numeric', value: open.empty ? -item.on_hand : 1, 'aria-label': '増減数（マイナスで減らす）' });
-    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': 'メモ', value: open.empty ? '台帳から削除するため' : '' });
+  function stockForm(item) {
+    const delta = el('input', { type: 'number', step: 1, inputmode: 'numeric', value: 1, 'aria-label': '増減数（マイナスで減らす）' });
+    const memo = el('input', { autocomplete: 'off', 'aria-label': 'メモ' });
     return el('form', { class: 'sub-form', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
         const n = Number(delta.value);
         const done = await act(() => request(`${API}/items/${encodeURIComponent(item.id)}/stock`, { method: 'POST', body: { delta: n, note: memo.value, expected_version: item.version } }),
           () => `${item.name}の在庫を ${n > 0 ? '+' : ''}${n} しました。`);
-        if (!done) return;
-        // The stock was emptied to remove the item: go on to the removal.
-        if (open.empty && state.open === open) state.open = { id: item.id, mode: 'remove' };
-        await loadAll();
+        if (done) await loadAll();
       });
     } },
     el('label', {}, `増減数（${item.unit}）`, delta),
     el('p', { class: 'small', text: '補充は＋、数え直して減るときは－。' }),
-    el('label', {}, 'メモ（減らすときは必須）', memo),
+    el('label', {}, 'メモ（任意）', memo),
     el('button', { type: 'submit', class: 'primary full' }, '在庫を補正する'));
   }
 
@@ -716,31 +736,29 @@
         await loadAll();
       });
     } },
-    el('label', {}, '物品名', field('name', { maxlength: 60, required: true })),
-    el('label', {}, '単位', field('unit', { maxlength: 10, required: true })),
+    el('label', {}, '物品名', field('name', { required: true })),
+    el('label', {}, '単位', field('unit', { required: true })),
     el('label', {}, '在庫が残りわずかになる数（この数以下で表示）', field('low_threshold', { type: 'number', min: 0, max: 9999, step: 1, inputmode: 'numeric' })),
-    el('label', {}, 'メモ（任意）', field('note', { maxlength: 200 })),
+    el('label', {}, 'メモ（任意）', field('note', {})),
     el('p', { class: 'small', text: '種類（貸し出す物品・消耗品）は登録後に変えられません。' }),
     el('button', { type: 'submit', class: 'primary full' }, '変更を保存する'));
   }
 
-  // Only an item with nothing in stock or lent out can be removed: the counts would otherwise vanish with it.
+  // An item with something lent out cannot be removed: its return could no longer be recorded.
   function removeForm(item) {
     const close = () => { state.open = null; renderStock(); };
-    if (item.on_hand > 0 || item.lent > 0) {
-      const left = [item.on_hand > 0 ? `在庫 ${item.on_hand} ${item.unit}` : '', item.lent > 0 ? `貸出中 ${item.lent} ${item.unit}` : ''].filter(Boolean).join('・');
+    if (item.lent > 0) {
       return el('div', { class: 'sub-form' },
-        el('p', { text: `${left} が残っているため、まだ削除できません。${item.lent > 0 ? '先に返却を記録してください。' : '在庫を 0 にすると削除できます。'}` }),
-        el('div', { class: 'action-row' },
-          item.lent > 0 ? null : el('button', { type: 'button', class: 'secondary', onclick: () => { state.open = { id: item.id, mode: 'stock', empty: true }; renderStock(); } }, '在庫を 0 に補正する'),
-          el('button', { type: 'button', class: 'quiet', onclick: close }, 'キャンセル')));
+        el('p', { text: `貸出中 ${item.lent} ${item.unit} が残っているため、まだ削除できません。先に返却を記録してください。` }),
+        el('div', { class: 'action-row' }, el('button', { type: 'button', class: 'quiet', onclick: close }, 'キャンセル')));
     }
     return el('form', { class: 'sub-form', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, () => removeItem(item));
     } },
     el('p', { text: `${item.name}を削除しますか？ 一覧から外れ、貸出・在庫の記録ができなくなります。` }),
-    el('p', { class: 'small', text: 'これまでの記録は残ります。下の「削除した物品」から元に戻せます。' }),
+    item.on_hand > 0 ? el('p', { text: `在庫 ${item.on_hand} ${item.unit} が残っています。` }) : null,
+    el('p', { class: 'small', text: `これまでの記録${item.on_hand > 0 ? 'と在庫の数' : ''}は残ります。下の「削除した物品」から元に戻せます。` }),
     el('div', { class: 'action-row' },
       el('button', { type: 'button', class: 'quiet', onclick: close }, 'キャンセル'),
       el('button', { type: 'submit', class: 'danger' }, '削除する')));
@@ -793,12 +811,15 @@
     }
   }
 
-  async function loadHistory(itemId) {
+  // The newest records first; `older` adds the page after the last one shown. A reload after a write reads as many as were shown.
+  async function loadHistory(itemId, older = false) {
     if (state.open && state.open.id === itemId) state.open.error = false;
+    const shown = (state.open && state.open.id === itemId && state.open.data?.movements) || [];
     try {
-      const data = await request(`${API}/movements?item_id=${encodeURIComponent(itemId)}&limit=30`);
+      const page = older ? `limit=30&before=${shown.at(-1).id}` : `limit=${Math.min(Math.max(shown.length, 30), 200)}`;
+      const data = await request(`${API}/movements?item_id=${encodeURIComponent(itemId)}&${page}`);
       if (state.open && state.open.id === itemId) {
-        state.open.data = data;
+        state.open.data = older ? { ...data, movements: [...shown, ...data.movements] } : data;
         renderStock();
       }
     } catch (error) {
@@ -827,7 +848,7 @@
       el('ul', { class: 'plain-list' }, archived.map((a) => el('li', { 'data-feedback': `attachment:${a.id}` },
         el('span', { text: `${a.name}：1 ${item.unit}につき ${a.expected_per_unit} 個` }),
         can(ISSUE) ? el('button', { type: 'button', class: 'quiet small-button', 'aria-label': `付属品 ${a.name} を元に戻す`, onclick: () => restoreAttachment(a, item) }, '元に戻す') : null)))) : null;
-    const name = el('input', { maxlength: 40, autocomplete: 'off', 'aria-label': '付属品の名前' });
+    const name = el('input', { autocomplete: 'off', 'aria-label': '付属品の名前' });
     const count = el('input', { type: 'number', min: 1, max: 99, step: 1, inputmode: 'numeric', value: 1, 'aria-label': '1 個につき何個' });
     return el('div', { class: 'sub-form', 'data-feedback': 'attachments' },
       el('h4', { text: '付属品（1 個につき）' }),
@@ -877,12 +898,13 @@
         m.reversible && can(undoPermission) ? reverseForm(item, m) : null);
     });
     return el('div', { class: 'sub-form' },
-      el('h4', { text: '最近の記録（新しい順）' }),
-      el('ol', { class: 'plain-list' }, rows.length ? rows : [el('li', { class: 'small', text: 'まだ記録はありません。' })]));
+      el('h4', { text: '記録（新しい順）' }),
+      el('ol', { class: 'plain-list' }, rows.length ? rows : [el('li', { class: 'small', text: 'まだ記録はありません。' })]),
+      open.data.more ? el('button', { type: 'button', class: 'quiet full', onclick: (event) => { event.currentTarget.disabled = true; void loadHistory(item.id, true); } }, 'もっと見る') : null);
   }
 
   function reverseForm(item, record) {
-    const reason = el('input', { maxlength: 200, autocomplete: 'off', required: true, 'aria-label': '取り消す理由' });
+    const reason = el('input', { autocomplete: 'off', 'aria-label': '取り消す理由' });
     return el('form', { class: 'stack undo', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
@@ -893,7 +915,7 @@
         if (done && state.open) await loadHistory(state.open.id);
       });
     } },
-    el('label', {}, '取り消す理由（必須）', reason),
+    el('label', {}, '取り消す理由（任意）', reason),
     el('button', { type: 'submit', class: 'quiet full' }, 'この記録を取り消す'));
   }
 
@@ -996,7 +1018,7 @@
     const perUnit = line.attachments.map((a) => `${a.name} ${a.expected_per_unit} 個/1 ${line.unit}`);
     const ok = el('input', { type: 'number', min: 0, max: line.lent, step: 1, inputmode: 'numeric', value: line.lent, 'aria-label': `${line.name}の返った数` });
     const lost = el('input', { type: 'number', min: 0, max: line.lent, step: 1, inputmode: 'numeric', value: 0, 'aria-label': `${line.name}の紛失・破損の数` });
-    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': `${line.name}のメモ` });
+    const memo = el('input', { autocomplete: 'off', 'aria-label': `${line.name}のメモ` });
     // The attachments of the returned units start from the returned count; the lost units show as missing.
     const counts = attachmentFields(line.attachments, (a) => a.expected_per_unit * line.lent);
     ok.addEventListener('input', () => {
@@ -1034,7 +1056,7 @@
     const inputs = data.attachments.map((a) => ({
       a,
       found: el('input', { type: 'number', min: 0, max: a.expected, step: 1, inputmode: 'numeric', value: a.expected, 'aria-label': `${a.name}の在った数` }),
-      note: el('input', { maxlength: 200, autocomplete: 'off', placeholder: '例：1 本見当たらない', 'aria-label': `${a.name}のメモ` }),
+      note: el('input', { autocomplete: 'off', placeholder: '例：1 本見当たらない', 'aria-label': `${a.name}のメモ` }),
     }));
     return el('form', { class: 'stack', 'data-feedback': 'card-check', onsubmit: (event) => {
       event.preventDefault();
@@ -1134,7 +1156,7 @@
         const done = await act(() => request(`${API}/attachments`, { method: 'POST', body: { owner_kind: 'card', owner_key: panel.code, name, expected: count } }), () => `${name} を付属品に追加しました。`);
         if (done) await renderCardPanelFresh();
       });
-    } }, el('label', {}, '付属品の名前', (panel.addName = el('input', { maxlength: 40, autocomplete: 'off' }))),
+    } }, el('label', {}, '付属品の名前', (panel.addName = el('input', { autocomplete: 'off' }))),
     el('label', {}, '個数', (panel.addCount = el('input', { type: 'number', min: 1, max: 99, step: 1, inputmode: 'numeric', value: 1 }))),
     el('button', { type: 'submit', class: 'secondary full' }, '付属品を追加する')) : null;
     box.replaceChildren(
@@ -1216,7 +1238,7 @@
     $('lend-group').addEventListener('input', (event) => { state.group = event.target.value; renderLend(); });
     $('lend-register').addEventListener('click', registerGroup);
     $('lend-submit').addEventListener('click', submitLend);
-    $('lend-clear').addEventListener('click', () => { state.basket.clear(); state.lendFound.clear(); state.picking = null; renderLend(); });
+    $('lend-clear').addEventListener('click', () => { clearBasket(); renderLend(); });
     $('stock-refresh').addEventListener('click', loadAll);
     $('collect-refresh').addEventListener('click', loadCollect);
     $('item-form').addEventListener('submit', submitNewItem);

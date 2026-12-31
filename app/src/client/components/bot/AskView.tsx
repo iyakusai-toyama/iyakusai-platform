@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ASK_EFFORTS, ASK_FORMATS, ASSISTANT_LIMITS, cleanText, type AssistantJob, type AssistantMeta } from '../../../shared/assistant';
 import { api, toFailure, type ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
+import { OverLimit } from '../OverLimit';
 import type { BotSection } from './BotView';
 import { ErrorLine, FeatureOff, operationFor, type OperationSlots, settleOperation, summaryOf } from './common';
 import { JobPanel } from './JobPanel';
@@ -37,13 +39,15 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
   const poll = useJobPoll(jobId);
 
   const q = cleanText(question);
+  const similarQ = q.slice(0, ASSISTANT_LIMITS.similarQueryMax);
   useEffect(() => {
-    if (q.length < 2) return;
+    if (similarQ.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api<{ jobs: { job: AssistantJob; score: number }[] }>('GET', `/api/assistant/similar?q=${encodeURIComponent(q)}`, undefined, controller.signal)
+      const params = new URLSearchParams({ q: similarQ });
+      api<{ jobs: { job: AssistantJob; score: number }[] }>('GET', `/api/assistant/similar?${params}`, undefined, controller.signal)
         .then((answer) => {
-          setSimilar({ q, jobs: answer.jobs });
+          setSimilar({ q: similarQ, jobs: answer.jobs });
           setSimilarError(false);
         })
         .catch(() => {
@@ -54,9 +58,9 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [q]);
+  }, [similarQ]);
   // Answers for an earlier text are not shown for the current one.
-  const shown = similar && similar.q === q ? similar : null;
+  const shown = similar && similar.q === similarQ ? similar : null;
 
   const askModels = meta.models.filter((m) => m.ask);
   const enabled = meta.features.ask;
@@ -67,13 +71,14 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       setFormMessage('質問を入力してください。');
       return;
     }
-    if (q.length > ASSISTANT_LIMITS.questionMax) {
-      setFormMessage(`質問は ${ASSISTANT_LIMITS.questionMax} 字までです。短くしてから送信してください。`);
+    const toneText = cleanText(tone);
+    const tooLong = overLimit('質問', q, ASSISTANT_LIMITS.questionMax) ?? overLimit('口調', toneText, ASSISTANT_LIMITS.toneMax);
+    if (tooLong) {
+      setFormMessage(tooLong);
       return;
     }
     setFormMessage(null);
     setSubmitError(null);
-    const toneText = cleanText(tone);
     const input = { question: q, model, effort, ...(toneText ? { tone: toneText } : {}), format: format || null };
     const clientOperationId = operationFor(operation.current, 'submit', JSON.stringify({ kind: 'ask', input }));
     setSubmitting(true);
@@ -112,14 +117,13 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
             <textarea
               id="ask-question"
               rows={4}
-              maxLength={ASSISTANT_LIMITS.questionMax}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               aria-describedby="ask-count"
               data-testid="ask-question"
             />
-            <p id="ask-count" className={`counter ${question.length >= ASSISTANT_LIMITS.questionMax ? 'over' : ''}`}>
-              {question.length}／{ASSISTANT_LIMITS.questionMax}字
+            <p id="ask-count" className={`counter ${question.length > ASSISTANT_LIMITS.questionMax ? 'over' : ''}`}>
+              {question.length.toLocaleString('ja-JP')}／{ASSISTANT_LIMITS.questionMax.toLocaleString('ja-JP')}字
             </p>
 
             {q.length >= 2 && shown && shown.jobs.length > 0 && (
@@ -159,7 +163,8 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
                 ))}
               </select>
               <label htmlFor="ask-tone">口調（任意）</label>
-              <input id="ask-tone" type="text" maxLength={ASSISTANT_LIMITS.toneMax} value={tone} onChange={(e) => setTone(e.target.value)} />
+              <input id="ask-tone" type="text" value={tone} onChange={(e) => setTone(e.target.value)} />
+              <OverLimit label="口調" value={cleanText(tone)} max={ASSISTANT_LIMITS.toneMax} />
               <label htmlFor="ask-format">回答の形式</label>
               <select id="ask-format" value={format} onChange={(e) => setFormat(e.target.value as '' | (typeof ASK_FORMATS)[number])}>
                 {(['', ...ASK_FORMATS] as const).map((value) => (

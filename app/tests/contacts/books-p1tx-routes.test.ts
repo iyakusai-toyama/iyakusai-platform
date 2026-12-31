@@ -266,22 +266,17 @@ describe('after the switch (版 2)', () => {
     expect(d.count()).toBe(before + 1);
   });
 
-  it('changes, withdraws and restores with a reason and the version, keeping what changed in the revisions', async () => {
+  it('keeps what changed and requires a reason when withdrawing a transaction', async () => {
     const d = await demoApp();
     const made = (await d.call(EDITOR_C, 'POST', '/api/books/ledger/tx', { clientToken: d.nextToken(), tx: expense(d) })).json as TxDetailResponse;
     const id = made.tx.id;
     const put = (body: Record<string, unknown>) => d.call(EDITOR_C, 'PUT', `/api/books/ledger/tx/${id}`, body);
 
-    // No reason: 422 on the reason; an old version: 409 conflict. Nothing changes.
-    const noReason = await put({ expectedVersion: 1, tx: expense(d, { amountYen: 4_950 }) });
-    expect(noReason.status).toBe(422);
-    expect(noReason.json.details?.field).toBe('reason');
-    expect((await put({ expectedVersion: 1, reason: '  ', tx: expense(d, { amountYen: 4_950 }) })).status).toBe(422);
-    const changed = await put({ expectedVersion: 1, reason: 'レシートの金額の打ち間違い', tx: expense(d, { amountYen: 4_950, memo: '合成の画用紙と色紙' }) });
+    const changed = await put({ expectedVersion: 1, tx: expense(d, { amountYen: 4_950, memo: '合成の画用紙と色紙' }) });
     expect(changed.status).toBe(200);
     const after = changed.json as TxDetailResponse;
     expect(after.tx).toMatchObject({ amountYen: 4_950, version: 2, number: made.tx.number });
-    expect(after.revisions[0]).toMatchObject({ action: 'updated', actionLabel: '変更しました', reason: 'レシートの金額の打ち間違い' });
+    expect(after.revisions[0]).toMatchObject({ action: 'updated', actionLabel: '変更しました', reason: '' });
     expect(after.revisions[0]!.changes).toEqual([
       { field: 'amountYen', label: '金額', before: '4,400円', after: '4,950円' },
       { field: 'memo', label: '摘要', before: '合成の画用紙', after: '合成の画用紙と色紙' },
@@ -306,21 +301,20 @@ describe('after the switch (版 2)', () => {
     expect((await voidIt({ expectedVersion: 3, reason: 'もう一度' })).json.message).toBe(LEDGER_REFUSALS.voided.message);
 
     const restore = (body: Record<string, unknown>) => d.call(EDITOR_C, 'POST', `/api/books/ledger/tx/${id}/restore`, body);
-    expect((await restore({ expectedVersion: 3 })).status).toBe(422);
-    const restored = await restore({ expectedVersion: 3, reason: '二重ではなかった' });
+    const restored = await restore({ expectedVersion: 3 });
     expect(restored.status).toBe(200);
     expect(restored.json.tx).toMatchObject({ voided: false, version: 4 });
     expect((await restore({ expectedVersion: 4, reason: 'もう一度' })).json.message).toBe(LEDGER_REFUSALS.not_voided.message);
     const revisions = (await d.detail(id)).revisions.map((r) => [r.actionLabel, r.reason]);
     expect(revisions).toEqual([
-      ['取り消しを戻しました', '二重ではなかった'],
+      ['取り消しを戻しました', ''],
       ['取り消しました', '同じ買い物を二重に記帳した'],
-      ['変更しました', 'レシートの金額の打ち間違い'],
+      ['変更しました', ''],
       ['記帳しました', ''],
     ]);
   });
 
-  it('changes the 科目 with a reason, of a transaction of any source, but not of a 移動', async () => {
+  it('changes the 科目 of a transaction of any source, with an optional reason, except for a 移動', async () => {
     const d = await demoApp();
     const all = await d.list();
     const reclass = all.txs.find((t) => t.kind === 'reclass')!;
@@ -332,11 +326,10 @@ describe('after the switch (版 2)', () => {
     const shown = (await d.detail(claimTx.id)).tx;
     expect(shown).toMatchObject({ editableHere: false, recategorizable: true, sourceLabel: '立替精算' });
     expect(shown.editElsewhere).toContain('「立替の確認・返金」の画面');
-    expect((await recat(claimTx.id, { expectedVersion: 1, categoryId: d.id('事務用品費') })).json.details?.field).toBe('reason');
-    const done = await recat(claimTx.id, { expectedVersion: 1, reason: '文具だった', categoryId: d.id('事務用品費') });
+    const done = await recat(claimTx.id, { expectedVersion: 1, categoryId: d.id('事務用品費') });
     expect(done.status).toBe(200);
     expect(done.json.tx).toMatchObject({ categoryTitle: '事務用品費', version: 2 });
-    expect(done.json.revisions[0]).toMatchObject({ action: 'recategorized', actionLabel: '科目を変更しました', reason: '文具だった', changes: [{ field: 'categoryId', label: '科目', before: '消耗品費', after: '事務用品費' }] });
+    expect(done.json.revisions[0]).toMatchObject({ action: 'recategorized', actionLabel: '科目を変更しました', reason: '', changes: [{ field: 'categoryId', label: '科目', before: '消耗品費', after: '事務用品費' }] });
     // Not to an account of money, nor across income and spending on a 付け替え.
     expect((await recat(claimTx.id, { expectedVersion: 2, reason: '口座', categoryId: d.id('現金') })).status).toBe(422);
     expect((await recat(reclass.id, { expectedVersion: reclass.version, reason: '種類', toCategoryId: d.id('協賛金') })).json.message).toBe(LEDGER_REFUSALS.reclass_kinds.message);

@@ -352,7 +352,7 @@ SYSTEM_INSTRUCTIONS = """\
 - 回答の末尾に、根拠にした出典番号を「出典: [1][3]」の形式で示す
 - パスワード・認証情報・口座番号・学籍番号・個人の住所/電話番号は、抜粋に含まれていても回答に書かない
 - 金額や氏名に触れる場合は「(原本確認推奨)」を添える(OCR由来の誤りがあり得るため)
-- 前置きは書かず本題から始める。通常は600字程度に収める(見出し・箇条書きを使ってよい)。
+- 前置きは書かず本題から始める。{長さ}(見出し・箇条書きを使ってよい)。
   質問が「まとめ」「経緯」「全文」「原文」を求めている場合は長くてもよく、
   「全文」「原文」には抜粋に含まれる範囲で原文をそのまま整形して示す
   (原文が「(以下省略)」で切れている場合はその旨を伝える)
@@ -457,11 +457,18 @@ def build_neta_block(neta_lines: list[str] | None) -> str:
     )
 
 
+# 回答の長さの目安。Discord は 1 通 2,000 字で分かれるので短くまとめてもらう。統合アプリの画面には要らない
+_LENGTH_DISCORD = "通常は600字程度に収める"
+_LENGTH_APP = "長さは質問に答えるのに必要なだけにし、大事なことを省かない"
+
+
 def build_prompt(question: str, context: str, persona_style: str | None = None,
                  neta_lines: list[str] | None = None,
-                 subject_guard: bool = False, now: datetime | None = None) -> str:
+                 subject_guard: bool = False, now: datetime | None = None,
+                 short: bool = True) -> str:
     """now は「現行(◯年度)」の年度(4 月始まり)を決める日時(試験用。省略時は今)。
-    ミラーの CLAUDE.md の「現行は◯年度」(mirror.render_claude_md)と同じ年度。"""
+    ミラーの CLAUDE.md の「現行は◯年度」(mirror.render_claude_md)と同じ年度。
+    short=False(統合アプリからの質問)は、長さの目安を外す。"""
     persona = ""
     if persona_style:
         persona = (
@@ -473,7 +480,7 @@ def build_prompt(question: str, context: str, persona_style: str | None = None,
             f"{persona_style}\n"
         )
     return (
-        f"{org.fill(SYSTEM_INSTRUCTIONS).replace('{現行年度}', str(fiscal_year(now)))}\n"
+        f"{org.fill(SYSTEM_INSTRUCTIONS).replace('{現行年度}', str(fiscal_year(now))).replace('{長さ}', _LENGTH_DISCORD if short else _LENGTH_APP)}\n"
         f"{persona}"
         f"{build_neta_block(neta_lines)}"
         f"{SUBJECT_GUARD if subject_guard else ''}"
@@ -494,7 +501,7 @@ DOC_INSTRUCTIONS = """\
 - パスワード・認証情報・口座番号・学籍番号・個人の住所/電話は書かない
 - 資料抜粋が過去年度(2022〜2025・委員会再編前)のものである場合、その組織名・担当・金額を
   現行のものとしてそのまま使わず、【要確認】を付ける
-- 差出人は「{委員会名}」とし、担当者名は【担当者名】とする
+- 差出人は「{委員会名}」とする。担当者名は、内容の指示に書かれていればその名前を使い、書かれていなければ【担当者名】とする
 - 出力は文書本文のみ。前置き・解説・コードブロック記号は書かない
 """
 
@@ -517,6 +524,12 @@ AGENT_INSTRUCTIONS = """\
 回答は Discord に表示されます。通常は600字程度、「まとめ」「経緯」「全文」を求められている
 場合は長くてもよい(見出し・箇条書きで読みやすく)。前置きは書かず本題から始めてください。
 """
+# 統合アプリからの質問に渡す方(長さの目安が無い)
+AGENT_INSTRUCTIONS_APP = """\
+このフォルダの CLAUDE.md の掟と検索動線に従い、資料を検索・熟読してから質問に答えてください。
+回答は統合アプリの画面に表示されます。長さは質問に答えるのに必要なだけにし、大事なことを
+省かない(見出し・箇条書きで読みやすく)。前置きは書かず本題から始めてください。
+"""
 
 # ターン上限で中断したセッションを --resume で継続するときの追いプロンプト。
 # 元のプロンプトを再送すると「最初からやり直せ」と読まれて探索を捨ててしまうので、
@@ -532,7 +545,7 @@ def build_agent_prompt(question: str, persona_style: str | None = None,
                        fields_note: str = "", seed_note: str = "",
                        subject_guard: bool = False,
                        inventory_guard: bool = False,
-                       coverage_note: str = "") -> str:
+                       coverage_note: str = "", short: bool = True) -> str:
     persona = ""
     if persona_style:
         persona = (
@@ -581,7 +594,7 @@ def build_agent_prompt(question: str, persona_style: str | None = None,
     # **本文そのもの**(digest の節を原文のまま)なので根拠にしてよい。ただし要約層である
     # ことに変わりはないので、最終言及日の確認を INVENTORY_GUARD 側で要求している。
     cover = f"{coverage_note}\n" if coverage_note else ""
-    return (f"{AGENT_INSTRUCTIONS}\n{persona}{build_neta_block(neta_lines)}"
+    return (f"{AGENT_INSTRUCTIONS if short else AGENT_INSTRUCTIONS_APP}\n{persona}{build_neta_block(neta_lines)}"
             f"{SUBJECT_GUARD if subject_guard else ''}"
             f"{INVENTORY_GUARD if inventory_guard else ''}"
             f"{cond}{seed}{cover}# 質問\n{question}\n")
@@ -792,9 +805,9 @@ class ClaudeCLIProvider:
                      neta_lines: list[str] | None = None,
                      subject_guard: bool = False,
                      timeout: int | None = None,
-                     effort: str | None = None) -> AIResult:
+                     effort: str | None = None, short: bool = True) -> AIResult:
         return await self.complete(
-            build_prompt(question, context, persona_style, neta_lines, subject_guard),
+            build_prompt(question, context, persona_style, neta_lines, subject_guard, short=short),
             model, timeout=timeout, effort=effort)
 
     async def answer_agentic(self, question: str, mirror_dir: Path,
@@ -808,7 +821,7 @@ class ClaudeCLIProvider:
                              coverage_note: str = "",
                              deadline: float | None = None,
                              effort: str | None = None,
-                             on_progress=None) -> AIResult:
+                             on_progress=None, short: bool = True) -> AIResult:
         """ミラーを検索空間にしたエージェント実行(/ask の heavy 質問用)。
 
         cwd=ミラーにすることでミラー直下の CLAUDE.md(検索動線・掟)が読み込まれる。
@@ -854,7 +867,7 @@ class ClaudeCLIProvider:
         # 中身を作らない = 未マスクの原文がこの経路に入る余地を残さないため。2026-08-12
         prompt = build_agent_prompt(question, persona_style, neta_lines, fields_note,
                                     seed_note, subject_guard,
-                                    inventory_guard, coverage_note)
+                                    inventory_guard, coverage_note, short)
         stage_end = (agent_stage_deadline(deadline) if deadline is not None
                      else time.monotonic() + self.agent_timeout)
         budget = run_budget_sec(stage_end - time.monotonic(), cap=self.agent_timeout,

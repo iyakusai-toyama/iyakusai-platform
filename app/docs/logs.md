@@ -6,7 +6,7 @@
 
 - **Bot の依頼**（既定。`#/logs`）：Bot への質問と文書の依頼と答え（全員分・新しい順）。Bot タブの「最近の依頼」と同じ `/api/assistant/jobs` を読む。押すと Bot タブのその依頼を開く。Bot が無効のサーバーや Bot に紐付いていない人には理由を出す（再試行は出さない）
 - **Google Chat**（`#/logs/gchat`）：委員会が Discord に移る前の Google Chat のやりとり。見られる人と権限管理者にだけ出す
-  - 上に全スペースの検索（語を空白で区切ると全部を含む発言。NFKC・大小を無視。新しい順に 200 件まで）。結果を押すと、そのスペースのその発言の位置で開く（`?space=<ID>&at=<番号>`）
+  - 上に全スペースの検索（語を空白で区切ると全部を含む発言。NFKC・大小を無視。新しい順に 200 件ずつ、「もっと見る」で続きを読む）。長い発言は初めの 160 字に「…」を付け、「全文を表示」で開く。結果を押すと、そのスペースのその発言の位置で開く（`?space=<ID>&at=<番号>`）
   - 左にスペースの一覧（幅 900px 以下は選択欄）、右に発言（古い順に 100 件ずつ。「前の 100 件」「続きの 100 件」）
   - 添付：画像と PDF はその場で開く（PDF は会計の証憑と同じ `PdfPreview`。画面の中に PDF を出せない端末は「新しいタブで開く」）、ほかは保存
 - **システムの更新**（`#/logs/updates`、2026-12-12）：本番の基盤システムに入った変更（新しい順）。委員全員（臨時スタッフを除く）。詳しくは [update-log.md](update-log.md)
@@ -37,7 +37,7 @@
 | GET `/api/archives/meta` | `{imported, canRead, canManage, period}` |
 | GET `/api/archives/gchat/spaces` | `{spaces:[{id,name,messages,first,last}]}` |
 | GET `/api/archives/gchat/spaces/:id/messages?start=<番号>` または `?around=<番号>` | `{space, messages, before, after}`（100 件） |
-| GET `/api/archives/gchat/search?q=<語>` | `{query, hits, more}`（新しい順・200 件まで） |
+| GET `/api/archives/gchat/search?q=<語>&skip=<読んだ件数>` | `{query, hits, more}`（新しい順・200 件ずつ） |
 | GET `/api/archives/gchat/files/:id/:番号/:添付の番号` | ファイル。種類は中身の先頭のバイトで決める（画像・PDF は inline、ほかは保存）。`nosniff`・`sandbox` の CSP・`no-store` |
 | GET・PUT `/api/archives/access` | 管理者だけ。`{departments, userIds, version, updatedAt, updatedByName, unreadable, members, saveable}`。PUT は `{departments, userIds, expectedVersion}` |
 

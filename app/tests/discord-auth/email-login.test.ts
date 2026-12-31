@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AccessManagerError, AccountError, EMAIL_CODE_MS, EMAIL_SEND_GAP_MS } from '../../src/server/discord-auth/service.js';
+import { AccessManagerError, AccountError, EMAIL_CODE_MS } from '../../src/server/discord-auth/service.js';
+import { EMAIL_SEND_GAP_MS, EMAIL_SENDS_PER_HOUR } from '../../src/server/discord-auth/rate-limits.js';
 import { AccountStore, validateAccountState, type AccountState } from '../../src/server/discord-auth/store.js';
 import { normalizeLoginEmail } from '../../src/shared/login-email.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
@@ -143,11 +144,11 @@ describe('a code by e-mail', () => {
     expect(await code(ctx.service.verifyEmailCode({ challengeId: second.challengeId, binding: second.binding, code: second.sent!.code }))).toBe('REJECTED');
   });
 
-  it('goes out at most once a minute and five times an hour per account', async () => {
+  it('goes out at most once a minute and ten times an hour per account', async () => {
     const { ctx } = await ready();
     expect((await ask(ctx, MEMBER_MAIL)).sent).not.toBeNull();
     expect((await ask(ctx, MEMBER_MAIL)).sent).toBeNull();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 1; i < EMAIL_SENDS_PER_HOUR; i++) {
       ctx.clock.now += EMAIL_SEND_GAP_MS;
       expect((await ask(ctx, MEMBER_MAIL)).sent).not.toBeNull();
     }

@@ -187,10 +187,6 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       setError({ message: '残高は円の整数で入力してください（例：120000。マイナスは先頭に −）。', field: 'amountYen', conflict: false });
       return;
     }
-    if (changing && reason.trim() === '') {
-      setError({ message: '変更する理由を書いてください（あとで変更の記録に残ります）。', field: 'reason', conflict: false });
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -230,8 +226,8 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       </label>
       {fieldError('amountYen')}
       <label>
-        {changing ? '変更する理由（必須）' : '理由（はじめて入力するときは空でよい）'}
-        <input type="text" autoComplete="off" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="ledger-rep-opening-reason" />
+        {changing ? '変更する理由（任意・記録に残ります）' : '理由（任意・記録に残ります）'}
+        <input type="text" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} data-testid="ledger-rep-opening-reason" />
       </label>
       {fieldError('reason')}
       {error && !['onDate', 'amountYen', 'reason'].includes(error.field ?? '') && (
@@ -263,10 +259,6 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
   const [error, setError] = useState<{ message: string; conflict: boolean } | null>(null);
   const send = async (closedThrough: string | null) => {
     if (busy) return;
-    if (reason.trim() === '') {
-      setError({ message: '理由を書いてください（あとで変更の記録に残ります）。', conflict: false });
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -293,8 +285,8 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
         <input type="date" value={through} onChange={(e) => setThrough(e.target.value)} required data-testid="ledger-rep-closed-date" />
       </label>
       <label>
-        理由（必須）
-        <input type="text" autoComplete="off" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例：2026年度の決算が終わったため" data-testid="ledger-rep-closed-reason" />
+        理由（任意・記録に残ります）
+        <input type="text" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例：2026年度の決算が終わったため" data-testid="ledger-rep-closed-reason" />
       </label>
       {error && (
         <div className="status error" role="alert">

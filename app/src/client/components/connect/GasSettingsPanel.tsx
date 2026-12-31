@@ -264,7 +264,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
   }
   async function create(event: FormEvent) {
     event.preventDefault();
-    const next = { ...(name.trim() ? {} : { name: '名前を入力してください。' }), ...(account ? {} : { account: '送信元を選んでください。' }) };
+    const next = { ...(!name.trim() ? { name: '名前を入力してください。' } : name.trim().length > 120 ? { name: `名前は 120 文字以内にしてください（いま ${n(name.trim().length)} 文字）。` } : {}), ...(account ? {} : { account: '送信元を選んでください。' }) };
     setErrors(next);
     setFailure(null);
     if (!account || Object.keys(next).length > 0) return;
@@ -317,7 +317,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
               <h4>連携を作成</h4>
               <form className="compose-form" noValidate onSubmit={(event) => void create(event)} data-testid="gas-create">
                 <label htmlFor={`${id}-name`}>名前</label>
-                <input id={`${id}-name`} type="text" autoComplete="off" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} aria-invalid={errors.name ? true : undefined} aria-describedby={`${id}-name-hint`} data-testid="gas-name" />
+                <input id={`${id}-name`} type="text" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={errors.name ? true : undefined} aria-describedby={`${id}-name-hint`} data-testid="gas-name" />
                 {errors.name && <p className="field-error">{errors.name}</p>}
                 <p className="field-hint" id={`${id}-name-hint`}>
                   何に使うかが分かる名前（出展申込の受付メール など）。送信箱と知らせに出ます。相手には見えません。

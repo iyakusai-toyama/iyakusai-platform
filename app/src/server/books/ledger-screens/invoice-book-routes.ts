@@ -5,7 +5,7 @@ import type { InvoiceBookPlan, InvoiceConfirmBookResponse } from '../../../share
 import type { Tx } from '../../../shared/books-ledger.js';
 import { STATEMENT_FEE_ACCOUNT_NAME } from '../../../shared/books-statements.js';
 import { ORG_KIND_LABELS } from '../../../shared/organizations.js';
-import { PAYMENT_LIMITS, TRANSFER_FEE_MAX, validateNote, yen } from '../../../shared/payments.js';
+import { PAYMENT_LIMITS, validateNote, yen } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
 import { depositFee } from '../../payments/fee.js';
@@ -45,7 +45,8 @@ const confirmBookBody = z.strictObject({
   expectedVersion: z.number().int().min(1),
   depositIds: z.array(z.string().regex(DEPOSIT_ID)).min(1).max(PAYMENT_LIMITS.confirmMax),
   /** 完済として確定: the shortfall accepted with this note (empty or absent: 一部入金, or the full amount came). */
-  acceptShortNote: z.string().max(400).optional(),
+  /** Sent (even empty): what is short of the invoice is accepted, and the invoice is paid. */
+  acceptShortNote: z.string().max(PAYMENT_LIMITS.note * 2).optional(),
   moneyAccountId: z.string().regex(ACCOUNT_ID),
   categoryId: z.string().regex(ACCOUNT_ID),
   /** Split the accepted difference into 支払手数料 (the 収入 is then the invoice's amount). */
@@ -115,7 +116,7 @@ export function registerInvoiceBookRoutes(app: FastifyInstance, ctx: BooksRouteC
     if (invoice.version !== body.expectedVersion) conflict('ほかの人が先にこの請求を変更しました。再読み込みしてから、もう一度操作してください。');
     const state = stateOf(invoice);
     if (state !== 'open' && state !== 'partial') conflict('この請求は、もう入金済みか取り消されています。再読み込みしてください。');
-    const note = body.acceptShortNote === undefined ? '' : paymentsChecked(() => validateNote(body.acceptShortNote, '差額のメモ'));
+    const note = body.acceptShortNote === undefined ? null : paymentsChecked(() => validateNote(body.acceptShortNote, '差額のメモ'));
 
     const onLines = onStatementLines(ctx, payments);
     const deposits = body.depositIds.map((id) => {
@@ -143,10 +144,10 @@ export function registerInvoiceBookRoutes(app: FastifyInstance, ctx: BooksRouteC
 
     const remaining = invoice.amount_yen - invoice.paid_yen;
     const sum = deposits.reduce((n, d) => n + d.amount_yen, 0);
-    const acceptShort = note.length > 0 && sum < remaining ? { note } : null;
+    const acceptShort = note !== null && sum < remaining ? { note } : null;
     const shortYen = acceptShort ? remaining - sum : 0;
     // The difference as 支払手数料 on the terms of payments/fee.ts (depositFee), read before the confirmation: one deposit,
-    // the invoice's only one, the shortfall accepted, a bank's fee (1 to TRANSFER_FEE_MAX).
+    // the invoice's only one, the shortfall accepted.
     if (body.feeAsExpense === true) {
       const why =
         deposits.length !== 1
@@ -154,10 +155,8 @@ export function registerInvoiceBookRoutes(app: FastifyInstance, ctx: BooksRouteC
           : payments.allocations(invoice.id).length > 0
             ? `請求 ${invoice.number} には、もう入金が充ててあります。差額を支払手数料に分けられるのは、請求に入金が 1 件だけのときです。`
             : !acceptShort
-              ? '差額を支払手数料に分けるのは、完済として確定するとき（差額のメモがあるとき）だけです。'
-              : shortYen > TRANSFER_FEE_MAX
-                ? `差額（${yen(shortYen)}）が振込手数料としては大きいため、支払手数料として記帳できません（${yen(TRANSFER_FEE_MAX)} まで）。`
-                : null;
+              ? '差額を支払手数料に分けるのは、完済として確定するときだけです。'
+              : null;
       if (why) throw new DomainError('validation', `${why}差額を分けずに記帳するときは、「分けない」を選んでください。`, { field: 'feeAsExpense' });
     }
     // Without an active 支払手数料 the deposit is booked as before (one 収入), and the answer says why (as match-invoice).

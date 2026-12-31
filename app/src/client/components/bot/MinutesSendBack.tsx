@@ -1,10 +1,10 @@
 import { useState, type RefObject } from 'react';
 import { MINUTES_LIMITS, type MinutesDetail, type MinutesReview, type MinutesReviewBodyResponse, type MinutesReviewRequest } from '../../../shared/minutes';
 import { api, fmtDate, toFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 
 // Sending the AI's draft back with a comment (2026-11-06): the AI reworks the draft along the comment and writes the
-// body anew, and says what it changed. The body before is kept with the comment. Each comment runs the AI again, so a
-// meeting takes at most MINUTES_LIMITS.reviews of them.
+// body anew, and says what it changed. The body before is kept with the comment. As often as needed (2026-12-31).
 
 const STATUS: Record<MinutesReview['status'], { label: string; tone: string }> = {
   pending: { label: 'AI が手直し中', tone: 'info' },
@@ -68,16 +68,8 @@ export function MinutesReviewHistory({ m }: { m: MinutesDetail }) {
 export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: Props) {
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const used = m.reviews.filter((r) => r.status !== 'failed').length;
 
-  if (m.stage !== 'draft' || !m.draft) return null;
-  if (!m.can.review) {
-    return (
-      <p className="hint" data-testid="minutes-review-limit">
-        差し戻しは 1 件の議事録につき {MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接修正してください。
-      </p>
-    );
-  }
+  if (!m.can.review) return null;
 
   const send = async () => {
     if (
@@ -100,6 +92,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
   };
 
   const reason = dirty ? '本文の変更を先に保存してください。' : null;
+  const tooLong = overLimit('コメント', comment.trim(), MINUTES_LIMITS.comment);
 
   return (
     <div className="minutes-sendback" data-testid="minutes-sendback">
@@ -109,14 +102,13 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
         ref={box}
         rows={4}
         value={comment}
-        maxLength={MINUTES_LIMITS.comment}
+        aria-invalid={tooLong ? true : undefined}
         onChange={(e) => onComment(e.target.value)}
         placeholder="例: 決定事項に「反省会は出欠を取ってから決める」を足して。ToDo の期限は 11/27。"
         data-testid="minutes-comment"
       />
-      <p className="field-hint">
-        項目の「コメント」で、その項目を引用できます。AI が本文を書き直します（あと {MINUTES_LIMITS.reviews - used} 回）。
-      </p>
+      {tooLong && <p className="field-failed">{tooLong}</p>}
+      <p className="field-hint">項目の「コメント」で、その項目を引用できます。AI が本文を書き直します。</p>
       {reason && <p className="status warning">{reason}</p>}
       {failure && (
         <p className="status error" role="alert">
@@ -124,7 +116,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
         </p>
       )}
       <div className="actions">
-        <button type="button" onClick={() => void send()} disabled={sending || dirty || !comment.trim()} data-testid="minutes-review-send">
+        <button type="button" onClick={() => void send()} disabled={sending || dirty || !comment.trim() || tooLong !== null} data-testid="minutes-review-send">
           {sending ? '送信中…' : 'コメントを付けて AI に差し戻す'}
         </button>
       </div>

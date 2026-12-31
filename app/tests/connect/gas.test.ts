@@ -119,7 +119,7 @@ describe('sent by itself', () => {
     const box = await h.call('GET', '/api/mail/sent?mailboxId=sponsorship', { cookie: member.cookie });
     expect(box.body).toContain('連携：出展申込の受付');
     // Not among the 差し込み送信: the settings have it.
-    expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: member.cookie })).json).toEqual({ review: [], open: [], done: [] });
+    expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: member.cookie })).json).toEqual({ review: [], open: [], done: [], doneMore: false });
     expect((await settings(member)).connections[0]!.recent).toMatchObject([{ status: 'sent', to: 'dantai@partner.example、合成 花子 <hanako@partner.example>', reason: null }]);
     expect(h.notices).toEqual([]);
   });

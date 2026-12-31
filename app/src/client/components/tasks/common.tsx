@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
-import { departmentKey, TASK_LIMITS, TASK_STATUS_LABELS, type Department, type TaskContextResponse, type TaskMember, type TaskStatus, type TaskView } from '../../../shared/tasks';
+import { departmentKey, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, TASK_LIMITS, TASK_STATUS_LABELS, type Department, type Requirements, type TaskContextResponse, type TaskMember, type TaskStatus, type TaskView } from '../../../shared/tasks';
 import { todayInTimeZone } from '../../../task-service/shared/dates';
 import { api, ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 
 /** New operation ID for one user action; retries of the same action reuse it. */
@@ -66,7 +67,7 @@ export function TagChips({ labels }: { labels: string[] | undefined }) {
   );
 }
 
-/** Checkboxes for the departments of a task; at least one, at most TASK_LIMITS.tagsMax. */
+/** Checkboxes for the departments of a task. The caller checks that a saved task has at least one. */
 export function DepartmentPicker({
   departments,
   value,
@@ -78,7 +79,7 @@ export function DepartmentPicker({
   value: string[];
   onChange: (value: string[]) => void;
   disabled?: boolean;
-  /** Another legend (the task draft's optional hint); by default a task's 1 to tagsMax departments. */
+  /** Another legend for the task draft's optional hint. */
   legend?: string;
 }) {
   const toggle = (key: string, on: boolean) => {
@@ -88,14 +89,13 @@ export function DepartmentPicker({
   };
   return (
     <fieldset className="department-picker" disabled={disabled}>
-      <legend>{legend ?? `部局（1〜${TASK_LIMITS.tagsMax} つ）`}</legend>
+      <legend>{legend ?? '部局（1 つ以上）'}</legend>
       <p className="hint department-hint">課を選ぶと、課と部の両方の一覧に出ます。</p>
       {departments.map((d) => (
         <label key={d.key} className="department-option">
           <input
             type="checkbox"
             checked={value.includes(d.key)}
-            disabled={disabled || (!value.includes(d.key) && value.length >= TASK_LIMITS.tagsMax)}
             onChange={(e) => toggle(d.key, e.target.checked)}
             data-department={d.key}
           />
@@ -151,6 +151,12 @@ export function sinceText(iso: string, now = Date.now()): string {
   return shortDate(todayInTimeZone(new Date(iso)));
 }
 
+/** What is too long in a task about to be sent, or null. */
+export const taskTextTooLong = (title: string, reqs: Requirements): string | null =>
+  overLimit('タイトル', title.trim(), TASK_LIMITS.titleMax) ??
+  REQUIREMENT_FIELDS.map((f) => overLimit(REQUIREMENT_LABELS[f], reqs[f].trim(), TASK_LIMITS.textMax)).find((text) => text !== null) ??
+  null;
+
 /** Message for a failed task request, with the conflict case spelled out. */
 export function failureText(err: unknown): string {
   if (err instanceof ApiFailure) {
@@ -160,7 +166,7 @@ export function failureText(err: unknown): string {
       return 'その親タスクにはできません。親子は 1 段までです。';
     }
     if (err.body?.error === 'invalid_assignees') {
-      return 'その担当にはできません。副担当は主担当のいるタスクにだけ付けられ、主担当の人は副担当にできません（副担当がいるうちは主担当を未割当にできません）。';
+      return '主担当と副担当には、同じ人を指定できません。';
     }
     if (err.status === 503) return err.message;
     const details = (err.body?.details as { message: string }[] | undefined)?.map((d) => d.message).join('、');
@@ -171,16 +177,16 @@ export function failureText(err: unknown): string {
 
 /** "合成 花子（副 見本 さくら、試験 一郎 ほか 1 人）": the assignee with the first two helpers. */
 export function assigneeText(task: Pick<TaskView, 'assignee' | 'helpers'>): string {
-  const main = task.assignee?.displayName ?? '未割当';
   const helpers = task.helpers ?? [];
-  if (helpers.length === 0) return main;
+  if (helpers.length === 0) return task.assignee?.displayName ?? '未割当';
+  const main = task.assignee?.displayName ?? '主担当なし';
   const shown = helpers.slice(0, 2).map((h) => h.displayName).join('、');
   return `${main}（副 ${shown}${helpers.length > 2 ? ` ほか ${helpers.length - 2} 人` : ''}）`;
 }
 
 /**
  * Helpers (副担当, 2026-10-28): the chosen members as names with a remove button, and a list to add one more
- * (active members other than the assignee). Only with an assignee; at most TASK_LIMITS.helpersMax.
+ * (active members other than the assignee, if any).
  */
 export function HelperPicker({
   members,
@@ -203,7 +209,6 @@ export function HelperPicker({
   const name = (userId: string) => members.find((m) => m.userId === userId)?.displayName ?? known.find((k) => k.id === userId)?.displayName ?? userId;
   const inactive = (userId: string) => !members.some((m) => m.userId === userId && m.active);
   const choices = members.filter((m) => m.active && m.userId !== assignee && !value.includes(m.userId));
-  const full = value.length >= TASK_LIMITS.helpersMax;
   return (
     <div className="helper-picker">
       {value.length > 0 && (
@@ -219,23 +224,14 @@ export function HelperPicker({
           ))}
         </ul>
       )}
-      {!full && (
-        <select id={id} value="" disabled={disabled || assignee === null} aria-describedby={assignee === null ? `${id}-hint` : undefined} onChange={(e) => e.target.value && onChange([...value, e.target.value])}>
-          <option value="">＋ 副担当を追加</option>
-          {choices.map((m) => (
-            <option key={m.userId} value={m.userId}>
-              {m.displayName}
-            </option>
-          ))}
-        </select>
-      )}
-      {assignee === null ? (
-        <p id={`${id}-hint`} className="hint">
-          副担当は、主担当を決めると付けられます。
-        </p>
-      ) : (
-        full && <p className="hint">副担当は {TASK_LIMITS.helpersMax} 人までです。</p>
-      )}
+      <select id={id} value="" disabled={disabled} onChange={(e) => e.target.value && onChange([...value, e.target.value])}>
+        <option value="">＋ 副担当を追加</option>
+        {choices.map((m) => (
+          <option key={m.userId} value={m.userId}>
+            {m.displayName}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

@@ -19,11 +19,10 @@ import {
   filesOf,
   imagesOf,
   imageView,
-  MAX_CONSENTS,
-  MAX_CONSENTS_PER_ACTOR,
   monthlyUsage,
   normalizeReplyBody,
   targetFingerprint,
+  usedUntil,
   type PreviewQuota,
   type SendContext,
 } from './reply.js';
@@ -31,8 +30,8 @@ import type { LinePushOutcome } from './connector.js';
 import { nextLineId, type LineAccount, type LineBroadcast, type LineConversation, type LineState, type OutboxIntent } from './types.js';
 
 // Broadcast (2026-11-02): the same text (and image) to several 1:1 conversations at once. The sender chooses the
-// conversations or "everyone it can be sent to"; the confirmation binds the exact list, body and image for five
-// minutes, as a reply's does. Each recipient gets its own send record (an outbox intent), bound together by the
+// conversations or "everyone it can be sent to"; the confirmation binds the exact list, body and image for as long as
+// a reply's does (CONSENT_TTL_MS). Each recipient gets its own send record (an outbox intent), bound together by the
 // broadcast's ID, so every conversation shows what it was sent and the month's count stays one per person.
 //
 // Since 2026-12-03 each person gets a push of their own, with their own X-Line-Retry-Key, one after another:
@@ -138,7 +137,7 @@ function chosen(state: LineState, accountId: string, recipients: BroadcastInput[
 export function previewBroadcast(state: LineState, user: User, accountId: string, input: BroadcastInput, now: string, quota: PreviewQuota | null, ctx: SendContext): BroadcastPreviewResponse {
   const nowMs = Date.parse(now);
   const a = sendingAccount(state, user, accountId);
-  const body = normalizeReplyBody(input.body);
+  const body = normalizeReplyBody(input.body, draftImageIds(input).length + draftFileIds(input).length > 0);
   const images = imagesOf(state, user, a.id, draftImageIds(input), nowMs, ctx);
   const files = filesOf(state, user, a.id, draftFileIds(input), nowMs, ctx);
   const days = input.publicDays ?? LINE_ATTACH_LIMITS.defaultPublicDays;
@@ -148,10 +147,6 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
   checkLineQuota(quota, list.length);
 
   const consents = (state.broadcastConsents ?? []).filter((c) => Date.parse(c.expiresAt) > nowMs);
-  if (consents.filter((c) => c.actorId === user.id && c.consumedByBroadcastId === null).length >= MAX_CONSENTS_PER_ACTOR) {
-    throw new DomainError('conflict', `確認待ちの一斉送信が多すぎます（1 人あたり ${MAX_CONSENTS_PER_ACTOR} 件まで）。5 分待ってからやり直してください。`);
-  }
-  if (consents.length >= MAX_CONSENTS) throw new DomainError('conflict', '確認待ちの送信が多すぎます。しばらくしてからやり直してください。');
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(nowMs + CONSENT_TTL_MS).toISOString();
   consents.push({
@@ -182,7 +177,7 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
       : 'LINE 側の今月の残り通数は読み取れませんでした。',
     '友だちでない相手には届きません。届いたか・読まれたかはこのアプリでは分かりません。',
   ];
-  notices.push(...attachmentNotices(images.length, files.length, until, nowMs));
+  notices.push(...attachmentNotices(images.length, files.length, until, nowMs, body));
   return {
     consentId: token,
     expiresAt,
@@ -218,14 +213,14 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   const nowMs = Date.parse(now);
   const prior = (state.broadcasts ?? []).find((b) => b.operationId === input.operationId);
   if (prior) {
-    if (prior.actorId !== user.id || prior.body !== normalizeReplyBody(input.body)) throw new DomainError('conflict', 'この操作は別の送信内容で既に使われています。画面を再読み込みしてください。');
+    if (prior.actorId !== user.id || prior.body !== normalizeReplyBody(input.body, true)) throw new DomainError('conflict', 'この操作は別の送信内容で既に使われています。画面を再読み込みしてください。');
     return { broadcastId: prior.id, replay: true, intentIds: [] };
   }
   const consent = (state.broadcastConsents ?? []).find((c) => c.tokenHash === sha256(input.consentId));
   if (!consent || consent.actorId !== user.id || Date.parse(consent.expiresAt) <= nowMs) throw new DomainError('conflict', INVALID_CONSENT);
   if (consent.consumedByBroadcastId !== null) throw new DomainError('conflict', 'この確認内容は既に送信処理に使われています。二重送信はしません。');
   const a = sendingAccount(state, user, consent.accountId);
-  const body = normalizeReplyBody(input.body);
+  const body = normalizeReplyBody(input.body, true);
   if (sha256(body) !== consent.bodyHash) throw new DomainError('conflict', '確認した後に本文が変更されています。もう一度内容を確認してください。');
   const imageIds = draftImageIds(consent);
   const fileIds = draftFileIds(consent);
@@ -235,7 +230,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   const targets = new Map(broadcastTargets(state, a.id).map((c) => [c.id, c]));
   const list = consent.conversationIds.map((id) => targets.get(id));
   if (list.some((c) => !c)) throw new DomainError('conflict', '確認した後に宛先の状態が変わりました（友だち解除など）。もう一度内容を確認してください。');
-  // Re-checked here: someone else may have sent in the five minutes since the preview.
+  // Re-checked here: someone else may have sent since the preview.
   checkMonthlyLimit(state, a, list.length, nowMs);
 
   const image = images[0] ?? null;
@@ -275,6 +270,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   });
   state.broadcasts = [...(state.broadcasts ?? []), broadcast];
   consent.consumedByBroadcastId = broadcast.id;
+  consent.expiresAt = usedUntil(consent.expiresAt, nowMs);
   if (until) {
     extendMedia(state, imageIds, until);
     markFilesSent(state, fileIds, until);

@@ -9,6 +9,9 @@ import {
   SEND_DUPLICATE,
   SEND_UNKNOWN,
   splitRecipients,
+  toMissing,
+  tooManyRecipients,
+  toOrSender,
   type MailPrivateSend,
   type MailSendOptions,
   type MailSendRequest,
@@ -100,12 +103,11 @@ export class MailSender {
 
   options(user: User): MailSendOptions {
     const from = this.fromMailboxes(user);
-    const editable = this.service.grantedMailboxes(user, 'edit');
+    const due = this.service.dueMailboxes(user);
     return {
       enabled: true,
       from: from.map((m) => ({ mailboxId: m.id, name: m.name, address: m.address })),
-      // Only these From mailboxes may carry a reply deadline: the sender also holds the mailbox's edit grant (2026-11-03).
-      dueMailboxIds: from.filter((m) => editable.has(m.id)).map((m) => m.id),
+      dueMailboxIds: from.filter((m) => due.has(m.id)).map((m) => m.id),
       fromName: this.send.fromName,
       bcc: this.config.draftBccAddress,
       maxAttachmentBytes: this.send.maxAttachmentBytes,
@@ -224,7 +226,7 @@ export class MailSender {
 
   /**
    * Checks a mail that is only kept for now (a request for approval) by the rules of a send; nothing is sent.
-   * `dueHolders`: a reply deadline needs the mailbox's edit grant of one of them.
+   * `dueHolders`: a reply deadline needs one of them to hold the mailbox's edit or send grant.
    */
   check(dueHolders: User[], from: MailboxDefinition, request: Omit<MailSendRequest, 'clientToken'>, attachments: Pick<OutgoingAttachment, 'content'>[], now: Date): void {
     this.privately(request);
@@ -235,24 +237,24 @@ export class MailSender {
 
   /**
    * A reply deadline is checked before anything is sent: it must be a real day from today, and the sender (or, for
-   * an approved request, its author or approver) must also hold the mailbox's edit grant, the same right as the
+   * an approved request, its author or approver) must hold the mailbox's edit or send grant, the same right as the
    * deadlines on the screen.
    */
   private checkDue(holders: User[], from: MailboxDefinition, replyDue: string | null, now: Date): void {
     if (replyDue === null) return;
     if (!isDueDate(replyDue)) throw validation('回答期限は、実在する日付（例：2026-11-10）で指定してください。', 'replyDue');
     if (replyDue < jstDay(now)) throw validation('回答期限は今日以降の日付にしてください。', 'replyDue');
-    if (!holders.some((u) => this.service.grantedMailboxes(u, 'edit').has(from.id))) {
-      throw new DomainError('forbidden', 'この受信箱で回答期限を付ける権限がありません。期限を付けずに送るか、権限管理者に編集権限を依頼してください。');
+    if (!holders.some((u) => this.service.dueMailboxes(u).has(from.id))) {
+      throw new DomainError('forbidden', 'この受信箱で回答期限を付ける権限がありません。期限を付けずに送信するか、権限管理者に編集権限か送信権限を依頼してください。');
     }
   }
 
   /** The recipients, subject, text and files of a mail, checked and as they go out. */
   private prepare(from: MailboxDefinition, request: Omit<MailSendRequest, 'clientToken'>, attachments: Pick<OutgoingAttachment, 'content'>[]) {
-    const to = this.recipients(request.to, 'to');
+    const to = this.recipients(toOrSender(request.to, request.bcc, from.address, !!request.privateSend), 'to');
     const cc = this.recipients(request.cc, 'cc');
     const bcc = this.recipients(request.bcc, 'bcc');
-    if (to.length === 0) throw validation('宛先を 1 件以上入力してください。', 'to');
+    if (to.length === 0) throw validation(toMissing(!!request.privateSend), 'to');
     const replyTo = this.replyTo(request.replyTo, from.address);
     // The same address twice is sent once, in the first field it appears in.
     const seen = new Set<string>();
@@ -267,12 +269,13 @@ export class MailSender {
     const ccOnce = once(cc);
     const bccOnce = once(bcc);
     const count = toOnce.length + ccOnce.length + bccOnce.length;
-    if (count > this.send.maxRecipients) throw validation(`宛先・CC・BCC は合わせて ${this.send.maxRecipients} 件までです。`, 'to');
+    if (count > this.send.maxRecipients) throw validation(tooManyRecipients(count, this.send.maxRecipients), 'to');
 
     const subject = request.subject.trim();
     if (!subject) throw validation('件名を入力してください。', 'subject');
-    if (subject.length > MAIL_SUBJECT_MAX || CONTROL.test(subject)) throw validation(`件名は改行なしの ${MAIL_SUBJECT_MAX} 文字以内にしてください。`, 'subject');
-    if (request.body.length > MAIL_BODY_MAX) throw validation(`本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`, 'body');
+    if (CONTROL.test(subject)) throw validation('件名に改行や制御文字は使えません。', 'subject');
+    if (subject.length > MAIL_SUBJECT_MAX) throw validation(`件名は ${MAIL_SUBJECT_MAX} 文字までです（いま ${subject.length.toLocaleString('ja-JP')} 文字）。`, 'subject');
+    if (request.body.length > MAIL_BODY_MAX) throw validation(`本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字までです（いま ${request.body.length.toLocaleString('ja-JP')} 文字）。`, 'body');
     if (BODY_CONTROL.test(request.body)) throw validation('本文に使えない制御文字があります。', 'body');
     if (!request.body.trim() && attachments.length === 0) throw validation('本文を入力してください。', 'body');
     if (attachments.length > MAIL_ATTACHMENTS_MAX) throw validation(`添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個までです。`, 'attachments');

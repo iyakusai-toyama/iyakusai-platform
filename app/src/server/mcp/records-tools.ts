@@ -91,13 +91,14 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
     'books_cash',
     {
       title: '会計：現金',
-      description: `現金の口座の残高、確認待ちの出し入れ（どの年度のものも）、年度の出し入れと、金庫を数えた記録（帳簿との差・理由）、預かっているお金を返します。${VIEW}`,
-      inputSchema: z.object({ fiscalYear }),
+      description: `現金の口座の残高、確認待ちの出し入れ（どの年度のものも）、年度の出し入れと、金庫を数えた記録（帳簿との差・理由）、預かっているお金を返します。出し入れと数えた記録は新しい順で、page は両方に効きます（続きがあるかは pages）。${VIEW}`,
+      inputSchema: z.object({ fiscalYear, page }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async ({ page: at, ...args }) =>
       run('books_cash', undefined, async () => {
         const c = await get<CashScreen>('/api/books/ledger/cash', args);
+        const [entries, counts] = [cut(c.entries, at), cut(c.counts, at)];
         return {
           fiscalYear: c.fiscalYear,
           today: c.today,
@@ -105,9 +106,12 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
           secondCheckFromYen: c.settings.checkYen,
           accounts: c.cashAccounts.map((a) => ({ accountId: a.accountId, title: a.title, balanceYen: a.balanceYen, active: a.active })),
           waiting: c.pending.map(cashEntry),
-          entries: c.entries.slice(0, ROWS.default).map(cashEntry),
+          page: entries.page,
+          pages: Math.max(entries.pages, counts.pages),
+          entries: entries.rows.map(cashEntry),
           entriesTotal: c.entries.length,
-          counts: c.counts.slice(0, ROWS.default).map((n) => ({ account: n.accountTitle, countedOn: n.countedOn, countedYen: n.countedYen, bookYen: n.bookYen, differenceYen: n.differenceYen, notBookedYen: n.unbookedYen, reason: n.reason, countedBy: n.countedByName, witness: n.witnessName })),
+          counts: counts.rows.map((n) => ({ account: n.accountTitle, countedOn: n.countedOn, countedYen: n.countedYen, bookYen: n.bookYen, differenceYen: n.differenceYen, notBookedYen: n.unbookedYen, reason: n.reason, countedBy: n.countedByName, witness: n.witnessName })),
+          countsTotal: c.counts.length,
           held: c.held.map((h) => ({ account: h.accountTitle, counterparty: h.counterparty, balanceYen: h.balanceYen, lastDate: h.lastDate })),
         };
       }),
@@ -216,8 +220,8 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
     'books_month_close',
     {
       title: '会計：月の締めの確かめ',
-      description: `次に締める月と、締める前に残っていること（未処理の明細・証憑・立替・現金の数えなど）を返します。sheetMonth に締めた月を入れると、その月の報告（口座ごとの出し入れ・科目ごとの収支・予算）を返します。締めと解除は画面で行います。${VIEW}`,
-      inputSchema: z.object({ month: monthOnly.optional().describe('どの月まで締めるつもりか（YYYY-MM。省くと次の月）'), sheetMonth: monthOnly.optional().describe('報告を見る、締めた月（YYYY-MM）') }),
+      description: `次に締める月と、締める前に残っていること（未処理の明細・証憑・立替・現金の数えなど）を返します。sheetMonth に月を入れると、その月の報告（口座ごとの出し入れ・科目ごとの収支・予算）を返します。締める前の月も見られます（closed が false。これから変わることがあります）。締めと解除は画面で行います。${VIEW}`,
+      inputSchema: z.object({ month: monthOnly.optional().describe('どの月まで締めるつもりか（YYYY-MM。省くと次の月）'), sheetMonth: monthOnly.optional().describe('報告を見る月（YYYY-MM。sheetMonths にある月）') }),
       annotations: READ_ONLY,
     },
     async (args) =>
@@ -226,6 +230,7 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
           const s = await get<MonthCloseSheet>('/api/books/ledger/month-close/sheet', { month: args.sheetMonth });
           return {
             month: s.month,
+            closed: !s.provisional,
             closedThrough: s.closedThrough,
             closedAt: s.closedAt,
             closedBy: s.closedByName,
@@ -242,6 +247,8 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
         return {
           today: v.today,
           closedThrough: v.closedThrough,
+          // The route answers a month it cannot close with the one it offers: say so, not as if it were the one asked.
+          ...(args.month && args.month !== v.target.month ? { note: `${args.month} までの締めは、いまは選べません。代わりに ${v.target.rangeLabel} について答えています。` } : {}),
           next: {
             month: v.target.month,
             label: v.target.rangeLabel,
@@ -252,6 +259,7 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
           },
           last: v.last ? { label: v.last.rangeLabel, closedAt: v.last.closedAt, closedBy: v.last.closedByName, reason: v.last.reason } : null,
           closedMonths: v.closedMonths.map((m) => m.month),
+          sheetMonths: v.sheetMonths.map((m) => m.month),
         };
       }),
   );
@@ -291,9 +299,11 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
           today: p.today,
           unpaid: p.unpaid.map(invoiceRow),
           paid: p.paid.slice(0, ROWS.max).map(invoiceRow),
+          paidTotal: p.paid.length,
           withdrawn: p.voided.map(invoiceRow),
           differences: p.discrepancies.map((i) => i.number),
           unmatchedDeposits: p.unmatched.slice(0, ROWS.max).map(depositRow),
+          unmatchedDepositsTotal: p.unmatched.length,
           notInvoicedYet: p.invoiceable.map((o) => ({ orgId: o.orgId, org: o.name, kind: o.kindLabel, status: o.status, amountYen: o.amountYen })),
         };
       }),

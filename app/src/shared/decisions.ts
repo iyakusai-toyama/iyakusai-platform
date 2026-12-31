@@ -25,19 +25,16 @@ export const DECISION_ACTION_LABELS: Record<DecisionAction, string> = {
   reactivated: '有効に戻した（後の決定の取り消しに伴う）',
 };
 
-/** Upper limits. Bodies are short on purpose: the Bot's answer carries every body (the view's `body`). */
+/** Upper limits of the text only (2026-12-31): the departments, sources and tasks of a decision have no count. The Bot's answer carries every body. */
 export const DECISION_LIMITS = {
-  title: 100,
-  body: 2000,
-  departments: 10,
-  sources: 5,
-  sourceRef: 80,
-  sourceLabel: 120,
-  sourceLink: 300,
-  venueOther: 40,
-  taskIds: 20,
+  title: 300,
+  body: 10_000,
+  sourceRef: 300,
+  sourceLabel: 300,
+  sourceLink: 2_000,
+  venueOther: 300,
   taskId: 40,
-  note: 200,
+  note: 2_000,
   pageSizeMax: 100,
   /** Items in the Bot's answer (newest changes first). */
   botItems: 100,
@@ -55,7 +52,7 @@ export function decisionTaskId(text: string): string {
   return m ? `task-${m[1]}` : t;
 }
 /** An in-app link only: a hash path of this app (e.g. `#/all?thread=th_…`). Never an outside address. */
-export const DECISION_APP_LINK = /^#\/[A-Za-z0-9_\-/%.=&?]{1,299}$/;
+export const DECISION_APP_LINK = /^#\/[A-Za-z0-9_\-/%.=&?]{1,1999}$/;
 export const DECISION_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Token from the client: makes a retried registration return the first one (no duplicates). */
 export const DECISION_CLIENT_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -91,7 +88,7 @@ export interface DecisionView extends DecisionInput {
   supersedes: string | null;
   /** The decision that replaced this one, or null. */
   supersededBy: string | null;
-  /** What changed, in one line (on the decision that replaced another). */
+  /** What changed, in one line (on the decision that replaced another; may be empty). */
   changeNote: string;
   /** Why it was revoked (filled while revoked). */
   revokeNote: string;
