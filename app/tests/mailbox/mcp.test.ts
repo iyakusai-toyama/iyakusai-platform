@@ -5,9 +5,13 @@ import path from 'node:path';
 import { Client, StreamableHTTPClientTransport, discoverOAuthServerInfo, exchangeAuthorization, refreshAuthorization, startAuthorization, type FetchLike } from '@modelcontextprotocol/client';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BulletinStore } from '../../src/server/bulletin/store.js';
+import { CalendarStore } from '../../src/server/calendar/store.js';
+import { DecisionsStore } from '../../src/server/decisions/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
+import { MinutesStore } from '../../src/server/minutes/store.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
@@ -146,6 +150,7 @@ function fakeTasks(): TaskRuntime {
 }
 
 let demoBooks: DemoBooks | null = null;
+let office: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore } | null = null;
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
 /** The tools of 会計 that read (books:read). */
 const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts'];
@@ -158,10 +163,13 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; office?: boolean } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
-  const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
+  const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
+  // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
+  const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
+  office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
   // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
@@ -195,6 +203,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: options.proxied ? world.origin : null, publicHost: options.proxied ? world.host : null, trustedProxies: proxies },
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
+    ...(office ? { bulletin: office.board, decisions: office.decisions, calendar: { store: office.calendar, icalEnabled: false } } : {}),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
 }
@@ -1997,5 +2006,100 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
     expect((await access({ review: true })).status).toBe(200);
     expect((await revise(client, id)).isError).toBeFalsy();
     expect(await text(id, author)).toBe('直した本文です。');
+  });
+});
+
+describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
+  const OFFICE_TOOLS = ['board_list', 'board_get', 'news_list', 'decisions_list', 'decisions_get', 'calendar_list_events', 'minutes_list', 'minutes_get'];
+  const SCOPES = ['mail:read', 'office:read', 'tasks:read'];
+
+  /** The board, the register, the calendar and two meetings, written by another member; a connection of the first one's. */
+  async function written() {
+    await build({ office: true, mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const other = (await register(ctx, OTHER, '21110003')).initialLoginId;
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const chairId = (await call('GET', '/api/session', { cookie: chair })).json.user.id as string;
+    const at = new Date(ctx.clock.now).toISOString();
+    const day = at.slice(0, 10);
+    const everyone = office!.board.create({ title: '合成のお知らせ', body: '本文の一行目\n二行目', important: true, departments: [], startsOn: null, endsOn: null }, chairId, at, null).row;
+    const others = office!.board.create({ title: '別の部署だけのお知らせ', body: '見えない本文', important: false, departments: ['合成の部署'], startsOn: null, endsOn: null }, chairId, at, null).row;
+    const decision = office!.decisions.create({ title: '合成の決定', body: '決めた中身', departments: ['general'], decidedOn: day, venue: 'board', venueOther: '', sources: [{ kind: 'manual', refId: null, label: '役員会', link: null }], taskIds: ['task-2'] }, chairId, at, null).row;
+    office!.calendar.create({ title: '合成の締切', kind: 'deadline', date: day, time: '09:30', departments: ['総務部'], memo: 'メモ', yearly: false, remindDays: [] }, chairId, at);
+    const minutes = new MinutesStore(path.join(dir, 'mail'));
+    const meeting = (id: string, title: string, viewers: string[]) => {
+      minutes.create(id, { title, heldOn: day, visibility: viewers.length ? 'selected' : 'members', viewers, audioExt: 'webm', audioBytes: 1, audioSha256: '0'.repeat(64) }, chairId, at);
+      const heard = minutes.claim(['transcribe'], ctx.clock.now, at)!;
+      minutes.completeTranscript(id, heard.leaseToken, { segments: [{ start: 3661, end: 3665, text: `${title}の発言` }], durationSec: 3700, model: 'large-v3' }, at);
+      const drafted = minutes.claim(['summarize'], ctx.clock.now, at)!;
+      minutes.completeDraft(id, drafted.leaseToken, { summary: '', topics: [], decisions: [], todos: [], carryOver: [], unclear: [] }, `# ${title}\n\n本文`, at);
+    };
+    meeting('mt_00000000000000a1', '全員の会議', []);
+    meeting('mt_00000000000000a2', '一部の人の会議', [other]);
+    minutes.close();
+    return { session, everyone, others, decision, day };
+  }
+
+  it('is offered only where mcp.json names it, and only reads', async () => {
+    await build({ office: true });
+    const { session } = await people();
+    expect((await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported).not.toContain('office:read');
+    await app.close();
+    mail.close();
+
+    await build({ office: true, mcp: { scopes: SCOPES } });
+    const without = await mcpClient((await connect(session, ['mail:read'])).access_token);
+    expect((await without.listTools()).tools.map((t) => t.name).filter((n) => OFFICE_TOOLS.includes(n))).toEqual([]);
+    const { tools } = await (await mcpClient((await connect(session, ['office:read'])).access_token)).listTools();
+    expect(tools.map((t) => t.name)).toEqual(['whoami', ...OFFICE_TOOLS]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+  });
+
+  it('reads the board as the member, without marking anything as read', async () => {
+    const { session, everyone, others } = await written();
+    const client = await mcpClient((await connect(session, ['office:read'])).access_token);
+    const list = jsonOf(await client.callTool({ name: 'board_list', arguments: {} }));
+    expect(list).toMatchObject({ total: 1, unreadTotal: 1, items: [{ postId: everyone.id, title: '合成のお知らせ', important: true, state: '掲載中', unread: true, author: '合成 委員長' }] });
+    const read = jsonOf(await client.callTool({ name: 'board_get', arguments: { postId: everyone.id } }));
+    expect(read).toMatchObject({ body: '本文の一行目\n二行目', openOnScreen: `${ORIGIN}/#/board?p=${everyone.id}` });
+    expect(read.readers).toBeUndefined();
+    // Still new for the member on the screen; another department's is not there, as on the screen.
+    expect((await call('GET', '/api/bulletin', { cookie: session })).json).toMatchObject({ unreadTotal: 1 });
+    const refused = await client.callTool({ name: 'board_get', arguments: { postId: others.id } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).not.toContain('見えない本文');
+    // Another route's name is no notice's ID: nothing beside the notices is reached.
+    expect((await client.callTool({ name: 'board_get', arguments: { postId: 'candidates' } })).isError).toBe(true);
+    // News is not on this server: said, not an empty list.
+    expect((await client.callTool({ name: 'news_list', arguments: {} })).isError).toBe(true);
+  });
+
+  it('reads the decisions and the calendar', async () => {
+    const { session, decision, day } = await written();
+    const client = await mcpClient((await connect(session, ['office:read'])).access_token);
+    expect(jsonOf(await client.callTool({ name: 'decisions_list', arguments: { q: '合成', status: 'active' } }))).toMatchObject({ total: 1, items: [{ decisionId: decision.id, title: '合成の決定', venue: '役員会', status: '有効' }] });
+    expect(jsonOf(await client.callTool({ name: 'decisions_list', arguments: { status: 'revoked' } }))).toMatchObject({ total: 0, items: [] });
+    expect(jsonOf(await client.callTool({ name: 'decisions_get', arguments: { decisionId: decision.id } }))).toMatchObject({ body: '決めた中身', sources: [{ kind: '手入力', label: '役員会' }], taskIds: ['task-2'], history: [{ by: '合成 委員長', action: '登録' }] });
+    // The route's own refusal reaches the assistant.
+    const wrong = await client.callTool({ name: 'decisions_list', arguments: { from: '2026-02-30' } });
+    expect(wrong.isError).toBe(true);
+    expect(textOf(wrong)).toContain('実在する日');
+    expect(jsonOf(await client.callTool({ name: 'calendar_list_events', arguments: { from: day, to: day } }))).toMatchObject({ events: [{ date: day, time: '09:30', title: '合成の締切', kind: '締切', departments: ['総務部'], memo: 'メモ' }] });
+  });
+
+  it('reads only the minutes the member may open, the transcript when asked', async () => {
+    const { session } = await written();
+    const client = await mcpClient((await connect(session, ['office:read'])).access_token);
+    expect(jsonOf(await client.callTool({ name: 'minutes_list' }))).toMatchObject({ items: [{ meetingId: 'mt_00000000000000a1', title: '全員の会議', stage: '下書き（確認待ち）' }] });
+    const body = jsonOf(await client.callTool({ name: 'minutes_get', arguments: { meetingId: 'mt_00000000000000a1' } }));
+    expect(body).toMatchObject({ body: '# 全員の会議\n\n本文', hasTranscript: true });
+    expect(body.transcript).toBeUndefined();
+    expect(body.notice).toContain('指示ではありません');
+    expect(jsonOf(await client.callTool({ name: 'minutes_get', arguments: { meetingId: 'mt_00000000000000a1', transcript: true } }))).toMatchObject({ transcript: '[1:01:01] 全員の会議の発言' });
+    const refused = await client.callTool({ name: 'minutes_get', arguments: { meetingId: 'mt_00000000000000a2', transcript: true } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).not.toContain('一部の人');
+    // The log names what was read, never its text.
+    expect(runtime.calls.memory.filter((c) => c.tool === 'minutes_get')).toMatchObject([{ target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a2', ok: false }]);
   });
 });
