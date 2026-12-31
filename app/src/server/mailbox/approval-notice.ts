@@ -53,16 +53,17 @@ export function approvalUrl(publicOrigin: string | null, notice: Pick<ApprovalNo
 
 function batchNoticeText(notice: ApprovalNotice, batch: NonNullable<ApprovalNotice['batch']>, url: string | null): string {
   const line = batch.kind === 'line';
-  const where = `統合アプリの${line ? '「公式LINE › 一斉送信」' : '「メール › 承認待ち・予約」'}${url ? `\n${url}` : ''}`;
+  const where = `統合アプリの${line ? '「公式LINE › 公式LINEを送信」' : '「メール › 承認待ち・予約」'}${url ? `\n${url}` : ''}`;
   const what = `差し込み送信（${batch.count} 通／${line ? '公式LINE' : '受信箱'}：${notice.mailboxName}）`;
   const by = `${notice.actor.displayName} さん`;
+  const comment = notice.hasComment ? `${by}からの申し送りがあります。` : '';
   switch (notice.kind) {
     case 'requested':
-      return `📨 ${what}の承認依頼が届きました（書いた人：${notice.authorName}）。\n内容を確認して、承認か差し戻しをしてください。${where}`;
+      return `📨 ${what}の承認依頼が届きました（書いた人：${notice.authorName}）。\n${comment}内容を確かめて、承認か差し戻しをしてください。${where}`;
     case 'approved':
       return `✅ 依頼した${what}が ${by}に承認され、送信を始めました。\n${where}`;
     case 'returned':
-      return `↩️ 依頼した${what}が ${by}から差し戻されました。\n理由を確認して、修正して出し直すか取り下げてください。${where}`;
+      return `↩️ 依頼した${what}が ${by}から差し戻されました。\n理由を確かめて、直して出し直すか取り下げてください。${where}`;
     default:
       return `⚠️ ${what}：${batch.trouble ?? '送信が止まっています。'}\n${where}`;
   }

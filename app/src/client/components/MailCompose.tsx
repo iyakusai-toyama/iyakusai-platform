@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { mergedColumns, mergeText, type BatchDetail, type MailBatchRequest } from '../../shared/connect';
 import { MAIL_LIMITS } from '../../shared/mailDraft';
 import type { BotReplyRequest } from '../../shared/mailHandoff';
 import {
@@ -19,6 +20,7 @@ import {
 import { isDueDate, japaneseDay, jstDay, replyDueSentence } from '../../shared/mailDue';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
 import { screenMail, type ScreenFinding } from '../../shared/mailScreen';
+import { recipientText } from '../../shared/contacts';
 import { appendRecipients, removeRecipients } from '../../shared/recipientLabels';
 import { apiForm, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -27,6 +29,11 @@ import { MailDraftAsk } from './MailDraftAsk';
 import { MailReview } from './MailReview';
 import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
+import { n } from './connect/count';
+import { MailSheetPicker } from './connect/MailSheetPicker';
+import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
+import { leftRows, mergeRows, rowsFindings, sentOf, type MergeRow } from './connect/mergeRows';
+import { useSheetPick, type PickedTable } from './connect/SheetPicker';
 import { RecipientInput } from './RecipientInput';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
@@ -38,6 +45,9 @@ import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from '
 // asks a reviewer instead of sending ("承認を依頼する"); a returned mail opens here again with its files (`resubmit`).
 // A time to send it at (2026-12-31): the mail is kept until then; for mail that needs an approval it is a wish, which the
 // reviewer sees and may change. A scheduled mail that was cancelled opens here again as a returned one does.
+// 差し込み送信 (2026-12-31, connect/): with the rows of a table in place of the 宛先, one mail goes to each row with the
+// row's cells in the subject and the text. The same form writes it, every mail can be looked at before it is sent, and
+// the server sends them one after another.
 // The Bot's mail draft is asked for here (2026-12-03; before, on the Bot tab): MailDraftAsk, above the form.
 
 function fmtSize(bytes: number): string {
@@ -69,6 +79,8 @@ export interface ComposeResubmit {
   attachments: { idx: number; filename: string; size: number }[];
   /** Scheduled mail that needs no approval: it is scheduled again or sent, not asked for (2026-12-31). */
   direct: boolean;
+  /** A returned 差し込み送信: its rows, as they were asked for. */
+  table?: PickedTable;
 }
 
 /** What the form is called for a mail that is back with its author: returned, or its scheduled send was cancelled or failed. */
@@ -87,6 +99,19 @@ export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDra
   };
 }
 
+/** The form of a 差し込み送信 that is back with its author. Its columns are those its texts used; reading the sheet again brings the others. */
+export function resubmitBatchDraft(detail: BatchDetail): ReturnType<typeof resubmitDraft> {
+  const people = (detail.form?.rows ?? []).map((r) => ({ line: r.line, title: r.title, cells: r.cells, addresses: r.to.flatMap((v) => parseRecipient(v) ?? []).map((a) => ({ name: a.name ?? '', address: a.address })) }));
+  return {
+    initial: { mailboxId: detail.from.id, to: '', cc: detail.cc.join(', '), bcc: detail.bcc.join(', '), subject: detail.subject, body: detail.body, replyToReceiptId: null, replyTo: detail.replyTo ?? '' },
+    resubmit: { id: detail.id, version: detail.version, note: detail.note, returnComment: detail.returnComment, attachments: detail.attachments, direct: false, table: { source: detail.source, columns: detail.columns, people, skipped: detail.skipped } },
+    mode: 'new',
+    replyDue: detail.replyDue ?? '',
+    markDone: false,
+    sendAt: '',
+  };
+}
+
 /** The line shown after an approval was asked for. */
 export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。';
 
@@ -96,6 +121,12 @@ export const MOCK_SUBMITTED_NOTE = '承認を依頼しました。校閲者が�
 
 /** The line shown after a send was scheduled (2026-12-31). */
 export const scheduledNoteText = (sendAt: string, mock = false) => `送信を予約しました。${sendAtLabel(sendAt)} に${mock ? '模擬送信します（相手には届きません）' : '送信します'}。`;
+
+/** The line shown after a 差し込み送信 was made: it goes out by itself from now on, or waits for its approval. */
+export const batchNoteText = (detail: BatchDetail, mock = false) =>
+  detail.state === 'pending'
+    ? `承認を依頼しました。校閲者が承認すると、${n(detail.count)} 通を 1 通ずつ${mock ? '模擬送信します（相手には届きません）' : '送信します'}。`
+    : `${n(detail.count)} 通の${mock ? '模擬送信' : '送信'}を始めました。画面を閉じても続きます。`;
 
 /** The line shown after a request was made or a returned mail went out again: what it is now. */
 export function submittedNoteText(detail: MailApprovalDetail, mock = false): string {
@@ -126,6 +157,8 @@ export interface ComposeSnapshot {
   markDone: boolean;
   /** The time to send it at, as typed (Japan time); empty: at once (2026-12-31). */
   sendAt: string;
+  /** 差し込み送信: where its rows are from and how many (the rows are not kept); null: an ordinary mail. */
+  table: { source: string; rows: number } | null;
 }
 
 export function MailCompose({
@@ -135,6 +168,7 @@ export function MailCompose({
   onSent,
   onScheduled,
   onSubmitted,
+  onBatch,
   onCancel,
   resubmit,
   initialReplyDue = '',
@@ -157,6 +191,8 @@ export function MailCompose({
   onScheduled?: (result: MailScheduledResponse) => void;
   /** An approval was asked for (the From mailbox needs one for this person). */
   onSubmitted?: (detail: MailApprovalDetail) => void;
+  /** A 差し込み送信 was made: it goes out from now on, or waits for its approval. Absent: not offered here. */
+  onBatch?: (detail: BatchDetail) => void;
   onCancel: () => void;
   /** A returned request, changed and asked again. */
   resubmit?: ComposeResubmit;
@@ -204,6 +240,15 @@ export function MailCompose({
   const sendAtField = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
   const [locked, setLocked] = useState(false);
+  // 差し込み送信 (2026-12-31): the rows in place of the 宛先, what the person decided for single rows, and the one shown.
+  const [table, setTable] = useState<PickedTable | null>(resubmit?.table ?? null);
+  const [rowChoice, setRowChoice] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [rowAt, setRowAt] = useState(0);
+  const sheetPick = useSheetPick(options.connect?.sheetAccount ?? null);
+  const subjectInput = useRef<HTMLInputElement>(null);
+  /** Where a pressed column goes: the field the cursor was in last. */
+  const lastField = useRef<'subject' | 'body'>('body');
+  const tableLine = useRef<HTMLDivElement>(null);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
   // something (a reply to all brings CC), so the form does not show eight fields at once.
   const [more, setMore] = useState(() => !!(initial.cc.trim() || initial.bcc.trim() || (initial.replyTo ?? '').trim()));
@@ -218,12 +263,13 @@ export function MailCompose({
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
   useEffect(() => {
-    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone, sendAt });
-  }, [draft, replyDue, dueSentence, note, files, markDone, sendAt, onSnapshot]);
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone, sendAt, table: table && { source: table.source, rows: table.people.length } });
+  }, [draft, replyDue, dueSentence, note, files, markDone, sendAt, table, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
-  const needsApproval = (!!resubmit && !resubmit.direct) || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
+  // (A returned 差し込み送信 goes by the mailbox's rule of now, as the server decides it.)
+  const needsApproval = (!!resubmit && !resubmit.direct && !resubmit.table) || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
   // The demo's sending (2026-12-16): nothing goes out, and every line about sending says 模擬送信.
   const mock = options.mock === true;
   const verb = mock ? '模擬送信' : '送信';
@@ -236,7 +282,7 @@ export function MailCompose({
   // Checks before sending (fixed rules): shown with what will be sent.
   // A reply to mail a group passed on that goes back to the group itself (2026-11-27).
   const backToGroup = !!preview && !!initial.viaGroupAddress && parsed(preview.to).some((a) => a.address.toLowerCase() === initial.viaGroupAddress);
-  const findings: ScreenFinding[] = preview
+  const findings: ScreenFinding[] = preview && !table
     ? [
         ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループのため、相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
         ...screenMail({
@@ -252,11 +298,39 @@ export function MailCompose({
         }),
       ]
     : [];
-  const warnings = findings.filter((f) => f.level === 'warning').length;
+  // 差し込み送信: every row's mail as it will be sent, and the same checks on each of them (once, not at every tick).
+  const mergeRowList = useMemo<MergeRow[]>(() => (table?.people ?? []).map((r) => ({ key: String(r.line), line: r.line, title: r.title, to: r.addresses.map((a) => recipientText(a.name, a.address)).join('、'), cells: r.cells })), [table]);
+  const addressesOfRow = useMemo(() => new Map((table?.people ?? []).map((r) => [String(r.line), r.addresses])), [table]);
+  const merged = useMemo(() => {
+    if (!table || !preview) return [];
+    const others = preview.cc.length + preview.bcc.length;
+    return mergeRows(mergeRowList, table.columns, { subject: draft.subject, body: preview.body }, rowChoice, (row, subject, body) => {
+      if (!subject.trim()) return '件名が空になります';
+      if (subject.length > MAIL_SUBJECT_MAX) return `件名が ${n(MAIL_SUBJECT_MAX)} 文字を超えます`;
+      if (body.length > MAIL_BODY_MAX) return `本文が ${n(MAIL_BODY_MAX)} 文字を超えます`;
+      return (addressesOfRow.get(row.key)?.length ?? 0) + others > options.maxRecipients ? `宛先・CC・BCC が合わせて ${options.maxRecipients} 件を超えます` : null;
+    });
+  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, rowChoice, options.maxRecipients]);
+  const mergedCount = sentOf(merged);
+  const rowChecks = useMemo(() => {
+    const out = new Map<string, ScreenFinding[]>();
+    if (!table || !preview) return out;
+    const cc = preview.cc.flatMap((v) => parseRecipient(v) ?? []);
+    const replyTo = preview.replyTo ? parseRecipient(preview.replyTo) : null;
+    const signatures = signatureTexts(options, draft.mailboxId);
+    for (const r of mergeRowList) {
+      const subject = mergeText(draft.subject, table.columns, r.cells, true).text;
+      const body = mergeText(preview.body, table.columns, r.cells).text;
+      out.set(r.key, screenMail({ subject, body, to: addressesOfRow.get(r.key) ?? [], cc, replyTo, fromAddress: from?.address ?? '', fromName: options.fromName, attachments: fileCount, signatures }));
+    }
+    return out;
+  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, from?.address, fileCount]);
+  const mergedFindings = rowsFindings(merged.filter((r) => r.send), (r) => rowChecks.get(r.key) ?? []);
+  const warnings = (table ? mergedFindings : findings).filter((f) => f.level === 'warning').length;
   // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
   const choices = signatureChoices(options, draft.mailboxId);
   const inBody = choices.length > 1 ? currentSignature(options, draft.mailboxId, draft.body) : null;
-  const toNames = parsed(splitRecipients(draft.to)).map((a) => a.name ?? '（名前なし）');
+  const toNames = table ? [] : parsed(splitRecipients(draft.to)).map((a) => a.name ?? '（名前なし）');
 
   function edit<K extends keyof ComposeDraft>(key: K, value: ComposeDraft[K]) {
     setDraft((d) => ({ ...d, [key]: value }));
@@ -271,6 +345,41 @@ export function MailCompose({
     setDraft((d) => ({ ...d, [key]: change(d[key]) }));
     setPreview(null);
     setConfirmed(false);
+  }
+
+  /** From now on one mail goes to each of these rows (差し込み送信), or to these rows instead of the ones before. */
+  function mergeTo(next: PickedTable) {
+    setTable(next);
+    setRowChoice(new Map());
+    setRowAt(0);
+    setPreview(null);
+    setConfirmed(false);
+    setErrors((e) => ({ ...e, to: undefined, sendAt: undefined }));
+    // What the mail goes to now is said where the 宛先 was, above the sheet.
+    requestAnimationFrame(() => tableLine.current?.focus());
+  }
+
+  function stopMerging() {
+    setTable(null);
+    setRowChoice(new Map());
+    setPreview(null);
+    setConfirmed(false);
+    requestAnimationFrame(() => document.getElementById(`${p}-to`)?.focus());
+  }
+
+  /** {列名} into the subject or the text, where the cursor was. */
+  function insertColumn(name: string) {
+    const key = lastField.current;
+    const el = key === 'subject' ? subjectInput.current : bodyInput.current;
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    const written = `{${name}}`;
+    edit(key, el.value.slice(0, start) + written + el.value.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + written.length, start + written.length);
+    });
   }
 
   /** A Bot draft into 本文 (with the signature in the form, and the quote of a reply) and, for new mail, 件名. */
@@ -349,10 +458,11 @@ export function MailCompose({
       if (bad.length > 0) next[field] = `${label}の「${bad[0]!.slice(0, 60)}」はメールアドレスとして読めません。「名前 <アドレス>」かアドレスだけで書き、複数はカンマか改行で区切ります。`;
       return values;
     };
-    const to = read('to', '宛先');
+    // 差し込み送信: the rows are whom it goes to; what was typed in 宛先 before is not used.
+    const to = table ? [] : read('to', '宛先');
     const cc = read('cc', 'CC');
     const bcc = read('bcc', 'BCC');
-    if (to.length === 0 && !next.to) next.to = '宛先を入力してください。';
+    if (!table && to.length === 0 && !next.to) next.to = '宛先を入力してください。';
     const replyText = (draft.replyTo ?? '').trim();
     let replyTo: string | null = null;
     if (replyText) {
@@ -363,7 +473,7 @@ export function MailCompose({
       // From itself needs no Reply-To.
       else if (one.address.toLowerCase() !== (from?.address ?? '').toLowerCase()) replyTo = typed[0]!;
     }
-    if (to.length + cc.length + bcc.length > options.maxRecipients) next.to = `宛先・CC・BCC は合わせて ${options.maxRecipients} 件までです。`;
+    if (!table && to.length + cc.length + bcc.length > options.maxRecipients) next.to = `宛先・CC・BCC は合わせて ${options.maxRecipients} 件までです。`;
     if (!draft.subject.trim()) next.subject = '件名を入力してください。';
     else if (draft.subject.length > MAIL_SUBJECT_MAX) next.subject = `件名は ${MAIL_SUBJECT_MAX} 文字以内にしてください。`;
     if (fileCount > MAIL_ATTACHMENTS_MAX) next.attachments = `添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個までです。`;
@@ -373,11 +483,54 @@ export function MailCompose({
     else if (due && due < today) next.replyDue = '回答期限は今日以降の日付にしてください。';
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
+    if (table) {
+      const unknown = (text: string) => mergeText(text, table.columns, []).unknown;
+      const say = (names: string[]) => `${names.join('、')} という列は、読み込んだ表にありません。列の名前を直してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
+      const inSubject = unknown(draft.subject);
+      const inBody = unknown(body);
+      if (inSubject.length > 0 && !next.subject) next.subject = say(inSubject);
+      if (inBody.length > 0 && !next.body) next.body = say(inBody);
+    }
     if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
-    const timeProblem = isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
+    const timeProblem = table ? null : isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
     if (timeProblem) next.sendAt = `${timeProblem}${needsApproval ? '決めないときは、日時を消してください。' : 'すぐ送信するときは、日時を消してください。'}`;
     setErrors(next);
-    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: sendAt ? sendAtFromLocal(sendAt) : null } : null;
+    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: sendAt && !table ? sendAtFromLocal(sendAt) : null } : null;
+  }
+
+  /** The whole 差し込み送信 as one request: only the columns the texts use go with it. */
+  async function sendBatch(rows: PickedTable, checked: Checked, mailboxId: string) {
+    const used = mergedColumns([draft.subject, checked.body], rows.columns);
+    const request: MailBatchRequest = {
+      clientToken: token.current,
+      mailboxId,
+      source: rows.source,
+      columns: used.map((i) => rows.columns[i]!),
+      rows: merged.filter((r) => r.send).map((r) => ({ line: r.line, title: r.title, to: (addressesOfRow.get(r.key) ?? []).map((a) => recipientText(a.name, a.address)), cells: used.map((i) => r.cells[i] ?? '') })),
+      skipped: [...rows.skipped, ...leftRows(merged)].sort((a, b) => a.line - b.line),
+      subject: draft.subject,
+      body: checked.body,
+      cc: checked.cc,
+      bcc: checked.bcc,
+      replyTo: checked.replyTo,
+      replyDue: checked.replyDue,
+      note: needsApproval ? note.trim() : '',
+      ...(resubmit?.table ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx) } : {}),
+    };
+    const form = new FormData();
+    form.append('message', JSON.stringify(request));
+    for (const f of files) form.append('attachments', f, f.name);
+    try {
+      onBatch?.(await apiForm<BatchDetail>(resubmit?.table ? `/api/connect/batches/${resubmit.id}/mail` : '/api/connect/batches/mail', form, resubmit?.table ? 'PUT' : 'POST'));
+    } catch (err) {
+      const failure = toFailure(err);
+      if ((failure.body?.details as { field?: string } | undefined)?.field) setPreview(null);
+      const unsure = failure.status === 0 || failure.status >= 500;
+      setMessage({ kind: 'error', text: unsure ? `${failure.message} ${needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確認できます（二重には出ません）。' : '始まったかどうかは、もう一度押すと確認できます（二重には送信されません）。'}` : failure.message });
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   }
 
   async function send() {
@@ -399,6 +552,10 @@ export function MailCompose({
       replyDue: preview.replyDue,
       ...(preview.sendAt ? { sendAt: preview.sendAt } : {}),
     };
+    if (table) {
+      await sendBatch(table, preview, from.mailboxId);
+      return;
+    }
     const form = new FormData();
     const asked: MailApprovalSubmitRequest = { ...body, note: note.trim(), ...(resubmit ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx) } : {}) };
     form.append('message', JSON.stringify(needsApproval || resubmit ? asked : body));
@@ -514,14 +671,41 @@ export function MailCompose({
               {initial.notice}
             </p>
           )}
-          <label htmlFor={`${p}-to`}>宛先</label>
-          <RecipientInput id={`${p}-to`} rows={1} value={draft.to} onValueChange={(v) => edit('to', v)} {...field('to')} data-testid="compose-to" />
-          {errorOf('to')}
+          {table ? (
+            <>
+              <span className="compose-label">宛先</span>
+              <div className="merge-to" ref={tableLine} tabIndex={-1} data-testid="merge-table">
+                <p>
+                  <strong>
+                    「{table.source}」の {n(table.people.length)} 行に、1 通ずつ{verb}します
+                  </strong>
+                  （差し込み送信）
+                </p>
+                {draft.to.trim() !== '' && <p className="field-hint">入力してあった宛先には{verb}しません。差し込み送信をやめると元に戻ります。</p>}
+                {!resubmit && (
+                  <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
+                    差し込み送信をやめる
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <label htmlFor={`${p}-to`}>宛先</label>
+              <RecipientInput id={`${p}-to`} rows={1} value={draft.to} onValueChange={(v) => edit('to', v)} {...field('to')} data-testid="compose-to" />
+              {errorOf('to')}
+            </>
+          )}
           {more ? (
             <>
               <label htmlFor={`${p}-cc`}>CC</label>
               <RecipientInput ref={ccInput} id={`${p}-cc`} rows={1} value={draft.cc} onValueChange={(v) => edit('cc', v)} {...field('cc')} data-testid="compose-cc" />
               {errorOf('cc')}
+              {table && (draft.cc.trim() !== '' || draft.bcc.trim() !== '') && (
+                <p className="field-hint caution" data-testid="merge-cc-hint">
+                  CC と BCC のアドレスには、1 通ごとに届きます（合わせて {n(table.people.length)} 通）。
+                </p>
+              )}
               <label htmlFor={`${p}-bcc`}>BCC</label>
               <RecipientInput id={`${p}-bcc`} rows={1} value={draft.bcc} onValueChange={(v) => edit('bcc', v)} aria-describedby={`${p}-bcc-hint`} {...field('bcc')} data-testid="compose-bcc" />
               {errorOf('bcc')}
@@ -570,22 +754,44 @@ export function MailCompose({
               ＋ CC・BCC・返信先
             </button>
           )}
-          <MailLabelPicker
-            idPrefix={p}
-            to={draft.to}
-            cc={draft.cc}
-            bcc={draft.bcc}
-            fromAddress={from?.address ?? ''}
-            maxRecipients={options.maxRecipients}
-            onAppend={(key, people) => {
-              editWith(key, (text) => appendRecipients(text, people));
-              if (key !== 'to') setMore(true);
-            }}
-            onRemove={(key, addresses) => editWith(key, (text) => removeRecipients(text, addresses))}
-            disabled={busy}
-            // The demo's sending has no labels of received mail to pick from (its inbox is the synthetic one): contacts only.
-            mailLabels={!mock}
-          />
+          {!table && (
+            <MailLabelPicker
+              idPrefix={p}
+              to={draft.to}
+              cc={draft.cc}
+              bcc={draft.bcc}
+              fromAddress={from?.address ?? ''}
+              maxRecipients={options.maxRecipients}
+              onAppend={(key, people) => {
+                editWith(key, (text) => appendRecipients(text, people));
+                if (key !== 'to') setMore(true);
+              }}
+              onRemove={(key, addresses) => editWith(key, (text) => removeRecipients(text, addresses))}
+              disabled={busy}
+              // The demo's sending has no labels of received mail to pick from (its inbox is the synthetic one): contacts only.
+              mailLabels={!mock}
+            />
+          )}
+          {options.connect && (
+            <MailSheetPicker
+              view={options.connect}
+              pick={sheetPick}
+              to={draft.to}
+              cc={draft.cc}
+              bcc={draft.bcc}
+              fromAddress={from?.address ?? ''}
+              maxRecipients={options.maxRecipients}
+              onAppend={(key, people) => {
+                editWith(key, (text) => appendRecipients(text, people));
+                if (key !== 'to') setMore(true);
+              }}
+              onRemove={(key, addresses) => editWith(key, (text) => removeRecipients(text, addresses))}
+              // A reply answers one message; a returned mail to fixed recipients stays one.
+              onMerge={onBatch && !draft.replyToReceiptId && (!resubmit || resubmit.table) ? mergeTo : null}
+              merging={!!table}
+              disabled={busy}
+            />
+          )}
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
               <span>{draft.replyToReceiptId ? '本文に Bot の草案を挿入しました。' : '件名と本文に Bot の草案を挿入しました。'}【 】の箇所を埋め、宛先・日時・金額などを確認してから送信してください。</span>
@@ -595,8 +801,21 @@ export function MailCompose({
             </p>
           )}
           <label htmlFor={`${p}-subject`}>件名</label>
-          <input id={`${p}-subject`} type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
+          <input
+            id={`${p}-subject`}
+            ref={subjectInput}
+            type="text"
+            value={draft.subject}
+            maxLength={MAIL_SUBJECT_MAX}
+            onChange={(e) => edit('subject', e.target.value)}
+            onFocus={() => {
+              lastField.current = 'subject';
+            }}
+            {...field('subject')}
+            data-testid="compose-subject"
+          />
           {errorOf('subject')}
+          {table && <MergeColumns columns={table.columns} where="件名か本文" onInsert={insertColumn} disabled={busy} />}
           {choices.length > 1 ? (
             <div className="compose-body-head">
               <label htmlFor={`${p}-body`}>本文</label>
@@ -619,7 +838,7 @@ export function MailCompose({
           ) : (
             <label htmlFor={`${p}-body`}>本文</label>
           )}
-          <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
+          <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} onFocus={() => (lastField.current = 'body')} {...field('body')} data-testid="compose-body" />
           {errorOf('body')}
           <div className="compose-files">
             <span className="compose-files-label">添付ファイル</span>
@@ -711,21 +930,27 @@ export function MailCompose({
               </p>
             </>
           )}
-          <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
-          <SendTimeInput
-            id={`${p}-send-at`}
-            value={sendAt}
-            onChange={(value) => {
-              setSendAt(value);
-              setErrors((e) => ({ ...e, sendAt: undefined }));
-            }}
-            error={errors.sendAt}
-            hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
-            clearable
-            disabled={busy}
-            inputRef={sendAtField}
-            testId="compose-send-at"
-          />
+          {table ? (
+            <p className="field-hint">差し込み送信では、送信する日時を指定できません。{needsApproval ? '承認されると' : '次の画面で確かめて送信すると'}、すぐに始まります。</p>
+          ) : (
+            <>
+              <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
+              <SendTimeInput
+                id={`${p}-send-at`}
+                value={sendAt}
+                onChange={(value) => {
+                  setSendAt(value);
+                  setErrors((e) => ({ ...e, sendAt: undefined }));
+                }}
+                error={errors.sendAt}
+                hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
+                clearable
+                disabled={busy}
+                inputRef={sendAtField}
+                testId="compose-send-at"
+              />
+            </>
+          )}
           <div className="actions">
             <button type="submit" data-testid="compose-check">
               {needsApproval ? '依頼内容を確認' : '送信内容を確認'}
@@ -752,11 +977,20 @@ export function MailCompose({
               </>
             )}
             <dt>宛先</dt>
-            <dd data-testid="preview-to">{preview.to.join('、')}</dd>
+            {table ? (
+              <dd data-testid="preview-table">
+                「{table.source}」の {n(mergedCount)} 行に 1 通ずつ（合わせて {n(mergedCount)} 通）
+              </dd>
+            ) : (
+              <dd data-testid="preview-to">{preview.to.join('、')}</dd>
+            )}
             {preview.cc.length > 0 && (
               <>
                 <dt>CC</dt>
-                <dd>{preview.cc.join('、')}</dd>
+                <dd>
+                  {preview.cc.join('、')}
+                  {table && <span className="hint">（1 通ごとに届きます）</span>}
+                </dd>
               </>
             )}
             {(preview.bcc.length > 0 || options.bcc) && (
@@ -766,11 +1000,16 @@ export function MailCompose({
                   {preview.bcc.join('、')}
                   {preview.bcc.length > 0 && options.bcc ? '、' : ''}
                   {options.bcc && <span className="hint">{options.bcc}（記録用・自動）</span>}
+                  {table && preview.bcc.length > 0 && <span className="hint">（1 通ごとに届きます）</span>}
                 </dd>
               </>
             )}
-            <dt>件名</dt>
-            <dd data-testid="preview-subject">{draft.subject}</dd>
+            {!table && (
+              <>
+                <dt>件名</dt>
+                <dd data-testid="preview-subject">{draft.subject}</dd>
+              </>
+            )}
             {fileCount > 0 && (
               <>
                 <dt>添付</dt>
@@ -781,7 +1020,7 @@ export function MailCompose({
               <>
                 <dt>回答期限</dt>
                 <dd data-testid="preview-reply-due">
-                  {japaneseDay(preview.replyDue, today)}まで <span className="hint">（送信したあと、このスレッドは「返事待ち」になります）</span>
+                  {japaneseDay(preview.replyDue, today)}まで <span className="hint">（送信したあと、{table ? 'それぞれのスレッド' : 'このスレッド'}は「返事待ち」になります）</span>
                 </dd>
               </>
             )}
@@ -797,39 +1036,61 @@ export function MailCompose({
               この受信箱では回答期限を付けられないため、期限は付きません。
             </p>
           )}
-          <pre className="mail-text compose-preview-body" data-testid="preview-body">
-            {preview.body}
-          </pre>
+          {table ? (
+            <MergePreview
+              rows={merged}
+              onSend={(key, on) => {
+                setRowChoice((c) => new Map(c).set(key, on));
+                setConfirmed(false);
+              }}
+              at={rowAt}
+              onAt={setRowAt}
+              unit="通"
+              busy={busy}
+            />
+          ) : (
+            <pre className="mail-text compose-preview-body" data-testid="preview-body">
+              {preview.body}
+            </pre>
+          )}
           {draft.replyToReceiptId && markDone && <p className="hint">送信したあと、このスレッドを「完了」にします。</p>}
           {needsApproval && note.trim() && (
             <p className="hint approval-note" data-testid="preview-note">
               校閲者への申し送り：{note.trim()}
             </p>
           )}
-          <section className="compose-screen" aria-labelledby={`${p}-screen-title`} data-testid="compose-screen">
-            <h5 id={`${p}-screen-title`}>送信前のチェック</h5>
-            {findings.length === 0 ? (
-              <p className="status ok">署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。</p>
-            ) : (
-              <ul>
-                {findings.map((f) => (
-                  <li key={f.text} className={`screen-${f.level}`}>
-                    <strong>{f.level === 'warning' ? '注意' : '参考'}</strong> {f.text}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          {table ? (
+            <MergeChecks findings={mergedFindings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" onShow={(key) => setRowAt(merged.findIndex((r) => r.key === key))} testId="compose-screen" />
+          ) : (
+            <section className="compose-screen" aria-labelledby={`${p}-screen-title`} data-testid="compose-screen">
+              <h5 id={`${p}-screen-title`}>送信前のチェック</h5>
+              {findings.length === 0 ? (
+                <p className="status ok">署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。</p>
+              ) : (
+                <ul>
+                  {findings.map((f) => (
+                    <li key={f.text} className={`screen-${f.level}`}>
+                      <strong>{f.level === 'warning' ? '注意' : '参考'}</strong> {f.text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <label className="confirm-check">
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked || (!!table && mergedCount === 0)} data-testid="compose-confirm" />
             {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
-            {needsApproval
+            {table
+              ? needsApproval
+                ? `この内容の ${n(mergedCount)} 通で、承認を依頼します（校閲者が承認すると、1 通ずつ${verb}されます）`
+                : `この内容の ${n(mergedCount)} 通を、1 通ずつ${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
+              : needsApproval
               ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : ''}${verb}されます）`
               : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
           </label>
           <div className="actions">
-            <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
-              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
+            <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked || (!!table && mergedCount === 0)} data-testid="compose-send">
+              {table && !needsApproval ? (busy ? '送信を始めています…' : `${n(mergedCount)} 通を${verb}する`) : needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る

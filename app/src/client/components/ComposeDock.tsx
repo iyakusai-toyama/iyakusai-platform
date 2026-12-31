@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ReceiptView, ThreadDetailResponse } from '../../shared/api';
+import type { BatchDetail } from '../../shared/connect';
 import type { MailApprovalDetail, MailScheduledResponse, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
 import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
-import { MailCompose, MOCK_SENT_NOTE, newDraft, replyDraft, resubmitDraft, resubmitTitle, scheduledNoteText, sentNoteText, submittedNoteText, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
+import { batchNoteText, MailCompose, MOCK_SENT_NOTE, newDraft, replyDraft, resubmitBatchDraft, resubmitDraft, resubmitTitle, scheduledNoteText, sentNoteText, submittedNoteText, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 import { signatureTexts, withoutSignature } from './mailDrafts';
 
@@ -41,6 +42,8 @@ export interface ComposeDockControl {
   /** A reply to one message; askBot: from 「Bot に返信の草案を頼む」 (the draft form opens at 要件). */
   openReply: (o: { receipt: ReceiptView; mode: 'reply' | 'replyAll'; askBot?: boolean }) => void;
   openResubmit: (detail: MailApprovalDetail) => void;
+  /** A returned 差し込み送信 (2026-12-31): the form opens with its rows. */
+  openBatchResubmit: (detail: BatchDetail) => void;
   openDraft: (id: string) => void;
   /** A draft deleted from the drafts list: the window closes if it holds it. */
   forgetDraft: (id: string) => void;
@@ -74,6 +77,8 @@ interface Session {
   sendAt?: string;
   /** The files attached when the draft was saved (not kept): said so they can be attached again. */
   savedFiles: { filename: string; size: number }[];
+  /** The table a 差し込み送信 was written for when the draft was saved (its rows are not kept): said so it can be read again. */
+  savedTable?: { source: string; rows: number };
   /** Kept as a draft even before it is changed (元に戻す after 破棄); otherwise an untouched window keeps nothing. */
   keepAsIs?: boolean;
   mode: ComposeMode;
@@ -95,11 +100,17 @@ interface Notice {
 /** Saved a moment after the last change (and at once when the window is closed or another mail opens). */
 const SAVE_AFTER_MS = 1500;
 const NOTICE_MS = 12_000;
+/** Said when a mail is kept as a draft, about what a draft does not keep. */
+const notKept = (snap: ComposeSnapshot | null) => `${snap && snap.files.length > 0 ? '添付ファイルは下書きに残りません。' : ''}${snap?.table ? '読み込んだシートの行は下書きに残りません。' : ''}`;
 const newToken = () => crypto.randomUUID().replace(/-/g, '');
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
+/** The table of the mail, or the one its draft was saved with until it is read again or a recipient is typed. */
+const tableOf = (snap: ComposeSnapshot, s: Session) => snap.table ?? (snap.draft.to.trim() === '' ? (s.savedTable ?? null) : null);
+
 function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftContent {
+  const table = tableOf(snap, s);
   return {
     mailboxId: snap.draft.mailboxId,
     to: snap.draft.to,
@@ -115,6 +126,7 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
     attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
+    ...(table ? { table } : {}),
     ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode, markDone: snap.markDone } } : {}),
   };
 }
@@ -149,6 +161,7 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     dueSentence: c.dueSentence,
     note: c.note,
     ...(c.sendAt ? { sendAt: c.sendAt } : {}),
+    ...(c.table ? { savedTable: c.table } : {}),
     savedFiles: c.attachments,
     mode: c.reply?.mode ?? 'new',
     reply: c.reply ? { receiptId: c.reply.receiptId, threadId: c.reply.threadId, mode: c.reply.mode, request: answered ? botReplyRequest(answered) : null } : null,
@@ -210,7 +223,7 @@ function isEmpty(snap: ComposeSnapshot | null, s: Session, options: MailSendOpti
   const d = snap.draft;
   const sigs = options ? signatureTexts(options, d.mailboxId) : [];
   const sameBody = d.body.trim() === s.initial.body.trim() || withoutSignature(d.body, sigs).trim() === withoutSignature(s.initial.body, sigs).trim();
-  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && !snap.sendAt && snap.files.length === 0;
+  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && !snap.sendAt && !snap.table && snap.files.length === 0;
 }
 
 export function ComposeDockRoot({ children }: { children: ReactNode }) {
@@ -225,6 +238,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   const [subject, setSubject] = useState('');
   const [hasFiles, setHasFiles] = useState(false);
+  // The draft was a 差し込み送信, and its table has not been read again.
+  const [tableGone, setTableGone] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [draftsTick, setDraftsTick] = useState(0);
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -281,6 +296,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     setSave(saved ? { kind: 'idle' } : supported.current === false && !s.resubmit ? { kind: 'off' } : { kind: 'idle' });
     setSubject(s.initial.subject);
     setHasFiles(false);
+    setTableGone(!!s.savedTable);
     setSession(s);
     setView('open');
     // The Bot's draft form takes the keyboard itself (at 要件) when it was asked for.
@@ -396,6 +412,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       setSubject(snap.draft.subject);
       setHasFiles(snap.files.length > 0);
       const s = sessionRef.current;
+      setTableGone(!!s?.savedTable && !snap.table && snap.draft.to.trim() === '');
       if (!s || s.resubmit || supported.current === false) return;
       if (JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current) return;
       stopTimer();
@@ -421,9 +438,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     // Another person meanwhile: the window was closed for them, and nothing opens.
     if (ownerRef.current !== owner) return false;
     if (kept) {
-      const files = snapshot.current?.files.length ?? 0;
+      const lost = notKept(snapshot.current);
       end();
-      notify({ text: `書いていたメールを下書きに保存しました。${files > 0 ? '添付ファイルは下書きに残りません。' : ''}` });
+      notify({ text: `書いていたメールを下書きに保存しました。${lost}` });
       return true;
     }
     if (!window.confirm('書いているメールを閉じて、別のメールを開きますか？\n書いている内容は保存されていないため、消えます。')) {
@@ -491,23 +508,25 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     [begin, makeRoom],
   );
 
-  const openResubmit = useCallback<ComposeDockControl['openResubmit']>(
-    (detail) => {
+  const openBack = useCallback(
+    (r: ReturnType<typeof resubmitDraft>) => {
       void (async () => {
         if (!hostRef.current?.options) return;
         const from = activeElement();
         if (!(await makeRoom())) return;
         opener.current = from;
         keyRef.current += 1;
-        const r = resubmitDraft(detail);
         begin(
-          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: detail.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, sendAt: r.sendAt, savedFiles: [], mode: r.mode, reply: null, askBot: false },
+          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: r.resubmit.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, sendAt: r.sendAt, savedFiles: [], mode: r.mode, reply: null, askBot: false },
           null,
         );
       })();
     },
     [begin, makeRoom],
   );
+
+  const openResubmit = useCallback<ComposeDockControl['openResubmit']>((detail) => openBack(resubmitDraft(detail)), [openBack]);
+  const openBatchResubmit = useCallback<ComposeDockControl['openBatchResubmit']>((detail) => openBack(resubmitBatchDraft(detail)), [openBack]);
 
   const openDraft = useCallback<ComposeDockControl['openDraft']>(
     (id) => {
@@ -565,10 +584,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const kept = await saveNow();
     if (ownerRef.current !== owner) return;
     if (kept) {
-      const files = snapshot.current?.files.length ?? 0;
+      const lost = notKept(snapshot.current);
       end();
       giveBackFocus();
-      notify({ text: `下書きに保存しました。${files > 0 ? '添付ファイルは下書きに残りません。' : ''}` });
+      notify({ text: `下書きに保存しました。${lost}` });
       return;
     }
     if (!window.confirm('下書きを保存できませんでした。閉じると、書いた内容は消えます。閉じますか？')) return;
@@ -679,6 +698,16 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     [finish],
   );
 
+  const onBatch = useCallback(
+    (detail: BatchDetail) => {
+      const resubmitted = !!sessionRef.current?.resubmit;
+      const open = () => hostRef.current?.openApproval(detail.id);
+      void finish(batchNoteText(detail, optionsRef.current?.mock === true), { label: detail.state === 'pending' ? '依頼を開く' : '進み具合を見る', run: open });
+      if (resubmitted) open();
+    },
+    [finish],
+  );
+
   // Leaving the page with something not yet kept asks first (the browser's own question).
   useEffect(() => {
     if (!session) return;
@@ -698,8 +727,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   }, [session]);
 
   const control = useMemo<ComposeDockControl>(
-    () => ({ openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, active: !!session, draftId, draftsTick }),
-    [openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, session, draftId, draftsTick],
+    () => ({ openNew, openReply, openResubmit, openBatchResubmit, openDraft, forgetDraft, setHost, active: !!session, draftId, draftsTick }),
+    [openNew, openReply, openResubmit, openBatchResubmit, openDraft, forgetDraft, setHost, session, draftId, draftsTick],
   );
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
@@ -788,6 +817,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
                 添付ファイルは下書きに残りません。保存したときに添付していたファイル（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を添付し直してください。
               </p>
             )}
+            {tableGone && (
+              <p className="status info" role="status" data-testid="compose-dock-table">
+                「{session.savedTable!.source}」の {session.savedTable!.rows.toLocaleString('ja-JP')} 行への差し込み送信でした。行は下書きに残らないため、［シートから選ぶ］でもう一度読み込んでください。
+              </p>
+            )}
             <MailCompose
               key={session.key}
               idPrefix="dock"
@@ -806,6 +840,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               onSent={onSent}
               onScheduled={onScheduled}
               onSubmitted={onSubmitted}
+              onBatch={onBatch}
               onCancel={() => void discard()}
               cancelLabel={session.resubmit ? 'キャンセル' : '破棄'}
             />

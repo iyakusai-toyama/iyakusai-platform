@@ -216,7 +216,7 @@ export class Batches {
 
   private note(value: string): string {
     const note = value.replace(/\r\n/g, '\n').trim();
-    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者へのひとことは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
+    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
     return note;
   }
 
@@ -267,7 +267,7 @@ export class Batches {
     const files = attachments.map(newFile);
     const { content, items } = this.mailContent(user, request, files, approval);
     const id = `cb_${randomBytes(8).toString('hex')}`;
-    this.store.insert({ id, kind: 'mail', state: approval ? 'pending' : 'sending', authorId: user.id, boxId: request.mailboxId, approval }, content, items, files, [{ actorId: user.id, action: approval ? 'submitted' : 'started' }], this.at());
+    this.store.insert({ id, kind: 'mail', state: approval ? 'pending' : 'sending', authorId: user.id, boxId: request.mailboxId, approval }, content, items, files, [{ actorId: user.id, action: approval ? 'submitted' : 'started', detail: content.note || null }], this.at());
     if (approval) this.notify('requested', user, id);
     else this.kick('mail');
     return this.get(user, id);
@@ -286,7 +286,7 @@ export class Batches {
     const keep = new Set(request.keepAttachments ?? []);
     const files: NewFile[] = [...this.store.fileContents(row.id).filter((f) => keep.has(f.idx)), ...attachments.map(newFile)];
     const { content, items } = this.mailContent(user, request, files, approval);
-    const history: NewHistory[] = [{ actorId: user.id, action: approval ? 'resubmitted' : 'started' }];
+    const history: NewHistory[] = [{ actorId: user.id, action: approval ? 'resubmitted' : 'started', detail: content.note || null }];
     if (!this.store.replace(row.id, row.version, approval ? 'pending' : 'sending', content, items, files, history, this.at())) throw conflict();
     if (approval) this.notify('requested', user, row.id);
     else this.kick('mail');
@@ -400,7 +400,7 @@ export class Batches {
       const targets = (kind === 'requested' ? (this.deps.ports.mail?.reviewers(row.box_id, row.author_id) ?? []) : author ? [author] : []).filter((u) => !u.disabled);
       if (targets.length === 0) return;
       const { from, title, count } = this.summary(actor, row);
-      this.deps.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
+      this.deps.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, hasComment: kind === 'requested' && row.note !== '', batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
     } catch {
       // The step is done; the screens show it.
     }
