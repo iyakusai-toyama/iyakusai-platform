@@ -153,7 +153,7 @@ export function registerOutgoingMailTools({ server, run, mail, reader, revise, c
             ...(d.sentThreadId ? { sentThreadId: d.sentThreadId } : {}),
             history: d.history.map((h) => ({ at: h.at, by: h.actorName, action: ACTION_LABELS[h.action], ...(h.detail ? (TIMED.has(h.action) ? { sendAt: time(h.detail) } : { detail: h.detail }) : {}) })),
             canReview: d.canReview,
-            openOnScreen: approvalUrl(origin, d.id),
+            openOnScreen: approvalUrl(origin, { requestId: d.id }),
             next: ON_SCREEN,
           };
         }),
@@ -200,7 +200,7 @@ export function registerOutgoingMailTools({ server, run, mail, reader, revise, c
               version: d.version,
               changed,
               body: d.message.body,
-              openOnScreen: approvalUrl(origin, d.id),
+              openOnScreen: approvalUrl(origin, { requestId: d.id }),
               next: `${changed ? '本文を直しました。' : '本文は同じだったので、何も変えていません。'}承認待ちのままです。承認も送信もしていません。${ON_SCREEN}`,
             };
           }),

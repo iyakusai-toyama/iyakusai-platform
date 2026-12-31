@@ -491,10 +491,10 @@ function InboxCard({
         </p>
       ) : (
         <>
-          {approvals && onOpenApprovals && approvals.toReview + approvals.returned + (approvals.failed ?? 0) > 0 && (
+          {approvals && onOpenApprovals && approvals.toReview + approvals.returned + (approvals.failed ?? 0) + (approvals.asked ?? 0) > 0 && (
             <p className="status warning home-approvals" role="status" data-testid="home-approvals">
               <span>
-                {[approvals.toReview > 0 ? `あなたの承認を待つメールが ${approvals.toReview} 件` : '', approvals.returned > 0 ? `差し戻されたメールが ${approvals.returned} 件` : '', approvals.failed ? `予約した日時に送信できなかったメールが ${approvals.failed} 件` : ''].filter(Boolean).join('、')}あります。
+                {[approvals.toReview > 0 ? `あなたの承認を待つメールが ${approvals.toReview} 件` : '', approvals.returned > 0 ? `差し戻されたメールが ${approvals.returned} 件` : '', approvals.failed ? `予約した日時に送信できなかったメールが ${approvals.failed} 件` : '', approvals.asked ? `連携からの送信で確認が必要なメールが ${approvals.asked} 件` : ''].filter(Boolean).join('、')}あります。
               </span>
               <button type="button" className="secondary" onClick={onOpenApprovals}>
                 承認待ち・予約を開く

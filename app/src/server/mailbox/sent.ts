@@ -46,6 +46,8 @@ export interface SendRowDeps {
   store: MailboxStore;
   addresses: CommitteeAddresses;
   nameOf(userId: string): string;
+  /** The connection a mail was asked for by (設定 › 外部との連携, 2027-01-01), or null. */
+  integrationLabel?: ((sendToken: string) => string | null) | undefined;
   /** Sign-in mail this person may not read. */
   hidden(user: User, row: MessageRow): boolean;
   now: Date;
@@ -142,6 +144,13 @@ export function privateReplies(deps: SendRowDeps, user: User, threadId: string):
   });
 }
 
+/** Who sent it; for one a program asked for, the connection too (設定 › 外部との連携). */
+function senderOf(deps: SendRowDeps, send: OutgoingRow): string {
+  const name = deps.nameOf(send.user_id);
+  const asked = deps.integrationLabel?.(send.client_token);
+  return asked ? `${asked}（${name}）` : name;
+}
+
 function messageItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'message' }>): MailSentItem {
   const row = deps.store.message(e.id)!;
   const hidden = deps.hidden(user, row);
@@ -155,7 +164,7 @@ function messageItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'mess
     at: e.at,
     mailbox: e.mailbox ? { id: e.mailbox.id, name: e.mailbox.name } : null,
     via: send ? 'app' : personal ? 'personal' : 'gmail',
-    senderName: send ? deps.nameOf(send.user_id) : personal ? (e.senderId ? deps.nameOf(e.senderId) : row.from_name?.trim() || row.from_address) : null,
+    senderName: send ? senderOf(deps, send) : personal ? (e.senderId ? deps.nameOf(e.senderId) : row.from_name?.trim() || row.from_address) : null,
     threadId: row.thread_id,
     subject: hidden ? SIGN_IN_MAIL_SUBJECT : row.subject,
     to: hidden ? [] : to.map(shown),
@@ -177,7 +186,7 @@ function sendItem(deps: SendRowDeps, user: User, e: SendEntry): MailSentItem {
     at: e.at,
     mailbox: { id: e.mailbox.id, name: e.mailbox.name },
     via: 'app',
-    senderName: deps.nameOf(send.user_id),
+    senderName: senderOf(deps, send),
     threadId: null,
     subject: facts?.subject ?? null,
     to: facts?.to ?? [],

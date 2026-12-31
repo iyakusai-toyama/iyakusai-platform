@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import type { DemoMailStatusResponse, MailSendRequest } from '../../shared/mailbox.js';
 import type { MailDraftContent } from '../../shared/mailDrafts.js';
+import { openConnect, withBatches, type ConnectRuntime } from '../connect/runtime.js';
 import { SAMPLE_MAILBOXES } from '../connector/fixtures.js';
 import { SYSTEM_ACTOR } from '../domain/seed.js';
 import { notFound, type User } from '../domain/types.js';
@@ -19,7 +20,9 @@ import { MailSender } from '../mailbox/send.js';
 import { MailboxService, type People } from '../mailbox/service.js';
 import { registerSignatureRoutes, SignatureStore } from '../mailbox/signature.js';
 import type { MailTransport } from '../mailbox/smtp.js';
+import type { LinePort } from '../connect/port.js';
 import { MailboxStore } from '../mailbox/store.js';
+import { DemoSheetSource } from './connect-sheet.js';
 import { FULL_USER_ID } from './context.js';
 
 // デモの全データのメールの送信（2026-12-16）: 新しいメール・下書き・承認（承認待ち・差し戻し）・署名・送信箱を、デモの
@@ -81,6 +84,8 @@ export interface DemoMailSend {
   approvals: MailApprovals;
   sendConfig: MailSendConfig;
   organization: string;
+  /** シートの宛先と差し込み送信（2026-12-31、connect-sheet.ts の合成の表）。保存ファイルを開けないときは null。 */
+  connect: ConnectRuntime | null;
   /** 「サンプルをリセット」: 送信・下書き・承認と権限を消して種を入れ直す。署名は残す。 */
   reset(now: string): Promise<void>;
   close(): void;
@@ -145,6 +150,26 @@ const SEED_APPROVAL = {
   note: '協賛企業に初めて送るメールです。言い回しを確認してください。',
 };
 
+/** 「連携からの送信待ち」の種（2027-01-01）: フォームの受付から頼まれた 2 通が、人の確認を待っている。連携は u-full のもの。 */
+const SEED_ASKED = {
+  name: '出展申込フォームの受付',
+  mailboxId: 'mbx-support',
+  mails: [
+    {
+      requestId: 'demoseed-asked-0001',
+      to: ['出展団体サンプル4 <booth4@exhibitor.example>'],
+      subject: '【受付】出展のお申し込みを受け付けました',
+      body: '出展団体サンプル4 ご担当者様\n\n出展のお申し込みを受け付けました。\n内容を確認のうえ、担当者からご連絡します。\n\n学園祭実行委員会（デモ）',
+    },
+    {
+      requestId: 'demoseed-asked-0002',
+      to: ['出展団体サンプル5 <booth5@exhibitor.example>'],
+      subject: '【受付】出展のお申し込みを受け付けました',
+      body: '出展団体サンプル5 ご担当者様\n\n出展のお申し込みを受け付けました。\n内容を確認のうえ、担当者からご連絡します。\n\n学園祭実行委員会（デモ）',
+    },
+  ],
+};
+
 /** 下書きの種 1 件（u-full）。 */
 const SEED_DRAFT: MailDraftContent = {
   mailboxId: 'mbx-sales',
@@ -166,7 +191,7 @@ const SEED_DRAFT: MailDraftContent = {
  * 校閲（承認者）、u-editor-c は請求の送信。ほかの現役委員は付与なしで、校閲者のいる箱では承認を依頼する側になる。
  * 中身（送信済み 3 通・承認待ち 1 件・下書き 1 件）は送信の識別子でも重ねない。日付は起動時刻からの相対。
  */
-async function seed(d: Omit<DemoMailSend, 'reset' | 'close'>, people: People, now: string): Promise<void> {
+async function seed(d: Omit<DemoMailSend, 'reset' | 'close' | 'connect'>, people: People, now: string): Promise<void> {
   if (d.store.sendGrants().length > 0) return;
   for (const m of MAILBOXES) {
     d.store.setSendGrant(FULL_USER_ID, m.id, true, SYSTEM_ACTOR, now);
@@ -188,6 +213,15 @@ async function seed(d: Omit<DemoMailSend, 'reset' | 'close'>, people: People, no
   if (d.drafts && people.lookup(FULL_USER_ID) && !d.drafts.list(FULL_USER_ID).some((x) => x.content.clientToken === SEED_DRAFT.clientToken)) {
     d.drafts.create(FULL_USER_ID, SEED_DRAFT, at(now, 0.05).toISOString());
   }
+}
+
+/** 連携がまだ 1 つも無いとき（初めての起動とリセットのあと）だけ入れる。GAS と同じ口を通し、キーは残さない。 */
+async function seedAsked(connect: ConnectRuntime | null, people: People): Promise<void> {
+  const user = people.lookup(FULL_USER_ID);
+  if (!connect?.gas || !user || connect.gas.settings(user).connections.length > 0) return;
+  const { key } = connect.gas.create(user, { name: SEED_ASKED.name, kind: 'mail', accountId: SEED_ASKED.mailboxId, mode: 'confirm' });
+  const connection = connect.gas.authorize('mail', `Bearer ${key!}`);
+  for (const { requestId, ...mail } of SEED_ASKED.mails) await connect.gas.submit(connection, requestId, mail);
 }
 
 /** mail.sqlite3 の行（meta 以外）と添付のファイルを消す。ファイル自体は開いたまま残す（Windows では開いたファイルを消せない）。 */
@@ -229,14 +263,19 @@ export async function openDemoMailSend(dir: string, people: People, now: string)
     const parts = { store, drafts, signatures, addresses, service, sender, approvals, sendConfig: config.send, organization: DEMO_FROM_NAME };
     await seed(parts, people, now);
     const opened = drafts;
+    const connect = openConnect(dir, { sheetKey: null }, { sheets: new DemoSheetSource(), now: Date.now });
     return {
       ...parts,
+      connect,
       async reset(when: string) {
         wipe(store);
         opened?.db.exec('DELETE FROM drafts');
+        connect?.wipe();
         await seed(parts, people, when);
+        await seedAsked(connect, people);
       },
       close() {
+        connect?.close();
         opened?.close();
         store.close();
       },
@@ -253,6 +292,11 @@ export interface DemoMailSendDeps {
   requireUser: (request: FastifyRequest) => User;
   /** 合成の現役委員（syntheticCurrentMemberIds）として確かめられた人か。今の state.json で判定する。 */
   isMember: (user: User) => boolean;
+  people: People;
+  /** 公式LINE の模擬送信（http/line-routes.ts）で差し込み送信するときの口。 */
+  linePort: LinePort | null;
+  /** 公式LINE の返信の権限が 1 つでもある人か（シートを読み込める人の判定）。 */
+  mayReplyLine: (user: User) => boolean;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
   clock: () => string;
 }
@@ -268,7 +312,7 @@ export function registerDemoMailSend(app: FastifyInstance, rt: DemoMailSend, dep
     return user;
   };
   registerSignatureRoutes(app, rt.signatures, { signedIn: reader, parse: deps.parse, clock: deps.clock, organization: rt.organization });
-  registerMailSendRoutes(app, {
+  const sending = registerMailSendRoutes(app, {
     service: rt.service,
     addresses: rt.addresses,
     sender: rt.sender,
@@ -282,9 +326,25 @@ export function registerDemoMailSend(app: FastifyInstance, rt: DemoMailSend, dep
     clock: deps.clock,
     now: () => Date.parse(deps.clock()),
     mock: true,
+    connect: rt.connect?.view ?? null,
+    ...(rt.connect ? { integrationLabel: rt.connect.integrationLabel } : {}),
   });
+  if (rt.connect) {
+    rt.connect.ports.line = deps.linePort;
+    rt.connect.register(app, {
+      people: deps.people,
+      // 模擬送信なので、間はほとんど空けない（進み具合は見える）。
+      mail: { store: rt.store, addresses: rt.addresses, service: rt.service, sender: rt.sender, maxAttachmentBytes: rt.sendConfig.maxAttachmentBytes, gapMs: 300 },
+      notifier: null,
+      reader: (request) => reader(request),
+      maySend: (user) => sending.optionsFor(user).from.length > 0 || deps.mayReplyLine(user),
+      parse: deps.parse,
+      onMade: (user, clientToken) => void rt.drafts?.deleteByToken(user.id, clientToken),
+    });
+    app.addHook('onReady', () => seedAsked(rt.connect, deps.people));
+  }
   app.get('/api/demo/mail', async (request): Promise<DemoMailStatusResponse> => {
     const user = reader(request);
-    return { approvals: rt.approvals.counts(user), sentBox: true };
+    return { approvals: withBatches(rt.approvals.counts(user), rt.connect, user), sentBox: true };
   });
 }

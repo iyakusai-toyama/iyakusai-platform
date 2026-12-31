@@ -1,4 +1,4 @@
-import { dateFindings, placeholders, type ScreenFinding } from './mailScreen.js';
+import { dateFindings, placeFindings, placeholders, type ScreenFinding } from './mailScreen.js';
 
 // Checks before an official LINE message goes out, like the mail ones (2026-11-09). Fixed rules, no AI: half-written
 // places, a date whose weekday is wrong, an image named but not attached, one person's name or a personal greeting
@@ -27,6 +27,7 @@ export function screenLine(input: LineScreenInput): ScreenFinding[] {
 
   const holes = placeholders(text);
   if (holes.length > 0) out.push({ level: 'warning', text: `書きかけの箇所が残っているようです：${holes.slice(0, 5).join('、')}` });
+  out.push(...placeFindings(text));
   out.push(...dateFindings(text, now));
   if (/画像|写真|添付/.test(text) && !input.attached) out.push({ level: 'warning', text: '本文に「画像」「写真」「添付」とありますが、画像もファイルも付いていません。' });
 

@@ -40,6 +40,8 @@ import { messageIdFor, type MailboxStore } from './store.js';
 // Server logs never get addresses, subjects or text: the audit row has the send's ID, mailbox and count.
 
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
+/** The mails of a batch (connect/batches.ts, 2026-12-31): each is known by a token of this form. */
+export const BATCH_TOKEN_PREFIX = 'connect-';
 const MAX_REFERENCES = 20;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -58,6 +60,8 @@ export class SendRefusedError extends HttpError {
     readonly reason: string,
     /** Not reached, the sign-in refused, or refused for now (4xx): the same mail may go out later. Otherwise this mail was refused for good. */
     readonly temporary: boolean,
+    /** The committee's account sent all it may in a day: no mail goes out until that is over. */
+    readonly dailyLimit = false,
   ) {
     super(502, { error: 'send_failed', message: `${reason} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
   }
@@ -76,6 +80,10 @@ export class MailSender {
 
   private get send(): MailSendConfig {
     return this.config.send;
+  }
+
+  get fromName(): string {
+    return this.send.fromName;
   }
 
   /**
@@ -162,7 +170,8 @@ export class MailSender {
   /** `dueFrom`: the day a reply deadline is checked against, when it is not today (scheduled mail that goes out late). */
   async sendMail(user: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date = now): Promise<MailSendResponse> {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
-    if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
+    // A name of the batches' mail (sendOfBatch) is not the screen's to use: such mail is not counted among a person's own (sendsSince).
+    if (!TOKEN.test(request.clientToken) || request.clientToken.startsWith(BATCH_TOKEN_PREFIX)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
     // The same message again (an answer lost on the way): the earlier result first, before any check that
     // could now refuse it (the grant may be gone).
     const known = this.known(user, request.clientToken, now);
@@ -202,6 +211,17 @@ export class MailSender {
     const from = this.sendableMailbox(request.mailboxId);
     if (!from) throw new DomainError('forbidden', 'この受信箱のアドレスからは送信できない設定です。');
     return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, dueFrom);
+  }
+
+  /**
+   * One mail of a batch (差し込み送信, connect/, 2026-12-31) that needed no approval: by the author's own right, looked
+   * at again for each.
+   */
+  async sendOfBatch(author: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date, automated = false): Promise<MailSendResponse> {
+    if (author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できません。');
+    const known = this.known(author, request.clientToken, now);
+    if (known) return known;
+    return this.deliver(author, [author], this.directMailbox(author, request.mailboxId), request, attachments, now, dueFrom, automated);
   }
 
   /**
@@ -265,7 +285,7 @@ export class MailSender {
   }
 
   /** Sends one checked mail with `user` as the sender of record. */
-  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date): Promise<MailSendResponse> {
+  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date, automated = false): Promise<MailSendResponse> {
     const privately = this.privately(request);
     const replyDue = request.replyDue ?? null;
     this.checkDue(dueHolders, from, replyDue, dueFrom);
@@ -288,6 +308,7 @@ export class MailSender {
         references: reply?.references ?? [],
         date: now,
         attachments,
+        automated,
       });
     } catch (err) {
       if (err instanceof ComposeError) throw validation(err.message, 'body');
@@ -332,7 +353,7 @@ export class MailSender {
         });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-      throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500 || ACCOUNT_STEPS.includes(smtp.step));
+      throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500 || ACCOUNT_STEPS.includes(smtp.step), smtp.dailyLimit);
     }
 
     // Accepted by the mail server: from here on the answer is "sent", whatever happens to the copy here.

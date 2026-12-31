@@ -1,6 +1,7 @@
 // Committee mailbox API contract (Discord login with SMM_MAIL_DIR): the parts the synthetic test
 // version does not have. Thread, message and handling views are the shared ones in api.ts.
 import type { Persona } from './api.js';
+import type { ConnectView } from './connect.js';
 import type { SignatureChoices, SignatureParts } from './signature.js';
 
 /** GET /api/mail/status: whether the mailbox exists here and whether this device must type the password again. */
@@ -125,6 +126,8 @@ export interface MailSendOptions {
    * The screens say 模擬送信. Absent on the committee mailbox.
    */
   mock?: true;
+  /** Recipients from a spreadsheet and one mail for each row (2026-12-31, connect.ts); absent: off on this server. */
+  connect?: ConnectView;
   /**
    * 個人情報送信モード (2026-12-31) can be used here; absent: this server has no way to send without a copy.
    * `committeeDomains`: a recipient on one of them is the committee itself, where the mail would be kept.
@@ -265,6 +268,10 @@ export interface MailApprovalCounts {
   returned: number;
   /** This person's own scheduled mail that could not be sent at its time (2026-12-31); absent: none. */
   failed?: number;
+  /** Mail a connection asked for that needs this person: it waits to be sent, or nobody can tell whether it went out (設定 › 外部との連携, 2027-01-01); absent: none. */
+  asked?: number;
+  /** The same of the official LINE. */
+  askedLine?: number;
 }
 
 /** What a request would send; the same fields as MailSendRequest without the token. */
