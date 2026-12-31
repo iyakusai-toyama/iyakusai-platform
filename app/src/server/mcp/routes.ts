@@ -3,7 +3,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { McpConnectionView, McpConnectionsResponse, McpRedirect, McpScope } from '../../shared/mcp.js';
-import { PROPOSAL_OUTCOMES, type McpProposalOutcome, type McpProposalsResponse } from '../../shared/mcpProposals.js';
+import { PROPOSAL_ID, PROPOSAL_OUTCOMES, type McpProposalOutcome, type McpProposalsDismissed, type McpProposalsResponse } from '../../shared/mcpProposals.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
 import { AttemptLimiter, FailureLimiter, type InternalWriteRoute, type StandingMember } from '../discord-auth/http.js';
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
@@ -12,6 +12,7 @@ import type { TaskRuntime } from '../tasks/routes.js';
 import { MCP_ENDPOINT_PATH, MCP_ISSUER_PATH, MCP_REGISTER_PATH, McpAuthorization, McpRequestError } from './authorization.js';
 import { TOKEN_FORM_MAX_BYTES } from './client-auth.js';
 import type { McpConnection } from './connections.js';
+import type { VersionOf } from './proposal-targets.js';
 import type { McpRuntime } from './runtime.js';
 import { buildMcpServer, type McpMember } from './tools.js';
 
@@ -64,6 +65,8 @@ export interface McpRouteDeps {
   mail: () => MailForAssistants | null;
   /** 会計 is on this server (its routes come with the committee mailbox). */
   books: () => boolean;
+  /** The version now of what an AI からの確認待ち acts on. */
+  versionOf: VersionOf;
   tasks: TaskRuntime | null;
   clock: () => string;
   audit?: LoginAudit;
@@ -194,6 +197,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
 
   // ---- AI からの確認待ち (2027-01-01): the signed-in member's own. The press itself is not here: their browser sends it to
   // the screen's own route (shared/mcpProposals.ts), then says here how it ended.
+  rt.proposals.versionOf = d.versionOf;
   app.get('/api/mcp/proposals', async (request, reply) => {
     const identity = d.identityOf(request);
     if (!identity) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
@@ -207,6 +211,15 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     if (!(PROPOSAL_OUTCOMES as readonly unknown[]).includes(outcome)) return reply.code(400).send(fail('validation', '操作を指定してください。'));
     if (identity.temporaryStaff || !rt.proposals.settle(identity.discordUserId, String((request.params as { id?: string }).id ?? ''), outcome as McpProposalOutcome)) return reply.code(404).send(fail('not_found', 'この確認待ちは、もうありません（済んだか、時間切れです）。'));
     return { settled: true };
+  });
+  // Put away together: the ones the member had on the screen, by their IDs, so none that came since goes unseen.
+  app.post('/api/mcp/proposals/dismiss', async (request, reply) => {
+    const identity = d.identityOf(request);
+    if (!identity) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    const ids = (request.body as { ids?: unknown } | null)?.ids;
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string' && PROPOSAL_ID.test(id))) return reply.code(400).send(fail('validation', '取りやめる確認待ちを指定してください。'));
+    const response: McpProposalsDismissed = { dismissed: identity.temporaryStaff ? 0 : rt.proposals.settleAll(identity.discordUserId, ids, 'dismissed') };
+    return response;
   });
 
   // ---- Discovery (public documents)

@@ -19,6 +19,9 @@ import { waitingInvoices } from '../books/master/invoices.js';
 import { MasterWriter } from '../books/master/grid.js';
 import { MasterSync } from '../books/master/sync.js';
 import { SheetsClient, SheetsSync, SheetsWriter } from '../books/sheets.js';
+import { claimsStore } from '../books/claims/store.js';
+import { LedgerStore } from '../books/ledger/store.js';
+import { StatementsStore } from '../books/statements/store.js';
 import { BooksStore } from '../books/store.js';
 import { booksOf } from '../books/views.js';
 import { openConnect, withBatches, type ConnectRuntime } from '../connect/runtime.js';
@@ -51,6 +54,7 @@ import { fetchPublicImage, type RemoteImageFetch } from './images.js';
 import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
+import { requestById } from './approval-store.js';
 import { privateSendBody, registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
 import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
@@ -60,6 +64,7 @@ import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
 import { MailboxService, type People } from './service.js';
 import { smtpTransport, type MailTransport, type SmtpSettings } from './smtp.js';
 import type { MailboxStore } from './store.js';
+import type { VersionOf } from '../mcp/proposal-targets.js';
 import type { FeatureStatusBoard } from '../ops/feature-status.js';
 import type { FeatureSettings } from '../ops/feature-settings.js';
 
@@ -264,7 +269,7 @@ const FORGET_USE_AFTER_MS = 15 * 86_400_000;
 /** How often the scheduled mail (2026-12-31) is looked at: a mail goes out within this long after its time. */
 const SEND_DUE_INTERVAL_MS = 10_000;
 
-export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; booksOpen: boolean; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants } {
+export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; booksOpen: boolean; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants; versionOf: VersionOf } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
@@ -860,7 +865,17 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const session = deps.session(request);
     return session ? accessOf(session) : null;
   };
-  return { service, cases, organizations, line: line?.store ?? null, lineReader, booksOpen: books !== null, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts, approvals, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null } };
+  // What an AI からの確認待ち acts on, as it is now (mcp/proposals.ts): versions alone.
+  const kept = books;
+  const statements = kept && new StatementsStore(kept);
+  const versionOf: VersionOf = (of, id) => {
+    if (of === 'mail') return requestById(rt.store, id)?.version ?? null;
+    if (of === 'invoice') return paymentsStore ? (paymentsStore.invoice(id)?.version ?? null) : undefined;
+    if (!kept || !statements) return undefined;
+    const row = of === 'claim' ? claimsStore(kept).claim(id) : of === 'tx' ? LedgerStore.of(kept).tx(id) : statements.line(id);
+    return row?.version ?? null;
+  };
+  return { service, cases, organizations, line: line?.store ?? null, lineReader, booksOpen: books !== null, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts, approvals, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null }, versionOf };
 }
 
 /**

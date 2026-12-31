@@ -51,6 +51,43 @@ describe('the proposals of a member', () => {
   });
 });
 
+describe('a proposal whose target moved on', () => {
+  const claimId = (n: number) => `cl_000000000000000${n}`;
+  const mail: McpProposalBody = { kind: 'mail_approve', approvalId: 'ar_0123456789abcdef', expectedVersion: 1, sendAt: null, comment: '' };
+  const notice: McpProposalBody = { kind: 'board_post', notice: { title: '合成', body: '', important: false, departments: [], startsOn: null, endsOn: null } };
+  const pay: McpProposalBody = { kind: 'claims_pay', claims: [{ id: claimId(1), expectedVersion: 2 }, { id: claimId(2), expectedVersion: 5 }], paidOn: '2026-12-20', moneyAccountId: 'ac_0123456789abcdef' };
+  const line: McpProposalBody = { kind: 'line_invoice', line: { lineId: 'sl_0123456789abcdef', expectedVersion: 1, accountId: 'ac_0123456789abcdef', date: '2026-12-20' }, invoiceId: 'iv_0123456789abcdef', invoiceVersion: 3, categoryId: 'ac_1123456789abcdef', short: null };
+
+  it('is not shown, says so to the assistant, and can still be settled by the press that moved it', () => {
+    const store = McpProposals.memory();
+    const versions: Record<string, number | null> = { 'mail ar_0123456789abcdef': 1, [`claim ${claimId(1)}`]: 2, [`claim ${claimId(2)}`]: 5, 'line sl_0123456789abcdef': 1, 'invoice iv_0123456789abcdef': 3 };
+    store.versionOf = (of, id) => versions[`${of} ${id}`];
+    const made = [mail, notice, pay, line].map((b) => store.add('100', b, 'A'));
+    const shown = () => store.waiting('100').map((p) => p.body.kind);
+    expect(shown()).toEqual(['mail_approve', 'board_post', 'claims_pay', 'line_invoice']);
+    versions['mail ar_0123456789abcdef'] = 2;
+    expect(shown()).toEqual(['board_post', 'claims_pay', 'line_invoice']);
+    // One claim of several is enough (the route takes all or none), and so is the invoice of a line.
+    versions[`claim ${claimId(2)}`] = 6;
+    versions['invoice iv_0123456789abcdef'] = null;
+    expect(shown()).toEqual(['board_post']);
+    // Prepared again on what it is now: a new one.
+    const again = store.add('100', { ...mail, expectedVersion: 2 }, 'A');
+    expect(again.id).not.toBe(made[0]!.id);
+    expect(shown()).toEqual(['board_post', 'mail_approve']);
+    expect(store.states('100').map((p) => p.state)).toEqual(['waiting', 'changed', 'changed', 'waiting', 'changed']);
+    expect(store.settle('100', made[0]!.id, 'done')).toBe(true);
+    expect(store.states('100').at(-1)).toMatchObject({ id: made[0]!.id, state: 'done' });
+  });
+
+  it('is shown while the server cannot tell', () => {
+    const store = McpProposals.memory();
+    store.add('100', mail, 'A');
+    store.versionOf = () => undefined;
+    expect(store.waiting('100')).toHaveLength(1);
+  });
+});
+
 describe('the press', () => {
   it('sends what was shown to the route the screen uses, and nothing else', () => {
     const notice = { title: '件名', body: '本文', important: true, departments: ['総務部'], startsOn: null, endsOn: '2027-01-15' };
