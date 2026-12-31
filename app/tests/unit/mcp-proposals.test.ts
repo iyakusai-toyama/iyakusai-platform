@@ -225,7 +225,7 @@ describe('what is read before a press about money', () => {
     const shown = ask([one, two]);
     expect(row(shown, '合計')).toMatchObject({ value: '2,000円（2 件・2 人）', strong: true });
     expect(row(shown, '返金した口座')).toMatchObject({ value: '普通預金', strong: true });
-    expect(row(shown, '合成 次郎')?.value).toContain('R-2026-002');
+    expect(row(shown, '合成 次郎（R-2026-002）')?.value).toBe('800円（合成の用途）');
     expect(shown.text).toContain('お金は動きません');
     expect(shown).toMatchObject({ blocked: null, warnings: [], press: '返金済みにする' });
     expect(ask([one]).blocked).toMatch(/^1 件の申請は、/);

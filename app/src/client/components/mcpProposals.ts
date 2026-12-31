@@ -181,7 +181,7 @@ export function shownPayback(b: McpPaybackProposal, approved: ClaimView[], accou
       { label: '合計', value: `${yen(total)}（${here.length} 件・${people} 人）`, strong: true },
       { label: '返金した日', value: b.paidOn, strong: true },
       { label: '返金した口座', value: money?.title ?? '（見つかりません）', strong: true },
-      ...here.map((c) => ({ label: c.claimantName, value: `${yen(c.amountYen)}（${c.number}・${c.purpose}）` })),
+      ...here.map((c) => ({ label: `${c.claimantName}（${c.number}）`, value: `${yen(c.amountYen)}（${c.purpose}）` })),
     ],
     text: '返金したことを帳簿に記録します。ここから、お金は動きません。振込や手渡しが済んでいることを確かめてください。',
     warnings: b.paidOn > today ? [`返金した日（${b.paidOn}）が、今日より後です。`] : [],
