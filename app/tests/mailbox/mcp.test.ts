@@ -29,6 +29,7 @@ import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
+import { McpProposals } from '../../src/server/mcp/proposals.js';
 import { McpCallLog, type McpRuntime } from '../../src/server/mcp/runtime.js';
 import { ClientRegistry } from '../../src/server/mcp/registrations.js';
 import { REGISTER_ALL_LIMIT } from '../../src/server/mcp/routes.js';
@@ -37,6 +38,7 @@ import type { TaskBackend } from '../../src/server/tasks/client.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
 import type { TaskRuntime } from '../../src/server/tasks/routes.js';
+import { proposalRequest, type McpProposalView } from '../../src/shared/mcpProposals.js';
 import type { TaskView } from '../../src/shared/tasks.js';
 import { TaskService } from '../../src/task-service/server/domain/taskService.js';
 import { FaultInjector } from '../../src/task-service/server/storage/faults.js';
@@ -212,6 +214,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
       },
     }),
     calls: new McpCallLog(null),
+    proposals: McpProposals.memory({ now }),
   };
   app = await buildApp({
     store: new StateStore({ ...seed, users: [], grants: [] }, null),
@@ -258,7 +261,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, options: { body?: unknown; form?: Record<string, string>; cookie?: string; browser?: boolean; headers?: Record<string, string> } = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, options: { body?: unknown; form?: Record<string, string>; cookie?: string; browser?: boolean; headers?: Record<string, string> } = {}) {
   const browser = options.browser !== false;
   const res = await app.inject({
     method,
@@ -1833,35 +1836,35 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
   });
 });
 
+const login = async (loginId: string) => `__Host-iy_session=${(await ctx.service.login({ loginId, password: PASSWORD })).sessionToken}`;
+
+/** A mail asked an approval for, as the compose window sends it (multipart). */
+async function ask(cookie: string, changes: Record<string, unknown> = {}) {
+  const boundary = `----form${randomBytes(8).toString('hex')}`;
+  const message = { clientToken: randomBytes(12).toString('base64url'), mailboxId: 'sponsorship', to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶', body: '取引先 ご担当者様\n\n合成の本文です。', replyToReceiptId: null, markThreadDone: false, note: '宛名を見てください。', ...changes };
+  const payload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n${JSON.stringify(message)}\r\n`, 'utf8'),
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="attachments"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-synthetic\r\n--${boundary}--\r\n`, 'utf8'),
+  ]);
+  const res = await app.inject({ method: 'POST', url: '/api/mail/approvals', headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': `multipart/form-data; boundary=${boundary}`, cookie }, payload });
+  expect(res.statusCode).toBe(201);
+  return (res.json() as { id: string }).id;
+}
+
+/** The member of the connection reviews 協賛, where another member's mail waits for an approval. */
+async function reviewing(scopes: string[], more: Parameters<typeof build>[0] = {}) {
+  await build({ ...more, mcp: { scopes } });
+  const { session, memberId } = await people();
+  await register(ctx, OTHER, '21110003');
+  const chair = await login('21110001');
+  expect((await call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', review: true } })).status).toBe(200);
+  return { session, chair, author: await login('21110003') };
+}
+
 describe('MCP: 送る前のメールを読む・承認待ちの本文を直す（mail:outgoing・mail:revise、2026-12-31）', () => {
   const OUTGOING_TOOLS = ['mail_list_approvals', 'mail_get_approval', 'mail_list_own_drafts', 'mail_get_own_draft'];
   const SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write'];
   const REVISE = ['mail:outgoing', 'mail:revise'];
-
-  const login = async (loginId: string) => `__Host-iy_session=${(await ctx.service.login({ loginId, password: PASSWORD })).sessionToken}`;
-
-  /** A mail asked an approval for, as the compose window sends it (multipart). */
-  async function ask(cookie: string, changes: Record<string, unknown> = {}) {
-    const boundary = `----form${randomBytes(8).toString('hex')}`;
-    const message = { clientToken: randomBytes(12).toString('base64url'), mailboxId: 'sponsorship', to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶', body: '取引先 ご担当者様\n\n合成の本文です。', replyToReceiptId: null, markThreadDone: false, note: '宛名を見てください。', ...changes };
-    const payload = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n${JSON.stringify(message)}\r\n`, 'utf8'),
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="attachments"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-synthetic\r\n--${boundary}--\r\n`, 'utf8'),
-    ]);
-    const res = await app.inject({ method: 'POST', url: '/api/mail/approvals', headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': `multipart/form-data; boundary=${boundary}`, cookie }, payload });
-    expect(res.statusCode).toBe(201);
-    return (res.json() as { id: string }).id;
-  }
-
-  /** The member of the connection reviews 協賛, where another member's mail waits for an approval. */
-  async function reviewing(options: { mailPrivate?: boolean } = {}) {
-    await build({ mcp: { scopes: SCOPES }, ...options });
-    const { session, memberId } = await people();
-    await register(ctx, OTHER, '21110003');
-    const chair = await login('21110001');
-    expect((await call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', review: true } })).status).toBe(200);
-    return { session, chair, author: await login('21110003') };
-  }
 
   it('is offered only where mcp.json names it, and never comes to a connection made without it', async () => {
     await build();
@@ -1880,7 +1883,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('reads what waits for the member\'s approval whole, as the screen shows it, and changes nothing', async () => {
-    const { session, author } = await reviewing();
+    const { session, author } = await reviewing(SCOPES);
     const id = await ask(author, { sendAt: new Date(ctx.clock.now + 86_400_000).toISOString() });
     const client = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
 
@@ -1905,7 +1908,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('shows what a reviewer changed beside what the author asked for', async () => {
-    const { session, author } = await reviewing();
+    const { session, author } = await reviewing(SCOPES);
     const id = await ask(author);
     const edited = await app.inject({ method: 'PATCH', url: `/api/mail/approvals/${id}`, headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': 'application/json', cookie: session }, payload: JSON.stringify({ expectedVersion: 1, to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶（改）', body: '取引先 ご担当者様\n\n合成の本文です。', replyTo: null, replyDue: null }) });
     expect(edited.statusCode).toBe(200);
@@ -1915,7 +1918,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('keeps to the people who may read a request on the screen, looked at again at every call', async () => {
-    const { session, chair, author } = await reviewing();
+    const { session, chair, author } = await reviewing(SCOPES);
     const id = await ask(author);
     const client = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
     expect(jsonOf(await client.callTool({ name: 'mail_list_approvals', arguments: {} })).toReview).toHaveLength(1);
@@ -1928,7 +1931,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('reads the drafts the member wrote on the screen, and nobody else\'s', async () => {
-    const { session, author } = await reviewing();
+    const { session, author } = await reviewing(SCOPES);
     const write = (cookie: string, subject: string) => call('POST', '/api/mail/drafts', { cookie, body: { content: { mailboxId: 'sponsorship', to: OUTSIDE, cc: '', bcc: 'hidden@partner.example', replyTo: '', subject, body: '書きかけの本文', replyDue: '', dueSentence: false, note: '見てください', sendAt: '2099-01-01T00:00', clientToken: randomBytes(16).toString('hex'), attachments: [{ filename: 'b.pdf', size: 3 }] } } });
     const theirs = await write(author, 'ほかの委員の下書き');
     expect(theirs.status).toBe(201);
@@ -1951,7 +1954,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('offers the change of a waiting mail only to a connection allowed it, beside the reading', async () => {
-    const { session } = await reviewing();
+    const { session } = await reviewing(SCOPES);
     const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
     expect(await names(['mail:outgoing'])).not.toContain('mail_revise_approval');
     // Without the reading there is nothing to read the version from, so the change does not come alone.
@@ -1963,7 +1966,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('changes the text of a waiting mail as its reviewer: it keeps waiting, nothing is sent, and the history says who and with what', async () => {
-    const { session, author } = await reviewing();
+    const { session, author } = await reviewing(SCOPES);
     const sendAt = new Date(ctx.clock.now + 86_400_000).toISOString();
     const id = await ask(author, { sendAt });
     const before = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
@@ -1994,7 +1997,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('takes the text alone: no recipient or subject, no older version, no control character', async () => {
-    const { session, author } = await reviewing();
+    const { session, author } = await reviewing(SCOPES);
     const id = await ask(author);
     const client = await mcpClient((await connect(session, REVISE)).access_token);
     const revise = async (args: Record<string, unknown>) => client.callTool({ name: 'mail_revise_approval', arguments: { approvalId: id, expectedVersion: 1, body: '直した本文です。', ...args } });
@@ -2012,7 +2015,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('keeps the text and the files\' names of a mail in 個人情報送信モード from the assistant, and lets it change nothing of it', async () => {
-    const { session, author } = await reviewing({ mailPrivate: true });
+    const { session, author } = await reviewing(SCOPES, { mailPrivate: true });
     const id = await ask(author, { body: 'SYNTHETIC-PRIVATE-BODY', privateSend: { memo: '搬入の車の予約' } });
     const client = await mcpClient((await connect(session, REVISE)).access_token);
     const answers: string[] = [];
@@ -2040,7 +2043,7 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   });
 
   it('refuses the change where the screen does: the member\'s own mail, a mailbox they do not review, a grant taken back', async () => {
-    const { session, chair, author } = await reviewing();
+    const { session, chair, author } = await reviewing(SCOPES);
     const id = await ask(author);
     const memberId = (await call('GET', '/api/session', { cookie: session })).json.user.id as string;
     const access = (body: Record<string, unknown>) => call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', ...body } });
@@ -2526,5 +2529,118 @@ describe('MCP: 物品と当日の連絡板を読む（items:read、2027-01-01）
     expect((await call('PUT', '/api/dayof/admin/settings', { cookie: chair, body: { startDate: today, endDate: today, rules: '合成の決め方', expectedVersion: (await call('GET', '/api/dayof/admin', { cookie: chair })).json.settings.version } })).status).toBe(200);
     expect((await call('POST', '/api/dayof/posts', { cookie: chair, body: { body: '合成の連絡', priority: 'urgent', place: '正門', departments: [], staffVisible: false, clientToken: 'synthetic-dayof-0001' } })).status).toBe(201);
     expect(await board()).toMatchObject({ active: true, day: { index: 1, total: 1 }, rules: '合成の決め方', posts: [{ priority: '至急', status: '掲示中', body: '合成の連絡', place: '正門' }], stillOut: null });
+  });
+});
+
+describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
+  const SCOPES = ['mail:read', 'mail:outgoing', 'office:read', 'confirm:prepare'];
+  const mine = async (cookie: string): Promise<McpProposalView[]> => (await call('GET', '/api/mcp/proposals', { cookie })).json.proposals;
+  /** What the press on the home screen does: the request of the proposal from the member's browser, then how it ended. */
+  const press = async (cookie: string, p: McpProposalView) => {
+    const request = proposalRequest(p);
+    const res = await call(request.method, request.url, { cookie, body: request.body });
+    if (res.status < 300) expect((await call('POST', `/api/mcp/proposals/${p.id}/settle`, { cookie, body: { outcome: 'done' } })).status).toBe(200);
+    return res;
+  };
+
+  it('is offered only where mcp.json names it and the member ticked it, and its reader needs mail:outgoing', async () => {
+    const { session } = await reviewing(SCOPES, { office: true });
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect((await names(['mail:read', 'mail:outgoing', 'office:read'])).filter((n) => n.includes('prepare') || n.startsWith('confirm'))).toEqual([]);
+    expect(await names(['confirm:prepare'])).toEqual(['whoami', 'confirm_list', 'board_prepare_post']);
+    expect((await names(['mail:outgoing', 'confirm:prepare'])).filter((n) => n.includes('prepare') || n.startsWith('confirm'))).toEqual(['confirm_list', 'board_prepare_post', 'mail_prepare_decision']);
+    expect(DEFAULT_MCP_SCOPES).not.toContain('confirm:prepare');
+    // No write route is opened to the tools for it.
+    expect(mcpWriteRoutes(['confirm:prepare', 'mail:outgoing'])).toEqual([]);
+  });
+
+  it('posts a notice only when the member presses: until then nothing is on the board', async () => {
+    const { session, author } = await reviewing(SCOPES, { office: true });
+    const client = await mcpClient((await connect(session, ['office:read', 'confirm:prepare'])).access_token);
+    const ask_ = { title: '合成のお知らせ', body: '本文の 1 行目\n2 行目' };
+    const made = jsonOf(await client.callTool({ name: 'board_prepare_post', arguments: ask_ }));
+    expect(made).toMatchObject({ what: '掲示板への投稿', state: '確認待ち', notice: { title: '合成のお知らせ', departments: '全委員', important: false }, openOnScreen: `${ORIGIN}/#/home` });
+    expect(made.next).toContain('押すまで、何も起きません');
+    // Asked again while it waits: the same one.
+    expect(jsonOf(await client.callTool({ name: 'board_prepare_post', arguments: ask_ })).confirmId).toBe(made.confirmId);
+    const wrong = await client.callTool({ name: 'board_prepare_post', arguments: { ...ask_, departments: ['無い部'] } });
+    expect(textOf(wrong)).toContain('部局の名前が見つかりません');
+    expect((await call('GET', '/api/bulletin', { cookie: session })).json.total).toBe(0);
+
+    const [waiting, ...rest] = await mine(session);
+    expect(rest).toEqual([]);
+    expect(waiting).toMatchObject({ id: made.confirmId, clientName: 'assistant.example.invalid', body: { kind: 'board_post', notice: { title: '合成のお知らせ', body: '本文の 1 行目\n2 行目' } } });
+    // Another member neither sees it nor settles it.
+    expect(await mine(author)).toEqual([]);
+    expect((await call('POST', `/api/mcp/proposals/${waiting!.id}/settle`, { cookie: author, body: { outcome: 'dismissed' } })).status).toBe(404);
+
+    expect((await press(session, waiting!)).status).toBe(201);
+    expect((await call('GET', '/api/bulletin', { cookie: session })).json.items).toMatchObject([{ title: '合成のお知らせ', authorName: '合成 太郎' }]);
+    expect(await mine(session)).toEqual([]);
+    expect(jsonOf(await client.callTool({ name: 'confirm_list' })).confirmations).toMatchObject([{ confirmId: made.confirmId, state: '委員が実行した' }]);
+    // The same request sent again is the same notice.
+    const again = proposalRequest(waiting!);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).json.replayed).toBe(true);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成のお知らせ');
+  });
+
+  it('approves for a time, sends or returns a mail only when the member presses, and not one that changed since', async () => {
+    const { session, author } = await reviewing(SCOPES);
+    const client = await mcpClient((await connect(session, ['mail:outgoing', 'confirm:prepare'])).access_token);
+    const prepare = async (args: Record<string, unknown>) => client.callTool({ name: 'mail_prepare_decision', arguments: args });
+    const local = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 16);
+
+    const id = await ask(author);
+    const at = Math.ceil((ctx.clock.now + 86_400_000) / 60_000) * 60_000;
+    expect(textOf(await prepare({ approvalId: id, expectedVersion: 9, decision: 'approve' }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare({ approvalId: id, expectedVersion: 1, decision: 'approve', sendAt: '2020-01-01T09:00' }))).toContain('今より後');
+    expect(textOf(await prepare({ approvalId: id, expectedVersion: 1, decision: 'return' }))).toContain('理由');
+    const made = jsonOf(await prepare({ approvalId: id, expectedVersion: 1, decision: 'approve', sendAt: local(at), comment: 'お願いします' }));
+    expect(made).toMatchObject({ what: 'メールの承認', state: '確認待ち', mail: { subject: '新年のご挨拶', to: [`取引先 ご担当者様 <${OUTSIDE}>`] } });
+    const state = async (approvalId: string) => (await call('GET', `/api/mail/approvals/${approvalId}`, { cookie: session })).json;
+    expect(await state(id)).toMatchObject({ state: 'pending', version: 1 });
+    expect(sent).toHaveLength(0);
+
+    const [approve] = await mine(session);
+    expect((await press(session, approve!)).status).toBe(200);
+    expect(await state(id)).toMatchObject({ state: 'scheduled', sendAt: new Date(at).toISOString(), decidedByName: '合成 太郎' });
+    expect(sent).toHaveLength(0);
+
+    // Changed on the screen after it was prepared: the route refuses the press, and the member puts it away.
+    const other = await ask(author, { subject: '合成の件名 2' });
+    await prepare({ approvalId: other, expectedVersion: 1, decision: 'approve', sendAt: null });
+    const m = (await state(other)).message;
+    expect((await call('PATCH', `/api/mail/approvals/${other}`, { cookie: session, body: { expectedVersion: 1, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: '画面で直した本文', replyTo: null, replyDue: null } })).status).toBe(200);
+    const [stale] = await mine(session);
+    expect((await press(session, stale!)).status).toBe(409);
+    expect(sent).toHaveLength(0);
+    expect((await call('POST', `/api/mcp/proposals/${stale!.id}/settle`, { cookie: session, body: { outcome: 'dismissed' } })).status).toBe(200);
+
+    jsonOf(await prepare({ approvalId: other, expectedVersion: 2, decision: 'return', comment: '日付を直してください' }));
+    const [back] = await mine(session);
+    expect((await press(session, back!)).status).toBe(200);
+    expect(await state(other)).toMatchObject({ state: 'returned', returnComment: '日付を直してください' });
+
+    const last = await ask(author, { subject: '合成の件名 3' });
+    jsonOf(await prepare({ approvalId: last, expectedVersion: 1, decision: 'approve', sendAt: null }));
+    const [now] = await mine(session);
+    expect((await press(session, now!)).status).toBe(200);
+    expect(sent).toHaveLength(1);
+    // The assistant cannot decide on what its member does not review: their own mail.
+    const own = await ask(session, { subject: '自分の依頼' });
+    expect((await prepare({ approvalId: own, expectedVersion: 1, decision: 'approve' })).isError).toBe(true);
+  });
+
+  it('prepares nothing for a mail in 個人情報送信モード: the assistant was not given its text', async () => {
+    const { session, author } = await reviewing(SCOPES, { mailPrivate: true });
+    const client = await mcpClient((await connect(session, SCOPES)).access_token);
+    const id = await ask(author, { privateSend: { memo: '搬入の車の予約' } });
+    for (const decision of [{ decision: 'approve', sendAt: null }, { decision: 'return', comment: '直してください' }]) {
+      const answer = await client.callTool({ name: 'mail_prepare_decision', arguments: { approvalId: id, expectedVersion: 1, ...decision } });
+      expect(answer.isError).toBe(true);
+      expect(textOf(answer)).toContain('個人情報送信モード');
+    }
+    expect((await call('GET', '/api/mcp/proposals', { cookie: session })).json).toEqual({ proposals: [] });
+    expect(sent).toHaveLength(0);
   });
 });

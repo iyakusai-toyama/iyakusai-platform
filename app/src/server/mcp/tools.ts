@@ -34,10 +34,12 @@ import type { MailForAssistants } from '../mailbox/routes.js';
 import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
+import { registerConfirmTools } from './confirm-tools.js';
 import { registerItemsTools } from './items-tools.js';
 import { registerOfficeTools } from './office-tools.js';
 import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
+import type { McpProposals } from './proposals.js';
 import { registerRecordsTools } from './records-tools.js';
 import { registerTriageTools } from './triage-tools.js';
 import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
@@ -65,6 +67,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// 確認待ちを作る (confirm:prepare) is in confirm-tools.ts: nothing it makes acts before the member's press (2027-01-01).
 // 物品と当日 (items:read) is in items-tools.ts, read-only (2027-01-01).
 // メールの整理 (mail:triage) is in triage-tools.ts, and 予定・決定事項に書く (office:write) in office-write-tools.ts (2027-01-01).
 // 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
@@ -122,6 +125,8 @@ export interface McpToolDeps {
   clock: () => string;
   /** The app's public origin: where a request opens on the screen. */
   origin: string;
+  /** AI からの確認待ち: what confirm:prepare puts before the member. */
+  proposals: McpProposals;
   /** One line per tool call: which tool, on what (IDs only), and whether it worked. Never an argument's text. */
   record: (entry: { tool: string; ok: boolean; target?: string }) => void;
   serverVersion: string;
@@ -322,6 +327,9 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
 
   // What is changed is read with mail_get_thread: without mail:read there is nothing to name.
   if (mail && has('mail:read') && has('mail:triage')) registerTriageTools({ server, run, mail, reader: mailReader, clock: deps.clock });
+
+  // What only a person may finish, prepared for their press on the screen.
+  if (has('confirm:prepare')) registerConfirmTools({ server, run, read: member.read, proposals: deps.proposals, discordUserId: member.discordUserId, clientName: member.clientName, approvals: mail?.approvals && has('mail:outgoing') ? { of: mail.approvals, reader: mailReader } : null, clock: deps.clock, origin: deps.origin });
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });

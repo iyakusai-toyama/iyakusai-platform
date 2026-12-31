@@ -24,6 +24,7 @@ import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { MCP_CONNECTIONS_FILE, McpConnections } from '../../src/server/mcp/connections.js';
 import { McpCallLog } from '../../src/server/mcp/runtime.js';
+import { McpProposals } from '../../src/server/mcp/proposals.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
 import { TaskService } from '../../src/task-service/server/domain/taskService.js';
@@ -68,6 +69,7 @@ const runtime = {
   // The real fetch of the client's metadata document, from claude.ai.
   clients: new ClientDirectory({ clients: mcpConfig.clients, now: () => ctx.clock.now }),
   calls: new McpCallLog(path.join(dir, 'mcp-calls.jsonl')),
+  proposals: McpProposals.memory(),
 };
 const taskService = await TaskService.open({ store: new MemoryStore(), faults: new FaultInjector() });
 const app = await buildApp({
