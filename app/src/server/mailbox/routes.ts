@@ -117,6 +117,11 @@ export interface MailboxRouteDeps {
   people: People;
   /** Discord ID of an account (the trial list names Discord accounts). */
   discordUserIdOf: (userId: string) => string | null;
+  /**
+   * This process's own request as a member (an AI connection's tool, discord-auth's readAs): no device is left open there,
+   * so the idle limit below does not ask for the password again (docs/mcp.md §1). Absent: no such request.
+   */
+  inProcess?: (request: FastifyRequest) => boolean;
   clock: () => string;
   now?: () => number;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
@@ -613,6 +618,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   function reader(request: FastifyRequest, use: boolean): User {
     const { user, session } = signedIn(request);
     if (!opens(session.discordUserId)) throw notFound();
+    if (deps.inProcess?.(request)) return user;
     const at = now();
     if (idle(session, at)) {
       throw new HttpError(401, { error: REAUTH_REQUIRED, message: `メールを開くには、もう一度本人確認をしてください（この端末で ${rt.config.idleHours} 時間メールを使っていなかったため）。` });

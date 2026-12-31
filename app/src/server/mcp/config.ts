@@ -16,7 +16,7 @@ import { listedKeys } from '../config-names.js';
 // - members (optional): Discord user IDs; when not empty, only these members can connect (a trial before everyone).
 // - scopes (optional): the parts offered. Left out: mail and tasks. 会計 (books:read, and books:write to book in it) and
 //   mail on its way out (mail:outgoing to read it, mail:revise to change the text of what waits for an approval) and
-//   事務 (office:read) are offered only when written here.
+//   事務 (office:read), 連絡先と団体 (contacts:read) and 公式LINE (line:read) are offered only when written here.
 // - connectionDays (optional, 1-365, default 90): how long a connection lasts before the member signs it in again.
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
 // - registration (optional): the registration endpoint (RFC 7591) for assistants that do not name themselves with a

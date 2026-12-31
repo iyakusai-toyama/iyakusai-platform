@@ -35,6 +35,7 @@ import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
 import { registerOfficeTools } from './office-tools.js';
+import { registerContactTools, registerLineTools } from './people-tools.js';
 import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
 
 // The tools an AI assistant is given (2026-12-18, ../../../docs/mcp.md). Each acts as the member who made the
@@ -60,6 +61,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
 // 事務 (office:read, 2027-01-01) is in office-tools.ts: the board, News, the decision register, the calendar and the
 // minutes, to read, through the screens' own routes.
 //
@@ -306,6 +308,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   if (mail && has('mail:outgoing')) registerOutgoingMailTools({ server, run, mail, reader: mailReader, revise: has('mail:revise'), clientName: member.clientName, clock: deps.clock, origin: deps.origin });
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
+  if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
+  if (has('line:read')) registerLineTools({ server, run, read: member.read });
 
   const drafts = mail?.drafts ?? null;
   const sendOptions = mail?.sendOptions ?? null;
