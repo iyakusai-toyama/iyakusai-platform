@@ -266,6 +266,7 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
 
   const invoiceRow = (i: InvoiceView) => ({
     invoiceId: i.id,
+    version: i.version,
     number: i.number,
     orgId: i.orgId,
     org: i.orgName,
