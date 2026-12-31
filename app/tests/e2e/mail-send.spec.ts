@@ -536,6 +536,20 @@ test('a reply is written in the compose window beside its thread, kept as a draf
   expect(sent[0]!.message).toMatchObject({ subject: 'Re: 合成メールの問い合わせ', replyToReceiptId: 'rc_0000000000000001', markThreadDone: false });
 });
 
+test('many mails within the hour are sent as ever: the notice says how many they were', async ({ page }) => {
+  const { sent } = await mailbox(page, { sendAnswer: { json: { status: 'sent', receiptId: 'rc_0000000000000002', threadId: 'th_0000000000000001', threadDone: false, recentSends: 31 }, status: 200 } });
+  await page.goto('/#/all?thread=th_0000000000000001');
+  await page.getByRole('button', { name: '返信', exact: true }).click();
+  const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
+  await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\nお問い合わせありがとうございます。');
+  await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
+  await compose.getByRole('button', { name: '送信する' }).click();
+  await expect(page.getByTestId('dock-notice')).toContainText('この 1 時間に 31 通送信しています。');
+  await expect(compose).toBeHidden();
+  expect(sent).toHaveLength(1);
+});
+
 test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛先, and keeps the recipients when the draft is put in', async ({ page }) => {
   await mailbox(page);
   const fake = await installBotFake(page);

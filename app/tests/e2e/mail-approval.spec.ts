@@ -78,7 +78,7 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
       const form = readForm(route.request().postDataBuffer()!);
       forms.push({ method, path, ...form });
       const message = messageOf(form.message);
-      const made = request(`ar_${String(requests.length + 1).padStart(16, '0')}`, { mine: true, canReview: false, authorName: ME, message, sendAt: message.sendAt ?? null, subject: message.subject, to: message.to, note: form.message.note, attachments: form.files.map((filename, idx) => ({ idx, filename, contentType: 'application/octet-stream', size: 2048 })), history: [{ at: '2026-11-11T02:00:00Z', actorName: ME, action: 'submitted', detail: null }] });
+      const made = request(`ar_${String(requests.length + 1).padStart(16, '0')}`, { mine: true, canReview: false, authorName: ME, message, sendAt: message.sendAt ?? null, subject: message.subject, to: message.to, note: form.message.note, attachments: form.files.map((filename, idx) => ({ idx, filename, contentType: 'application/octet-stream', size: 2048 })), history: [{ at: '2026-11-11T02:00:00Z', actorName: ME, action: 'submitted', detail: form.message.note || null }] });
       requests.push(made);
       return respond(made, 201);
     }
@@ -163,12 +163,12 @@ test('a member whose mail needs an approval asks for it from the compose form an
   await compose.getByLabel('件名').fill('協賛のお願い');
   const body = await compose.getByLabel('本文').inputValue();
   await compose.getByLabel('本文').fill(`取引先 ご担当者様\n\nお世話になっております。${body}`);
-  await compose.getByLabel('校閲者へのひとこと（任意）').fill('宛名の書き方を見てください。');
+  await compose.getByLabel('校閲者への申し送り（任意）').fill('宛名の書き方を見てください。');
   await compose.getByRole('button', { name: '依頼内容を確認' }).click();
 
   const ask = compose.getByRole('button', { name: '承認を依頼する' });
   await expect(compose.getByRole('heading', { name: '依頼内容の確認' })).toBeVisible();
-  await expect(compose.getByTestId('preview-note')).toHaveText('校閲者へのひとこと：宛名の書き方を見てください。');
+  await expect(compose.getByTestId('preview-note')).toHaveText('校閲者への申し送り：宛名の書き方を見てください。');
   await expect(ask).toBeDisabled();
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-approval-ask-mobile.png', fullPage: true });
@@ -183,6 +183,7 @@ test('a member whose mail needs an approval asks for it from the compose form an
   const detail = page.getByTestId('approval-detail');
   await expect(detail.getByRole('heading', { name: '協賛のお願い' })).toBeVisible();
   await expect(detail.getByText('校閲者の承認を待っています。')).toBeVisible();
+  await expect(detail.getByTestId('approval-request-note')).toContainText('宛名の書き方を見てください。');
   await expect(detail.getByRole('button', { name: '承認して送信' })).toHaveCount(0);
   expect(forms).toHaveLength(1);
   expect(forms[0]).toMatchObject({ method: 'POST', path: '/api/mail/approvals', message: { mailboxId: 'contact', subject: '協賛のお願い', note: '宛名の書き方を見てください。', to: ['取引先 ご担当者様 <sender@partner.example>'] } });
@@ -334,7 +335,7 @@ test.describe('a time to send at', () => {
     // The author's time is chosen from the start.
     await expect(detail.getByTestId('approval-when-at')).toBeChecked();
     await expect(detail.getByTestId('approval-send-at')).toHaveValue('2030-01-01T00:00');
-    await detail.getByLabel('申し送り（任意）').fill('良い文面です。次は敬称をそろえてください。');
+    await detail.getByLabel('書いた人への申し送り（任意）').fill('良い文面です。次は敬称をそろえてください。');
     const approve = detail.getByTestId('approval-approve');
     await expect(approve).toBeDisabled();
     await detail.getByTestId('approval-confirm').check();
@@ -357,7 +358,7 @@ test.describe('a time to send at', () => {
     // No wish: at once from the start; the time used last is one press away.
     await list.getByTestId('approval-row').filter({ hasText: '二通目' }).click();
     await expect(detail.getByTestId('approval-when-now')).toBeChecked();
-    await expect(detail.getByLabel('申し送り（任意）')).toHaveValue('');
+    await expect(detail.getByLabel('書いた人への申し送り（任意）')).toHaveValue('');
     await detail.getByTestId('approval-when-at').check();
     await detail.getByTestId('approval-send-at-again').click();
     await expect(detail.getByTestId('approval-send-at')).toHaveValue('2030-01-01T00:00');

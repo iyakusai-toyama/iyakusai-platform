@@ -79,7 +79,6 @@ export function OrganizationsPanel() {
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(orgFromHash);
   const [checked, setChecked] = useState<Map<string, string>>(new Map());
-  const [selectNotice, setSelectNotice] = useState<string | null>(null);
   const [openBatches, setOpenBatches] = useState<OrgMailBatchSummary[]>([]);
   const [view, setView] = useState<View>({ kind: 'browse' });
   const [payments, setPayments] = useState<PaymentsMe | null>(null);
@@ -153,14 +152,8 @@ export function OrganizationsPanel() {
   const stages = kind ? meta?.stages[kind] ?? null : null;
   const totalPages = list ? Math.max(1, Math.ceil(list.total / PAGE_SIZE)) : 1;
   const reload = () => setReloadKey((n) => n + 1);
-  const batchLimit = meta?.limits.batch ?? 30;
 
   const pick = (id: string, name: string, on: boolean) => {
-    if (on && !checked.has(id) && checked.size >= batchLimit) {
-      setSelectNotice(`一斉送信は ${batchLimit} 団体までです。ほかの団体を選ぶには、選んだ団体の選択を解除してください。`);
-      return;
-    }
-    setSelectNotice(null);
     setChecked((prev) => {
       const next = new Map(prev);
       if (on) next.set(id, name);
@@ -178,21 +171,9 @@ export function OrganizationsPanel() {
         for (const i of list.items) next.delete(i.id);
         return next;
       });
-      setSelectNotice(null);
       return;
     }
-    const next = new Map(checked);
-    let skipped = 0;
-    for (const i of list.items) {
-      if (next.has(i.id)) continue;
-      if (next.size >= batchLimit) {
-        skipped += 1;
-        continue;
-      }
-      next.set(i.id, i.name);
-    }
-    setChecked(next);
-    setSelectNotice(skipped > 0 ? `一斉送信は ${batchLimit} 団体までのため、${skipped} 件は選べませんでした。` : null);
+    setChecked(new Map([...checked, ...list.items.map((i) => [i.id, i.name] as const)]));
   };
 
   if (view.kind === 'accounting' && payments?.canView) {
@@ -315,7 +296,6 @@ export function OrganizationsPanel() {
                     setPage(1);
                     // A selection made for another year is not sent by accident: it is cleared.
                     setChecked(new Map());
-                    setSelectNotice(null);
                   }}
                 >
                   {[THIS_YEAR, THIS_YEAR - 1, THIS_YEAR + 1].map((y) => (
@@ -394,13 +374,8 @@ export function OrganizationsPanel() {
             {mailOn && (
               <label className="orgs-check">
                 <input type="checkbox" checked={allOnPage} disabled={!list || list.items.length === 0} onChange={(e) => togglePage(e.target.checked)} />
-                表示中の {list?.items.length ?? 0} 件を選ぶ（一斉送信は {batchLimit} 団体まで）
+                表示中の {list?.items.length ?? 0} 件を選ぶ
               </label>
-            )}
-            {selectNotice && (
-              <p className="status warning" role="status">
-                {selectNotice}
-              </p>
             )}
           </div>
 
@@ -499,7 +474,7 @@ export function OrganizationsPanel() {
             <div className="orgs-selected-bar" role="region" aria-label="一斉送信の選択">
               <div className="orgs-selected-names">
                 <strong>
-                  {checked.size} / {batchLimit} 団体を選んでいます
+                  {checked.size} 団体を選んでいます
                 </strong>
                 <span className="hint">{[...checked.values()].join('、')}</span>
               </div>
@@ -507,10 +482,7 @@ export function OrganizationsPanel() {
                 <button
                   type="button"
                   className="secondary"
-                  onClick={() => {
-                    setChecked(new Map());
-                    setSelectNotice(null);
-                  }}
+                  onClick={() => setChecked(new Map())}
                 >
                   選択を解除
                 </button>

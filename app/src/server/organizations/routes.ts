@@ -64,7 +64,7 @@ import { changedFields, type BatchRow, type HistoryRaw, type ItemStatus, type Or
 
 const SEND_STALE_MS = 10 * 60_000;
 const HISTORY_REVERTABLE = ['updated', 'imported', 'reverted'];
-/** The most recipients a batch request names. The limit for sending (ORG_LIMITS.batch) is checked with a message. */
+/** The most organizations one request names: the size of a request, not a rule (an import takes as many rows). */
 const BATCH_REQUEST_MAX = 1000;
 
 export interface OrganizationRouteDeps extends ContactRouteDeps {
@@ -307,7 +307,6 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
       kinds: [...ORG_KINDS],
       placeholders: [...MAIL_PLACEHOLDERS],
       limits: {
-        batch: ORG_LIMITS.batch,
         importRows: ORG_LIMITS.importRows,
         sendChunk: ORG_LIMITS.sendChunk,
         templateBody: ORG_LIMITS.templateBody,
@@ -722,9 +721,6 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
   app.post('/api/organizations/mail/batches', async (request, reply) => {
     const user = mailMember(request);
     const body = deps.parse(batchBody, request.body);
-    if (body.organizationIds.length > ORG_LIMITS.batch) {
-      throw new DomainError('validation', `一斉送信は ${ORG_LIMITS.batch} 団体までです（今は ${body.organizationIds.length} 団体）。団体を減らしてください。`, { field: 'organizationIds' });
-    }
     const from = fromBox(user, body.mailboxId);
     const known = store.batchByToken(body.clientToken);
     if (known) {
@@ -827,13 +823,6 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
           }
         } catch (err) {
           const code = err instanceof HttpError ? String(err.body.error) : err instanceof DomainError ? err.code : '';
-          if (code === 'too_many_sends') {
-            // Refused before anything was stored: the message stays pending for a later request.
-            store.setItem(batchId, item.idx, { status: 'pending' });
-            notice = 'この時間に送れる上限に達したため、ここで止めました。残りは時間をおいてから「続きを送る」で送れます。';
-            stopped = true;
-            break;
-          }
           if (code === 'forbidden' || code === 'mail_unavailable' || code === 'send_unavailable') {
             // The grant or the setting is gone: nothing was sent, and no further message is tried now.
             store.setItem(batchId, item.idx, { status: 'pending' });

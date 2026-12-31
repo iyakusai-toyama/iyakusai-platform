@@ -36,8 +36,6 @@ export const ORG_LIMITS = {
   templateName: 40,
   templateSubject: 200,
   templateBody: 20_000,
-  /** Recipients in one mail batch: the same as the hourly limit of sending (30 messages an hour per person). */
-  batch: 30,
   /** Rows in one import (not counting the header). */
   importRows: 1000,
   importColumns: 60,
@@ -49,6 +47,9 @@ export const ORG_LIMITS = {
   /** Rows sent in one request of a batch; the screen repeats the request until the batch is finished. */
   sendChunk: 5,
 } as const;
+
+/** Above this many organizations in one batch the screen says how many they are (2026-12-31, the chair: no limit, only a notice). */
+export const MANY_ORGANIZATIONS = 30;
 
 export interface OrgInput {
   kind: OrgKind;
@@ -620,7 +621,7 @@ export interface OrgMeta {
   kindLabels: Record<OrgKind, string>;
   kinds: OrgKind[];
   placeholders: string[];
-  limits: { batch: number; importRows: number; sendChunk: number; templateBody: number; templateSubject: number; attachments: number; attachmentBytes: number };
+  limits: { importRows: number; sendChunk: number; templateBody: number; templateSubject: number; attachments: number; attachmentBytes: number };
   /** `readable`: the person may read mail (the mail screens' sign-in and trial rules). Sending is shown only when `enabled`. */
   mail: { enabled: boolean; readable: boolean; from: { mailboxId: string; name: string; address: string }[] };
   /** Members who can be put in charge of an organization. */

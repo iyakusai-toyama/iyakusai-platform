@@ -98,11 +98,11 @@ function sendTime(value: string, now: Date): string {
   return new Date(ms).toISOString();
 }
 
-/** Whether a scheduled mail that did not go out may go out later as it is: the mail server was away or busy, or the hourly limit. */
+/** Whether a scheduled mail that did not go out may go out later as it is: the mail server was away or busy. */
 function retryable(err: unknown): boolean {
   if (err instanceof SendRefusedError) return err.temporary;
   if (err instanceof DomainError) return false;
-  if (err instanceof HttpError) return err.status === 409 || err.status === 429 || err.status >= 500;
+  if (err instanceof HttpError) return err.status === 409 || err.status >= 500;
   return true;
 }
 
@@ -166,7 +166,7 @@ export class MailApprovals {
         authorName: this.name(row.author_id),
         subject: message.subject,
         sendAt: kind === 'requested' ? (message.sendAt ?? null) : row.state === 'scheduled' ? (schedule?.send_at ?? null) : null,
-        hasComment: (kind === 'approved' || kind === 'scheduled') && this.approvalComment(row) !== null,
+        hasComment: kind === 'requested' ? row.note !== '' : (kind === 'approved' || kind === 'scheduled') && this.approvalComment(row) !== null,
         direct: schedule?.direct === 1,
       });
     } catch {
@@ -199,7 +199,7 @@ export class MailApprovals {
     return row;
   }
 
-  /** 申し送り: the reviewer's words with the approval that holds now. */
+  /** 書いた人への申し送り: the reviewer's words with the approval that holds now. */
   private approvalComment(row: SendRequestRow): string | null {
     if (!['scheduled', 'sending', 'sent', 'unknown'].includes(row.state)) return null;
     return requestHistory(this.store, row.id).findLast((h) => h.action === 'approved')?.detail ?? null;
@@ -298,9 +298,10 @@ export class MailApprovals {
     return { filename: file.filename, content: file.content };
   }
 
+  /** 校閲者への申し送り: the author's words to the reviewers with the request. */
   private note(value: string): string {
     const note = value.replace(/\r\n/g, '\n').trim();
-    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者へのひとことは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
+    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
     return note;
   }
 
@@ -397,7 +398,7 @@ export class MailApprovals {
       row.version,
       ['returned', 'stopped'],
       { ...content, state: !direct ? 'pending' : sendAt ? 'scheduled' : 'sending' },
-      !direct ? { actorId: user.id, action: 'resubmitted' } : sendAt ? { actorId: user.id, action: 'scheduled', detail: sendAt } : [],
+      !direct ? { actorId: user.id, action: 'resubmitted', detail: note || null } : sendAt ? { actorId: user.id, action: 'scheduled', detail: sendAt } : [],
       now.toISOString(),
     );
     if (!done) throw conflict();
@@ -514,7 +515,7 @@ export class MailApprovals {
         changeRequest(this.store, row.id, null, ['sending'], { state: 'unknown' }, { actorId: actor.id, action: 'send_unknown' }, new Date().toISOString());
         throw err;
       }
-      // Refused before anything went out (a rule of the mail, the hourly limit, the mail server): it waits as before.
+      // Refused before anything went out (a rule of the mail, the mail server): it waits as before.
       changeRequest(this.store, row.id, null, ['sending'], before, { actorId: actor.id, action: 'send_failed', detail: err instanceof Error ? err.message.slice(0, 300) : null }, new Date().toISOString());
       if (code === 'send_failed') throw new HttpError(502, { error: 'send_failed', message: `メールを送信できませんでした。${again}` });
       throw err;
@@ -640,7 +641,7 @@ export class MailApprovals {
         changeRequest(this.store, id, null, ['sending'], { state: 'scheduled', schedule: { error: reason } }, [], at);
         const wait = Math.min((this.retries.get(id)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_LAST_MS);
         this.retries.set(id, { at: clock().getTime() + wait, wait });
-        return codeOf(err) === 'too_many_sends' ? 'done' : 'refused';
+        return 'refused';
       }
       this.retries.delete(id);
       const back: RequestChange = this.isDirect(row) ? { state: 'stopped' } : { state: 'pending', decided_by: null, decided_at: null };

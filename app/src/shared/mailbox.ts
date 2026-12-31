@@ -168,7 +168,15 @@ export interface MailSendResponse {
   threadDone: boolean;
   /** The reply deadline as kept: 'set', 'failed' (the mail is sent; set it again on the screen), or 'none' (none asked). */
   replyWait?: 'none' | 'set' | 'failed';
+  /** How many mails this person sent within the last hour, this one included; only above MANY_SENDS_AN_HOUR. */
+  recentSends?: number;
 }
+
+/**
+ * Above this many mails an hour the sender is told how many went out (2026-12-31, the chair: no limit, only a notice).
+ * Nothing is refused: the number is there to be noticed when it is not their own doing.
+ */
+export const MANY_SENDS_AN_HOUR = 30;
 
 /** Error code: the connection ended after the message was handed over; it may have been sent. Do not send it again. */
 export const SEND_UNKNOWN = 'send_unknown';
@@ -202,7 +210,7 @@ export const MAIL_APPROVAL_STATE_LABELS: Record<MailApprovalState, string> = {
   withdrawn: '取り下げ',
 };
 
-export const MAIL_APPROVAL_NOTE_MAX = 500;
+export const MAIL_APPROVAL_NOTE_MAX = 1000;
 export const MAIL_APPROVAL_COMMENT_MAX = 1000;
 
 /** GET /api/mail/status: what waits for this person. */
@@ -270,7 +278,7 @@ export interface MailApprovalSummary {
   delayed?: boolean;
 }
 
-/** scheduled, rescheduled: detail is the time (ISO). approved: detail is the reviewer's words to the author. sent_on_time: sent by the server at the scheduled time. */
+/** scheduled, rescheduled: detail is the time (ISO). submitted, resubmitted: detail is the author's words to the reviewers. approved: detail is the reviewer's words to the author. sent_on_time: sent by the server at the scheduled time. */
 export type MailApprovalAction =
   | 'submitted'
   | 'resubmitted'
@@ -296,7 +304,7 @@ export interface MailApprovalDetail extends MailApprovalSummary {
   note: string;
   /** The reviewer's words with the return; null unless it was returned. */
   returnComment: string | null;
-  /** 申し送り (2026-12-31): the reviewer's words to the author with the approval; null while it is not approved, or none. */
+  /** 書いた人への申し送り (2026-12-31): the reviewer's words to the author with the approval; null while it is not approved, or none. */
   approvalComment?: string | null;
   /** Why a scheduled send has not gone out: it could not be sent, or is tried again soon (2026-12-31). Null: nothing wrong. */
   sendError?: string | null;

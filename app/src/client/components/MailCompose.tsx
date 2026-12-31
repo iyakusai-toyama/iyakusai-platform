@@ -109,7 +109,8 @@ export function submittedNoteText(detail: MailApprovalDetail, mock = false): str
 export function sentNoteText(result: MailSendResponse): string {
   const base = result.threadDone ? '送信しました。スレッドを「完了」にしました。' : '送信しました。';
   const waitNote = result.replyWait === 'set' ? ' 返事待ちとして記録しました。' : result.replyWait === 'failed' ? ' ただし回答期限は保存できませんでした。下の「期限」から入力し直してください。' : '';
-  return base + waitNote;
+  const manyNote = result.recentSends ? ` この 1 時間に ${result.recentSends} 通送信しています。心当たりがないときは、システム課に知らせてください。` : '';
+  return base + waitNote + manyNote;
 }
 
 export { newDraft, replyDraft, signature, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
@@ -372,7 +373,7 @@ export function MailCompose({
     else if (due && due < today) next.replyDue = '回答期限は今日以降の日付にしてください。';
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
-    if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者へのひとことは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
+    if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
     const timeProblem = isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
     if (timeProblem) next.sendAt = `${timeProblem}${needsApproval ? '決めないときは、日時を消してください。' : 'すぐ送信するときは、日時を消してください。'}`;
     setErrors(next);
@@ -689,7 +690,7 @@ export function MailCompose({
           )}
           {needsApproval && (
             <>
-              <label htmlFor={`${p}-note`}>校閲者へのひとこと（任意）</label>
+              <label htmlFor={`${p}-note`}>校閲者への申し送り（任意）</label>
               <textarea
                 id={`${p}-note`}
                 rows={2}
@@ -706,7 +707,7 @@ export function MailCompose({
               />
               {errorOf('note')}
               <p className="field-hint" id={`${p}-note-hint`}>
-                見てほしい所や急ぎの事情があれば書きます。相手には送信されません。
+                見てほしい所や急ぎの事情があれば書きます。この受信箱の校閲者に見えます。相手には送信されません。
               </p>
             </>
           )}
@@ -802,7 +803,7 @@ export function MailCompose({
           {draft.replyToReceiptId && markDone && <p className="hint">送信したあと、このスレッドを「完了」にします。</p>}
           {needsApproval && note.trim() && (
             <p className="hint approval-note" data-testid="preview-note">
-              校閲者へのひとこと：{note.trim()}
+              校閲者への申し送り：{note.trim()}
             </p>
           )}
           <section className="compose-screen" aria-labelledby={`${p}-screen-title`} data-testid="compose-screen">
