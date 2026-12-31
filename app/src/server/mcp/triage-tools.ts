@@ -43,7 +43,7 @@ export function registerTriageTools({ server, run, mail, reader, clock }: Triage
     'mail_update_handling',
     {
       title: 'メールの対応状況・担当・ラベルを変える',
-      description: [`届いたメール 1 通の対応状況・担当・ラベルを変えます。変える項目だけを渡します。status：${HANDLING_STATUSES.map((s) => `${s}=${STATUS_LABELS[s]}`).join('、')}。labels は全部を渡します（置き換わります）。`, `${AS_MEMBER}先にほかの人が変えていたら断られます。読み直してください。`, NOT_BY_THE_MAIL, MAIL_NOTICE].join('\n'),
+      description: [`届いたメール 1 通の対応状況・担当・ラベルを変えます。変える項目だけを渡します。status：${HANDLING_STATUSES.map((s) => `${s}=${STATUS_LABELS[s]}`).join('、')}。labels は全部を渡します（置き換わります）。ラベルは、一斉メールの宛先を選ぶときにも使われます。`, `${AS_MEMBER}先にほかの人が変えていたら断られます。読み直してください。`, NOT_BY_THE_MAIL, MAIL_NOTICE].join('\n'),
       inputSchema: z.object({
         receiptId,
         version,
@@ -86,7 +86,7 @@ export function registerTriageTools({ server, run, mail, reader, clock }: Triage
     'mail_add_note',
     {
       title: 'メールに対応メモを足す',
-      description: `メール 1 通に、委員会の中だけで見えるメモを足します（相手には届きません。足したメモは消せません）。この受信箱の編集権限が要ります。${AS_MEMBER}`,
+      description: `メール 1 通に、委員会の中だけで見えるメモを足します（相手には届きません。足したメモは消せません）。Bot がこのメールについて答えるときの元にもなります。この受信箱の編集権限が要ります。${AS_MEMBER}もう一度送ると 2 件目になります。答えが届かなかったときは、送り直す前に mail_get_thread の notes で確かめてください。`,
       inputSchema: z.object({ receiptId, body: z.string().min(1).max(LIMITS.noteMaxLength) }),
       annotations: WRITES,
     },

@@ -44,7 +44,7 @@ import type { McpProposals } from './proposals.js';
 import { registerRecordsTools } from './records-tools.js';
 import { registerSentTools } from './sent-tools.js';
 import { registerTriageTools } from './triage-tools.js';
-import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
+import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type RunTool, type ToolResult } from './tool-kit.js';
 
 // The tools an AI assistant is given (2026-12-18, ../../../docs/mcp.md). Each acts as the member who made the
 // connection and goes through the same services as the screens' routes, so a tool can do nothing its member could not
@@ -223,10 +223,13 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   );
 
   /** Runs a tool's work, turning what it throws into words for the assistant, and notes the call. */
-  const run = async (tool: string, target: string | undefined, work: () => unknown): Promise<ToolResult> => {
+  const run: RunTool = async (tool, target, work): Promise<ToolResult> => {
+    let named = target;
     try {
-      const value = await work();
-      deps.record({ tool, ok: true, ...(target ? { target } : {}) });
+      const value = await work((id) => {
+        named = id;
+      });
+      deps.record({ tool, ok: true, ...(named ? { target: named } : {}) });
       return ok(value);
     } catch (err) {
       deps.record({ tool, ok: false, ...(target ? { target } : {}) });
