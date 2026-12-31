@@ -2217,7 +2217,9 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(SCOPES);
     // A server without the official LINE account says so, not an empty list.
     const client = await mcpClient((await connect(session, ['line:read'])).access_token);
-    expect((await client.callTool({ name: 'line_list_conversations', arguments: {} })).isError).toBe(true);
+    const none = await client.callTool({ name: 'line_list_conversations', arguments: {} });
+    expect(none.isError).toBe(true);
+    expect(textOf(none)).toContain('このサーバーで使っていないか');
     await app.close();
     mail.close();
 
@@ -2360,12 +2362,19 @@ describe('MCP: 会計の帳簿を読む（books:records、2027-01-01）', () => 
     expect(jsonOf(await client.callTool({ name: 'books_financial_report', arguments: { details: group.name } })).details).toMatchObject({ name: group.name, page: 1 });
 
     const cash = await screen('/api/books/ledger/cash');
+    const cashPage = jsonOf(await client.callTool({ name: 'books_cash', arguments: { page: 2 } }));
+    expect(cashPage).toMatchObject({ page: 2, entriesTotal: cash.entries.length });
+    expect(cashPage.entries).toHaveLength(cash.entries.slice(100, 200).length);
     expect(jsonOf(await client.callTool({ name: 'books_cash', arguments: {} }))).toMatchObject({ entriesTotal: cash.entries.length, accounts: cash.cashAccounts.map((a: { title: string; balanceYen: number }) => ({ title: a.title, balanceYen: a.balanceYen })) });
 
     const close = await screen('/api/books/ledger/month-close');
     const next = jsonOf(await client.callTool({ name: 'books_month_close', arguments: {} }));
     expect(next).toMatchObject({ closedThrough: close.closedThrough, next: { month: close.target.month, ready: close.target.ready } });
     expect(next.next.checks.map((c: { label: string }) => c.label)).toEqual(close.target.checks.map((c: { label: string }) => c.label));
+    expect(next.note).toBeUndefined();
+    // A month that cannot be closed now is answered with the one offered, and the answer says so.
+    const other = jsonOf(await client.callTool({ name: 'books_month_close', arguments: { month: '2000-01' } }));
+    expect(other).toMatchObject({ next: { month: close.target.month }, note: expect.stringContaining('2000-01') });
     // The report is of a closed month only: the route's own refusal.
     if (close.closedMonths.length === 0) expect((await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.target.month } })).isError).toBe(true);
     else expect(jsonOf(await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.closedMonths[0].month } }))).toMatchObject({ month: close.closedMonths[0].month });
@@ -2428,6 +2437,29 @@ describe('MCP: 予定と決定事項に書く・メールを整理する（offic
     const wrong = await client.callTool({ name: 'calendar_create_event', arguments: { ...ask, date: '2026-02-30' } });
     expect(wrong.isError).toBe(true);
     expect(office!.calendar.get(made.eventId)).toMatchObject({ version: 2 });
+    // The log names what was made, not only that something was.
+    expect(runtime.calls.memory).toEqual(expect.arrayContaining([expect.objectContaining({ tool: 'calendar_create_event', ok: true, target: made.eventId })]));
+  });
+
+  it('keeps the links of a decision\'s sources through a change of its words, and takes none of them to the decision that changed it', async () => {
+    await build({ office: true, mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['office:read', 'office:write'])).access_token);
+    const day = new Date(ctx.clock.now).toISOString().slice(0, 10);
+    const linked = { kind: 'minutes' as const, refId: 'mt_00000000000000aa', label: '合成の役員会の議事録', link: '#/minutes/mt_00000000000000aa' };
+    const first = await call('POST', '/api/decisions', { cookie: session, body: { title: '合成の決定', body: '中身', departments: ['general'], decidedOn: day, venue: 'other', venueOther: '合成の集まり', sources: [linked], taskIds: ['task-2'], clientToken: 'synthetic-decision-02' } });
+    expect(first.status, JSON.stringify(first.json)).toBe(201);
+    const decisionId = first.json.decision.id as string;
+    const sources = [{ kind: 'minutes', label: linked.label }, { kind: 'manual', label: '合成の覚え書き' }];
+    expect(jsonOf(await client.callTool({ name: 'decisions_update', arguments: { decisionId, version: 1, sources } }))).toMatchObject({ version: 2 });
+    expect(office!.decisions.get(decisionId)!.input.sources).toEqual([linked, { kind: 'manual', refId: null, label: '合成の覚え書き', link: null }]);
+
+    // Where the change was decided is asked for: the earlier decision's place is not its own.
+    const change = { decisionId, version: 2, changeNote: '日を変えた', decidedOn: day };
+    expect((await client.callTool({ name: 'decisions_change', arguments: change })).isError).toBe(true);
+    const next = jsonOf(await client.callTool({ name: 'decisions_change', arguments: { ...change, venue: 'board' } }));
+    expect(next).toMatchObject({ supersedes: decisionId, title: '合成の決定', note: expect.stringContaining('出どころが空') });
+    expect(office!.decisions.get(next.decisionId)!.input).toMatchObject({ venue: 'board', venueOther: '', sources: [], taskIds: ['task-2'], body: '中身' });
   });
 
   it('registers a decision, puts it right, records what changed it, and revokes only one\'s own', async () => {
@@ -2442,8 +2474,9 @@ describe('MCP: 予定と決定事項に書く・メールを整理する（offic
     const made = jsonOf(await client.callTool({ name: 'decisions_create', arguments: ask }));
     expect(jsonOf(await client.callTool({ name: 'decisions_create', arguments: ask })).decisionId).toBe(made.decisionId);
     expect(jsonOf(await client.callTool({ name: 'decisions_update', arguments: { decisionId: made.decisionId, version: made.version, body: 'くわしい中身' } }))).toMatchObject({ title: '合成の決定', version: 2 });
-    const next = jsonOf(await client.callTool({ name: 'decisions_change', arguments: { decisionId: made.decisionId, version: 2, changeNote: '日を変えた', title: '変えた決定', decidedOn: day } }));
+    const next = jsonOf(await client.callTool({ name: 'decisions_change', arguments: { decisionId: made.decisionId, version: 2, changeNote: '日を変えた', title: '変えた決定', decidedOn: day, venue: 'board', sources: ask.sources } }));
     expect(next).toMatchObject({ supersedes: made.decisionId, status: '有効', title: '変えた決定' });
+    expect(next.note).toBeUndefined();
     const before = jsonOf(await client.callTool({ name: 'decisions_get', arguments: { decisionId: made.decisionId } }));
     expect(before).toMatchObject({ status: '変更された', body: 'くわしい中身', history: expect.arrayContaining([expect.objectContaining({ by: '合成 太郎', action: '登録' })]) });
     expect(jsonOf(await client.callTool({ name: 'decisions_revoke', arguments: { decisionId: next.decisionId, version: next.version, note: '誤り' } }))).toMatchObject({ status: '取り消し' });
