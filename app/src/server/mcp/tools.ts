@@ -43,6 +43,7 @@ import { registerItemsTools } from './items-tools.js';
 import { registerOfficeTools } from './office-tools.js';
 import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
+import { FILEBOX_WRITES, ITEM_WRITES, MINUTES_WRITES, registerFileboxWriteTools, registerItemWriteTools, registerMinutesWriteTools } from './fix-tools.js';
 import { CONTACT_WRITES, LINE_WRITES, registerContactWriteTools, registerLineWriteTools } from './people-write-tools.js';
 import type { McpProposals } from './proposals.js';
 import { registerRecordsTools } from './records-tools.js';
@@ -75,6 +76,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 //
 // 確認待ちを作る (confirm:prepare) is in confirm-tools.ts: nothing it makes acts before the member's press (2027-01-01).
 // 物品と当日 (items:read) is in items-tools.ts and 組織と設定 (admin:read) in admin-tools.ts, both read-only (2027-01-01).
+// 議事録・証憑・物品の直し (minutes:write, books:filebox, items:write) are in fix-tools.ts (2027-01-01).
 // メールの整理 (mail:triage) is in triage-tools.ts, and 予定・決定事項に書く (office:write) in office-write-tools.ts (2027-01-01).
 // 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
 // 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
@@ -119,7 +121,7 @@ const BOOKS_WRITES = {
 export const MCP_WRITE_ROUTES: readonly InternalWriteRoute[] = Object.values(BOOKS_WRITES);
 
 /** The write routes the gate lets the tools reach: only those of the scopes mcp.json offers. */
-export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : []), ...(scopes.includes('contacts:write') ? Object.values(CONTACT_WRITES) : []), ...(scopes.includes('line:write') ? Object.values(LINE_WRITES) : [])];
+export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : []), ...(scopes.includes('contacts:write') ? Object.values(CONTACT_WRITES) : []), ...(scopes.includes('line:write') ? Object.values(LINE_WRITES) : []), ...(scopes.includes('minutes:write') ? Object.values(MINUTES_WRITES) : []), ...(scopes.includes('books:filebox') ? Object.values(FILEBOX_WRITES) : []), ...(scopes.includes('items:write') ? Object.values(ITEM_WRITES) : [])];
 
 export interface McpToolDeps {
   /** The committee mailbox; null without it. */
@@ -344,12 +346,16 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
+  if (has('office:read') && has('minutes:write')) registerMinutesWriteTools({ server, run, read: member.read, write: member.write });
   if (has('items:read')) registerItemsTools({ server, run, read: member.read });
+  if (has('items:read') && has('items:write')) registerItemWriteTools({ server, run, read: member.read, write: member.write });
   if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
   if (has('contacts:read') && has('contacts:write')) registerContactWriteTools({ server, run, read: member.read, write: member.write });
   if (has('line:read')) registerLineTools({ server, run, read: member.read });
   if (has('line:read') && has('line:write')) registerLineWriteTools({ server, run, read: member.read, write: member.write });
   if (has('admin:read')) registerAdminTools({ server, run, read: member.read });
+  // The box is read with books_list_filebox, which needs both of 会計's.
+  if (deps.books && has('books:read') && has('books:write') && has('books:filebox')) registerFileboxWriteTools({ server, run, read: member.read, write: member.write });
 
   const drafts = mail?.drafts ?? null;
   const sendOptions = mail?.sendOptions ?? null;

@@ -1626,8 +1626,8 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
    * 会計 with its writing part offered (mcp.json), the member with 会計の確定 unless `confirm` is false, 口座の明細 and
    * 証憑 switched on, and the demo's own statement taken back (its days follow the clock): each test brings its lines.
    */
-  async function bookkeeping(o: { proxied?: boolean; confirm?: boolean; scopes?: string[] } = {}) {
-    await build({ books: true, ...(o.proxied ? { proxied: true } : {}), mcp: { scopes: WRITE_SCOPES } });
+  async function bookkeeping(o: { proxied?: boolean; confirm?: boolean; scopes?: string[]; offered?: string[] } = {}) {
+    await build({ books: true, ...(o.proxied ? { proxied: true } : {}), mcp: { scopes: [...WRITE_SCOPES, ...(o.offered ?? [])] } });
     const { session, memberId } = await people();
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
     const books = demoBooks!.ledger;
@@ -1655,6 +1655,25 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     const expense = (date: string, amountYen: number, more: Record<string, unknown> = {}) => client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date, amountYen, accountId: id('普通預金'), categoryId: id('消耗品費'), counterparty: '合成ホームセンター', memo: '養生テープ', department: '当日運営課', ...more } });
     return { session, chair, memberId, books, client, id, importLines, screenLine, txCount, expense, ledger: LedgerStore.of(books) };
   }
+
+  it('puts right what is written on a 証憑, and sets one aside and back (books:filebox)', async () => {
+    const { session, client } = await bookkeeping({ offered: ['books:filebox'], scopes: ['books:read', 'books:write', 'books:filebox'] });
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['books:read', 'books:filebox'])).not.toContain('books_update_filebox');
+    expect(await names(['books:read', 'books:write'])).not.toContain('books_update_filebox');
+    expect(DEFAULT_MCP_SCOPES).not.toContain('books:filebox');
+    const tool = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const file = jsonOf(await tool('books_list_filebox')).files.find((f: { fileName: string }) => f.fileName === 'IMG_0104.png');
+    const ref = { fileboxId: file.fileboxId, version: file.version };
+    expect(textOf(await tool('books_update_filebox', ref))).toContain('変える項目がありません');
+    const fixed = jsonOf(await tool('books_update_filebox', { ...ref, amountYen: 1_234, partner: '合成文具店' }));
+    expect(fixed).toMatchObject({ version: file.version + 1, state: '未処理', amountYen: 1_234, partner: '合成文具店', docDate: file.docDate, memo: file.memo, before: { amountYen: file.amountYen, partner: file.partner } });
+    expect((await tool('books_update_filebox', { ...ref, memo: '上書き' })).isError).toBe(true);
+    const aside = jsonOf(await tool('books_set_filebox_aside', { fileboxId: ref.fileboxId, version: fixed.version, aside: true }));
+    expect(aside).toMatchObject({ state: '帳簿に付けない', amountYen: 1_234 });
+    expect(jsonOf(await tool('books_set_filebox_aside', { fileboxId: ref.fileboxId, version: aside.version, aside: false }))).toMatchObject({ state: '未処理' });
+    expect((await call('GET', `/api/books/filebox/${ref.fileboxId}?state=all`, { cookie: session })).json.history.length).toBeGreaterThanOrEqual(3);
+  });
 
   it('offers the writing tools only with books:write, and refuses them to a member without 会計の確定', async () => {
     const { session, client, books, txCount, expense } = await bookkeeping({ confirm: false });
@@ -2125,8 +2144,8 @@ describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
   const SCOPES = ['mail:read', 'office:read', 'tasks:read'];
 
   /** The board, the register, the calendar and two meetings, written by another member; a connection of the first one's. */
-  async function written() {
-    await build({ office: true, mcp: { scopes: SCOPES } });
+  async function written(scopes: string[] = SCOPES) {
+    await build({ office: true, mcp: { scopes } });
     const { session } = await people();
     const other = (await register(ctx, OTHER, '21110003')).initialLoginId;
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
@@ -2212,6 +2231,41 @@ describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
     expect(textOf(refused)).not.toContain('一部の人');
     // The log names what was read, never its text.
     expect(runtime.calls.memory.filter((c) => c.tool === 'minutes_get')).toMatchObject([{ target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a2', ok: false }]);
+  });
+
+  it('puts the draft of minutes right and starts a correction, and leaves confirming to the screen (minutes:write)', async () => {
+    const { session } = await written([...SCOPES, 'minutes:write']);
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['office:read'])).not.toContain('minutes_fix_body');
+    expect(await names(['minutes:write'])).toEqual(['whoami']);
+    expect(DEFAULT_MCP_SCOPES).not.toContain('minutes:write');
+    expect(mcpWriteRoutes(['minutes:write']).map((w) => `${w.method} ${w.route}`)).toEqual(['PUT /api/minutes/:meetingId/body', 'POST /api/minutes/:meetingId/reopen']);
+
+    const client = await mcpClient((await connect(session, ['office:read', 'minutes:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const meetingId = 'mt_00000000000000a1';
+    const { version, body } = jsonOf(await tool('minutes_get', { meetingId }));
+    const fix = (edits: Record<string, unknown>[], v = version) => tool('minutes_fix_body', { meetingId, version: v, edits });
+    expect(textOf(await fix([{ find: '本文', replace: '田仲が話した' }, { find: '書いていない語', replace: 'x' }]))).toContain('本文に「書いていない語」がありません');
+    expect(textOf(await fix([{ find: '本文', replace: '本文' }]))).toContain('変える項目がありません');
+    expect((await call('GET', `/api/minutes/${meetingId}`, { cookie: session })).json).toMatchObject({ version, body });
+
+    const saved = jsonOf(await fix([{ find: '本文', replace: '田仲が話した。田仲が決めた。' }]));
+    expect(saved).toMatchObject({ version: version + 1, confirmed: false });
+    expect(textOf(await fix([{ find: '田仲', replace: '田中' }], saved.version))).toContain('2 か所あります');
+    expect(jsonOf(await fix([{ find: '田仲', replace: '田中', all: true }], saved.version))).toMatchObject({ version: version + 2 });
+    expect(textOf(await fix([{ find: '田中', replace: 'x', all: true }], version))).toContain('先にこの議事録を修正しました');
+    expect(jsonOf(await tool('minutes_get', { meetingId })).body).toBe(body.replace('本文', '田中が話した。田中が決めた。'));
+
+    // Minutes the member may not open are not there; confirmed ones are first taken back to a draft.
+    expect((await tool('minutes_fix_body', { meetingId: 'mt_00000000000000a2', version: 1, edits: [{ find: '本文', replace: 'x' }] })).isError).toBe(true);
+    const confirmed = await call('POST', `/api/minutes/${meetingId}/confirm`, { cookie: session, body: { expectedVersion: version + 2 } });
+    expect(confirmed.status).toBe(200);
+    expect(textOf(await fix([{ find: '話した', replace: '言った' }], confirmed.json.version))).toContain('確定した議事録は修正できません');
+    const open = jsonOf(await tool('minutes_reopen', { meetingId, version: confirmed.json.version }));
+    expect(open).toMatchObject({ beingCorrected: true, confirmedVersions: 1 });
+    expect((await fix([{ find: '話した', replace: '言った' }], open.version)).isError).toBeFalsy();
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('田中');
   });
 });
 
@@ -2702,6 +2756,48 @@ describe('MCP: 物品と当日の連絡板を読む（items:read、2027-01-01）
     expect(one.supplies).toEqual(expect.arrayContaining([expect.objectContaining({ supplyId: item.id })]));
     expect((await client.callTool({ name: 'items_collection', arguments: { group: '登録されていない団体' } })).isError).toBe(true);
     expect(JSON.stringify(runtime.calls.memory)).not.toContain(group);
+  });
+
+  it('puts the catalogue and the stock right with items:write, for a member who registers items', async () => {
+    await build({ items: true, mcp: { scopes: [...SCOPES, 'items:write'] } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const permit = async (permissions: string[]) => {
+      const access = (await call('GET', '/api/rental/admin/access', { cookie: chair })).json;
+      expect((await call('PUT', '/api/rental/admin/access', { cookie: chair, body: { kind: 'account', userId: memberId, permissions, expectedRevision: access.revision } })).status).toBe(200);
+    };
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['items:read'])).toEqual(['whoami', ...ITEMS_TOOLS]);
+    expect(await names(['items:write'])).toEqual(['whoami']);
+    expect((await names(['items:read', 'items:write'])).filter((n) => !ITEMS_TOOLS.includes(n))).toEqual(['whoami', 'items_update', 'supplies_create', 'supplies_update', 'supplies_adjust_stock']);
+    expect(DEFAULT_MCP_SCOPES).not.toContain('items:write');
+
+    await permit(['rental.loan']);
+    const client = await mcpClient((await connect(session, ['items:read', 'items:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const { code } = jsonOf(await tool('items_list')).items[0];
+    const item = jsonOf(await tool('items_get', { code }));
+    expect(textOf(await tool('items_update', { code, version: item.version }))).toContain('変える項目がありません');
+    const renamed = jsonOf(await tool('items_update', { code, version: item.version, name: '合成の長机（白）' }));
+    expect(renamed).toMatchObject({ code, name: '合成の長机（白）', version: item.version + 1, before: { name: item.name } });
+    expect(textOf(await tool('items_update', { code, version: item.version, name: '上書き' }))).toContain('物品が先に更新されました');
+    expect(textOf(await tool('items_update', { code, version: renamed.version, scope: '学外', owner: '' }))).toContain('借用元を入力してください');
+
+    // Registering an item and changing its stock is another permission of 物品貸出; the route's words reach the assistant.
+    const made = { name: '合成の養生テープ', unit: '本', kind: 'consumable', onHand: 10 };
+    const refused = await tool('supplies_create', made);
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('権限');
+    await permit(['rental.loan', 'rental.issue']);
+    const supply = jsonOf(await tool('supplies_create', made));
+    expect(supply).toMatchObject({ name: '合成の養生テープ', kind: '使い切る', onHand: 10 });
+    expect(textOf(await tool('supplies_create', made))).toContain('同じ名前の物品');
+    const more = jsonOf(await tool('supplies_adjust_stock', { supplyId: supply.supplyId, version: supply.version, change: -3, note: '数え直した' }));
+    expect(more).toMatchObject({ onHand: 7 });
+    // The same one sent again does not count twice.
+    expect((await tool('supplies_adjust_stock', { supplyId: supply.supplyId, version: supply.version, change: -3, note: '数え直した' })).isError).toBe(true);
+    expect(jsonOf(await tool('supplies_update', { supplyId: supply.supplyId, version: more.version, lowBelow: 8 }))).toMatchObject({ onHand: 7, lowBelow: 8, unit: '本' });
+    expect(jsonOf(await tool('supplies_movements', { supplyId: supply.supplyId, limit: 1 })).movements).toMatchObject([{ what: '在庫の増減', onHandChange: -3, note: '数え直した', by: '合成 太郎' }]);
   });
 
   it('reads the festival-day board: only the period outside it, the notices within', async () => {
