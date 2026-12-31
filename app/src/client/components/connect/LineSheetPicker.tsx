@@ -2,7 +2,8 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { lineMatcher, type BatchSkipped, type ConnectView, type TablePerson } from '../../../shared/connect';
 import type { BroadcastRecipientView } from '../../../shared/line';
 import { n } from './count';
-import { SheetPicker, useSheetPick, type PickedTable, type RowState, type SheetPick } from './SheetPicker';
+import { MergingHint, SheetPicker, useSheetPick, useSheetTable, type RowState, type SheetPick, type SheetTable } from './SheetPicker';
+import { contentKey } from './sheetRows';
 
 // 「シートから選ぶ」 of the official LINE form (2026-12-31). A sheet does not know who a LINE conversation is: the name of
 // each row is looked for among the conversations' names and labels, and what is not found (or is found more than once)
@@ -25,29 +26,79 @@ export interface LineTable {
   skipped: BatchSkipped[];
 }
 
-const rowKey = (p: Pick<TablePerson, 'line' | 'title'>) => `${p.line}\u0000${p.title}`;
+/** The same people of the same rows: the conversations were only read again. */
+export const sameLineTable = (a: LineTable, b: LineTable) =>
+  a.source === b.source && a.columns === b.columns && a.skipped.length === b.skipped.length && a.rows.length === b.rows.length && a.rows.every((r, i) => r.line === b.rows[i]!.line && r.cells === b.rows[i]!.cells && r.title === b.rows[i]!.title && r.conversationId === b.rows[i]!.conversationId);
+
 const noChoices: ReadonlyMap<string, string> = new Map();
+/** What a column is called may be someone's label as well (代表): it is no recipient all the same. */
+const HEADER_WORD = /^(?:団体|企業|会社|代表|担当|氏名|名前|お名前|部署|区分|種別|備考|時間|場所)(?:名|者|者名)?$/;
 /** Chosen for a row in place of one conversation: everyone its name or label means (代表 and 副代表 of one group). */
 const EVERYONE = '*';
 
-/** What the picker holds, kept by the form around it (as useSheetPick). */
-export function useLineSheetPick(sheetAccount: string | null) {
-  const pick = useSheetPick(sheetAccount);
-  const [choices, setChoices] = useState<{ table: SheetPick['loaded']; column: number | null; rows: ReadonlyMap<string, string> } | null>(null);
-  const table = pick.loaded;
-  const column = pick.columns.name;
-  const chosen = choices?.table === table && choices.column === column ? choices.rows : noChoices;
-  const choose = useCallback((person: TablePerson, conversationId: string | null) => {
-    setChoices((previous) => {
-      const next = new Map(previous?.table === table && previous.column === column ? previous.rows : noChoices);
-      if (conversationId) next.set(rowKey(person), conversationId);
-      else next.delete(rowKey(person));
-      return { table, column, rows: next };
-    });
-  }, [table, column]);
-  return { pick, chosen, choose };
+/** The conversations a row goes to: the person's own choice, else those the row's name means. */
+interface Found {
+  ids: string[];
+  near: string[];
+  own: boolean;
+  several: boolean;
 }
-export type LineSheetPick = { pick: SheetPick; chosen: ReadonlyMap<string, string>; choose: (person: TablePerson, conversationId: string | null) => void };
+
+/**
+ * What the picker holds, kept by the form around it (as useSheetPick), and its ticked rows as people. Who a row is, once
+ * a person said so, goes with the row's content: it stays when the same sheet is read again, not in another table.
+ */
+export function useLineSheetPick(sheetAccount: string | null, recipients: BroadcastRecipientView[]) {
+  const byId = useMemo(() => new Map(recipients.map((r) => [r.conversationId, r])), [recipients]);
+  const match = useMemo(() => lineMatcher(recipients), [recipients]);
+  const pick = useSheetPick(sheetAccount, (cell) => !HEADER_WORD.test(cell.trim()) && match(cell).exact.length > 0);
+  const [choices, setChoices] = useState<{ of: SheetPick['loaded'] | string; column: number | null; rows: ReadonlyMap<string, string> } | null>(null);
+  const { loaded } = pick;
+  const of = loaded?.url ? `${loaded.url} ${loaded.tabId}` : loaded;
+  const column = pick.columns.name;
+  const chosen = choices?.of === of && choices.column === column ? choices.rows : noChoices;
+  const choose = useCallback(
+    (person: TablePerson, conversationId: string | null) => {
+      setChoices((previous) => {
+        const next = new Map(previous?.of === of && previous.column === column ? previous.rows : noChoices);
+        if (conversationId) next.set(contentKey(person.cells), conversationId);
+        else next.delete(contentKey(person.cells));
+        return { of, column, rows: next };
+      });
+    },
+    [of, column],
+  );
+
+  const found = useCallback(
+    (p: TablePerson): Found => {
+      const { exact, near } = column === null ? { exact: [], near: [] } : match(p.cells[column] ?? '');
+      const several = exact.length > 1;
+      const choice = chosen.get(contentKey(p.cells));
+      const own = choice === EVERYONE ? several : !!choice && byId.has(choice);
+      // Several people are never sent to unasked: the row waits until one of them, or all, is chosen.
+      const ids = !own ? (several ? [] : exact) : choice === EVERYONE ? exact : [choice!];
+      return { ids, near: several ? exact : near, own, several };
+    },
+    [chosen, byId, match, column],
+  );
+  const rowState = useCallback(
+    (p: TablePerson): RowState => {
+      const { ids, own, several } = found(p);
+      if (ids.length === 0) return { ok: false, detail: column === null ? '相手の名前の列を選んでください' : several ? '同じ名前・ラベルの会話が複数あります' : '名前の合う会話がありません', who: [] };
+      const names = ids.map((c) => `「${byId.get(c)!.title}」${byId.get(c)!.friend ? '' : '（友だち未確認）'}`).join('');
+      return { ok: true, detail: `会話${names}${own ? (ids.length > 1 ? `の ${n(ids.length)} 人` : '（選んだ相手）') : ''}`, who: ids };
+    },
+    [found, byId, column],
+  );
+  const sheet = useSheetTable(pick, rowState);
+  const table = useMemo<LineTable | null>(() => {
+    if (!sheet.table) return null;
+    const { source, columns, people, skipped } = sheet.table;
+    return { source, columns, count: people.length, skipped, rows: people.flatMap((p) => found(p).ids.map((conversationId) => ({ line: p.line, title: p.title, cells: p.cells, conversationId }))) };
+  }, [sheet.table, found]);
+  return { pick, sheet, table, byId, found, choiceOf: (p: TablePerson) => chosen.get(contentKey(p.cells)) ?? null, choose };
+}
+export type LineSheetPick = { pick: SheetPick; sheet: SheetTable; table: LineTable | null; byId: ReadonlyMap<string, BroadcastRecipientView>; found: (person: TablePerson) => Found; choiceOf: (person: TablePerson) => string | null; choose: (person: TablePerson, conversationId: string | null) => void };
 
 const NEAR_SHOWN = 3;
 
@@ -119,53 +170,19 @@ export function LineSheetPicker({
   onSelected: (ids: string[]) => void;
   /** One message for each of these rows. */
   onMerge: (table: LineTable) => void;
-  /** The form already sends to the rows of a table: the rows can only be changed. */
+  /** The form already sends to the rows of a table: it takes every change of the ticks at once. */
   merging: boolean;
   disabled: boolean;
 }) {
-  const { pick, chosen, choose } = held;
+  const { pick, sheet, table: merged, byId, found, choiceOf, choose } = held;
   const [each, setEach] = useState(true);
   const [added, setAdded] = useState<string[] | null>(null);
-  const byId = useMemo(() => new Map(recipients.map((r) => [r.conversationId, r])), [recipients]);
-  const match = useMemo(() => lineMatcher(recipients), [recipients]);
-  const nameColumn = pick.columns.name;
 
-  /** The conversations a row goes to: the person's own choice, else those the row's name means. */
-  const found = useCallback(
-    (p: TablePerson): { ids: string[]; near: string[]; own: boolean; several: boolean } => {
-      const { exact, near } = nameColumn === null ? { exact: [], near: [] } : match(p.cells[nameColumn] ?? '');
-      const several = exact.length > 1;
-      const choice = chosen.get(rowKey(p));
-      const own = choice === EVERYONE ? several : !!choice && byId.has(choice);
-      // Several people are never sent to unasked: the row waits until one of them, or all, is chosen.
-      const ids = !own ? (several ? [] : exact) : choice === EVERYONE ? exact : [choice!];
-      return { ids, near: several ? exact : near, own, several };
-    },
-    [chosen, byId, match, nameColumn],
-  );
-  const rowState = useCallback(
-    (p: TablePerson): RowState => {
-      const { ids, own, several } = found(p);
-      if (ids.length === 0) return { ok: false, detail: nameColumn === null ? '相手の名前の列を選んでください' : several ? '同じ名前・ラベルの会話が複数あります' : '名前の合う会話がありません', who: [] };
-      const names = ids.map((c) => `「${byId.get(c)!.title}」${byId.get(c)!.friend ? '' : '（友だち未確認）'}`).join('');
-      return { ok: true, detail: `会話${names}${own ? (ids.length > 1 ? `の ${n(ids.length)} 人` : '（選んだ相手）') : ''}`, who: ids };
-    },
-    [found, byId, nameColumn],
-  );
-
-  const use = (table: PickedTable) => {
-    const rows = table.people.flatMap((p) => found(p).ids.map((conversationId) => ({ line: p.line, title: p.title, cells: p.cells, conversationId })));
-    const merged: LineTable = { source: table.source, columns: table.columns, rows, count: table.people.length, skipped: table.skipped };
-    const people = rows.length === table.people.length ? '' : `（${n(rows.length)} 人）`;
-    if (merging) {
-      return (
-        <div className="label-pick-actions">
-          <button type="button" className="secondary" onClick={() => onMerge(merged)} disabled={disabled || rows.length === 0} data-testid="sheet-merge">
-            差し込み送信の行を、選んだ {n(merged.count)} 行{people}に変更
-          </button>
-        </div>
-      );
-    }
+  const use = () => {
+    if (!merged) return null;
+    const { rows } = merged;
+    const people = rows.length === merged.count ? '' : `（${n(rows.length)} 人）`;
+    if (merging) return <MergingHint rows={merged.count} people={people} />;
     const already = new Set(selected);
     const ids = [...new Set(rows.map((r) => r.conversationId))].filter((c) => !already.has(c));
     const shownAdded = added && added.some((c) => already.has(c)) ? added : null;
@@ -235,14 +252,14 @@ export function LineSheetPicker({
       testId="line-sheet"
       view={view}
       pick={pick}
+      sheet={sheet}
       mail={false}
       nameLabel="相手の名前の列（会話名・LINE の名前・ラベルと照らし合わせます）"
-      rowState={rowState}
       chooser={(p) => {
         const { ids, near, own, several } = found(p);
         // A row whose name is one conversation needs nothing.
         if (ids.length === 1 && !own) return null;
-        return <RowPerson person={p} near={near} current={own ? chosen.get(rowKey(p))! : null} several={several} recipients={recipients} byId={byId} onChoose={(c) => choose(p, c)} disabled={disabled || pick.busy} />;
+        return <RowPerson person={p} near={near} current={own ? choiceOf(p) : null} several={several} recipients={recipients} byId={byId} onChoose={(c) => choose(p, c)} disabled={disabled || pick.busy} />;
       }}
       renderUse={use}
       disabled={disabled}

@@ -47,7 +47,17 @@ test('mail merge can leave an empty sheet tab, and sends only the selected previ
   await expect(compose.getByTestId('sheet-url')).toBeHidden();
   await compose.getByTestId('merge-rows-change').click();
   await expect(compose.getByTestId('sheet-count')).toContainText('1 行を選択中');
-  await compose.getByTestId('sheet-merge').click();
+  // From here on the ticks are whom it goes to, at once.
+  await expect(compose.getByTestId('sheet-merge')).toHaveCount(0);
+  await compose.getByTestId('sheet-row').nth(1).check();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 2 行に');
+  await compose.getByTestId('sheet-none').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('行を選択していません');
+  await compose.getByTestId('compose-check').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('送信する行を 1 行以上選択してください。');
+  await compose.getByTestId('sheet-row').first().check();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 1 行に');
+  await compose.getByText('シートから選ぶ', { exact: true }).press('Enter');
 
   // A column goes where the cursor is, and what is typed right after it goes behind it.
   const column = (name: string) => compose.getByTestId('merge-column').filter({ hasText: name });
@@ -128,6 +138,82 @@ test('a merge that needs an approval is returned, asked for again, and goes out 
   await expect(page.getByTestId('batch-message')).toBeInViewport();
   await expect.poll(async () => (await detail()).counts.sent, { timeout: 15_000 }).toBe(1);
 });
+
+test('the rows of a preview stay where they are when one is ticked, and the message asked for comes into view', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  await compose.getByText('シートから選ぶ', { exact: true }).click();
+  await compose.getByTestId('sheet-url').fill('https://docs.google.com/spreadsheets/d/synthetic-sheet-for-connect/edit');
+  await compose.getByTestId('sheet-url').press('Enter');
+  await compose.getByTestId('sheet-merge').click();
+  await compose.getByTestId('compose-subject').fill('搬入のご案内');
+  await compose.getByTestId('compose-body').fill('{団体名} 様\n搬入は {搬入時刻} です。');
+  await compose.getByTestId('compose-check').click();
+  await expect(compose.getByTestId('merge-count')).toContainText('5 行のうち 4 行');
+  const rows = compose.getByTestId('merge-list').getByRole('listitem');
+  await expect(rows.first()).toContainText('合成写真部（例）');
+  await expect(rows.first()).toContainText('「搬入時刻」が空欄です');
+  await compose.getByTestId('merge-row').first().check();
+  await expect(compose.getByTestId('merge-count')).toContainText('5 行すべて');
+  await expect(rows.first()).toContainText('空欄のまま送信します');
+  await compose.getByTestId('merge-row-show').last().click();
+  await expect(compose.getByTestId('merge-message')).toBeFocused();
+  await expect(compose.getByTestId('merge-to')).toContainText('tea@club.example');
+  await expect(compose.getByTestId('merge-to')).toBeInViewport();
+});
+
+// The answer to a request is lost on the way, and what was written is changed before it is asked for again.
+for (const kind of ['mail', 'line'] as const) {
+  test(`a ${kind} merge whose answer was lost is not sent a second time with other words`, async ({ page }) => {
+    await loginAs(page, 'u-full');
+    let lost = true;
+    const answers: number[] = [];
+    await page.route(`**/api/connect/batches/${kind}`, async (route) => {
+      const response = await route.fetch();
+      answers.push(response.status());
+      if (!lost) return route.fulfill({ response });
+      lost = false;
+      return route.abort('connectionreset');
+    });
+    if (kind === 'line') {
+      await openTab(page, 'line');
+      await page.getByTestId('line-broadcast-side').click();
+    } else await page.getByTestId('compose-new').click();
+    const form = page.getByTestId(kind === 'line' ? 'line-broadcast' : 'mail-compose');
+    const at = kind === 'line' ? { body: 'line-send-body', check: 'broadcast-prepare', confirm: 'broadcast-confirm', send: 'broadcast-send', message: 'broadcast-message', open: 'broadcast-made-open' } : { body: 'compose-body', check: 'compose-check', confirm: 'compose-confirm', send: 'compose-send', message: 'compose-message', open: 'compose-made-open' };
+    await form.getByText('シートから選ぶ', { exact: true }).click();
+    await form.getByTestId('sheet-url').fill('https://docs.google.com/spreadsheets/d/synthetic-sheet-for-connect/edit');
+    await form.getByTestId('sheet-url').press('Enter');
+    if (kind === 'line') await form.getByTestId('sheet-tab').selectOption('1');
+    await form.getByTestId('sheet-none').click();
+    await form.locator('[data-testid="sheet-row"]:enabled').first().check();
+    await form.getByTestId('sheet-merge').click();
+    if (kind === 'mail') await form.getByTestId('compose-subject').fill('ご案内');
+    await form.getByTestId(at.body).fill('1 回目の内容です。');
+    await form.getByTestId(at.check).click();
+    await form.getByTestId(at.confirm).check();
+    await form.getByTestId(at.send).click();
+    await expect(form.getByTestId(at.message)).toContainText('もう一度押すと確認できます');
+
+    await form.getByRole('button', { name: '編集に戻る' }).click();
+    await form.getByTestId(at.body).fill('変更した内容です。');
+    await form.getByTestId(at.check).click();
+    await form.getByTestId(at.confirm).check();
+    await form.getByTestId(at.send).click();
+    await expect(form.getByTestId(at.message)).toContainText('そのあとで変更した内容は、送信していません。');
+    expect(answers).toEqual([201, 409]);
+
+    await form.getByTestId(at.open).click();
+    await expect(page.getByTestId('batch-progress-text')).toContainText('送信済み', { timeout: 15_000 });
+    await page.getByTestId('batch-item-show').first().click();
+    await expect(page.getByTestId('batch-item-body')).toContainText('1 回目の内容です。');
+    // What was changed is still there to be sent as another one, or not.
+    if (kind === 'line') await page.getByTestId('batch-close').click();
+    else await page.getByTestId('compose-dock-toggle').click();
+    await expect(form.getByTestId(at.body)).toHaveValue('変更した内容です。');
+  });
+}
 
 test('at 375 pixels a LINE row with several possible conversations needs an explicit choice', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });

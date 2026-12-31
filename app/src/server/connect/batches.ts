@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { batchLeft, mergeText, type BatchChecksResponse, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
-import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, parseRecipient } from '../../shared/mailbox.js';
+import { batchLeft, mergedLength, mergeText, type AlreadyMadeDetails, type BatchChecksResponse, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
+import { LINE_LIMITS } from '../../shared/line.js';
+import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, parseRecipient } from '../../shared/mailbox.js';
 import { screenMail } from '../../shared/mailScreen.js';
 import { rowsFindings } from '../../shared/mergeChecks.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
@@ -9,7 +10,7 @@ import type { ApprovalNoticeKind, ApprovalNotifier } from '../mailbox/approval-n
 import type { OutgoingAttachment } from '../mailbox/compose.js';
 import { BATCH_TOKEN_PREFIX } from '../mailbox/send.js';
 import type { People } from '../mailbox/service.js';
-import { KIND_LABELS, type BatchPorts, type PreparedMessage, type SendOutcome } from './port.js';
+import { KIND_LABELS, type BatchPorts, type KnownOutcome, type PreparedMessage, type SendOutcome } from './port.js';
 import { APP_ACTOR, type BatchContent, type BatchItemRow, type BatchOptions, type BatchRow, type ConnectStore, type NewFile, type NewHistory, type NewItem } from './store.js';
 
 // 差し込み送信 (2026-12-31, ../../../docs/connect.md): one message for each row of a table, with the row's cells in the
@@ -18,8 +19,8 @@ import { APP_ACTOR, type BatchContent, type BatchItemRow, type BatchOptions, typ
 //
 // - A message goes out at most once: it is marked before the mail server (or LINE) is asked, under a name of its own
 //   (token) that both know it by. One that may have gone out is said so and never sent again by the app.
-// - A refusal for now (the server away or busy) waits and tries again by itself. What a person has to settle (a right
-//   taken back, the month's or the day's limit, several refusals in a row) pauses the batch, and its author is told.
+// - A refusal for now (the server away or busy) waits and tries again by itself, the messages not tried yet first. What
+//   a person has to settle (a right taken back, the month's or the day's limit, several refusals in a row) pauses the batch, and its author is told.
 // - Mail that needs an approval (mailbox/approval.ts) needs one here too: one for the whole batch. The reviewers of the
 //   mailbox read the text and every row, and approve or return it. Who reads a batch: its author and, when it needed an
 //   approval, those reviewers. Anyone else gets "not found".
@@ -35,6 +36,9 @@ const TELL_AFTER = 3;
 const REFUSALS_TO_PAUSE = 3;
 
 const validation = (message: string, field: string) => new DomainError('validation', message, { field });
+/** The form's first request was taken (its answer was lost) and it was changed since: the person must learn which one went. */
+const alreadyMade = (row: BatchRow) =>
+  new DomainError('conflict', `1 回目の操作で、すでに${row.state === 'pending' || row.state === 'returned' ? '承認を依頼して' : '送信を始めて'}います。そのあとで変更した内容は、送信していません。`, { batchId: row.id } satisfies AlreadyMadeDetails);
 const conflict = () => new DomainError('conflict', 'ほかの画面か、ほかの人が先に更新しました。最新の内容を確認してから、もう一度操作してください。');
 
 export interface BatchNoticeInfo {
@@ -66,6 +70,8 @@ export class Batches {
   /** A batch was made or went on while its lane was already ending. */
   private readonly again = new Set<BatchKind>();
   private readonly streaks = new Map<string, Streak>();
+  /** The messages of each batch that were refused for now, the last refused at the end. */
+  private readonly putOff = new Map<string, number[]>();
   private readonly turns = new Map<string, number>();
   private turn = 0;
   private readonly stopping = new AbortController();
@@ -215,16 +221,25 @@ export class Batches {
 
   // ---- making one
 
-  /** Every row's subject and text, or why the batch cannot be made (a {…} that is no column of the table). */
-  private merged<R extends { line: number; title: string; cells: string[] }>(request: { columns: string[]; subject?: string; body: string }, rows: readonly R[]): (R & PreparedMessage)[] {
+  /**
+   * Every row's subject and text, or why the batch cannot be made (a {…} that is no column of the table). `check` sees
+   * each before the next is written, so a text that gets too long is refused before thousands of them fill the memory.
+   */
+  private merged<R extends { line: number; title: string; cells: string[] }>(request: { columns: string[]; subject?: string; body: string }, rows: readonly R[], bodyMax: number, check?: (message: R & PreparedMessage) => void): (R & PreparedMessage)[] {
     if (rows.length === 0) throw validation('送信する行を 1 行以上選んでください。', 'rows');
     if (rows.some((r) => r.cells.length !== request.columns.length)) throw validation('表の列の数が合いません。シートをもう一度選んでください。', 'rows');
+    const texts = [['subject', '件名', request.subject ?? '', MAIL_SUBJECT_MAX], ['body', '本文', request.body, bodyMax]] as const;
     return rows.map((r) => {
+      for (const [field, name, text, max] of texts) {
+        if (mergedLength(text, request.columns, r.cells) > max + text.length) throw validation(`${r.line} 行目「${r.title}」：${name}は、列の内容を入れたあとで ${max.toLocaleString('ja-JP')} 文字以内にしてください。`, field);
+      }
       const subject = mergeText(request.subject ?? '', request.columns, r.cells, true);
       const body = mergeText(request.body, request.columns, r.cells);
       const unknown = [...new Set([...subject.unknown, ...body.unknown])];
       if (unknown.length > 0) throw validation(`${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`, subject.unknown.length > 0 ? 'subject' : 'body');
-      return { ...r, subject: subject.text, body: body.text };
+      const message = { ...r, subject: subject.text, body: body.text };
+      check?.(message);
+      return message;
     });
   }
 
@@ -238,9 +253,8 @@ export class Batches {
   private mailContent(user: User, request: MailBatchRequest, files: NewFile[], approval: boolean): { content: BatchContent; items: NewItem[] } {
     const port = this.deps.ports.mail!;
     const now = new Date(this.deps.now());
-    const messages = this.merged(request, request.rows);
     const contents = files.map((f) => ({ content: Buffer.from(f.content) }));
-    for (const m of messages) {
+    const messages = this.merged(request, request.rows, MAIL_BODY_MAX, (m) => {
       try {
         port.check(user, request, m, contents, now);
       } catch (err) {
@@ -249,14 +263,14 @@ export class Batches {
         if (err instanceof DomainError && err.code === 'validation' && (field === 'to' || field === 'subject' || field === 'body')) throw validation(`${m.line} 行目「${m.title}」：${err.message}`, field);
         throw err;
       }
-    }
+    });
     return {
       content: {
         source: request.source,
         columns: request.columns,
         subject: request.subject.trim(),
         body: request.body,
-        options: { mail: { cc: request.cc, bcc: request.bcc, replyTo: request.replyTo?.trim() || null, replyDue: request.replyDue } },
+        options: { mail: mailOptions(request) },
         skipped: request.skipped,
         note: approval ? this.note(request.note) : '',
         submitToken: request.clientToken,
@@ -265,18 +279,54 @@ export class Batches {
     };
   }
 
-  /** The batch this form already made (its answer was lost on the way). */
-  private known(user: User, kind: BatchKind, clientToken: string): BatchRow | null {
+  /** The batch this form already made (its answer was lost on the way), unless the form asks for something else by now. */
+  private known(user: User, kind: BatchKind, clientToken: string, same: (row: BatchRow) => boolean): BatchDetail | null {
     const known = this.store.byToken(clientToken);
-    if (known && (known.author_id !== user.id || known.kind !== kind)) throw conflict();
-    return known;
+    if (!known) return null;
+    if (known.author_id !== user.id || known.kind !== kind) throw conflict();
+    if (!same(known)) throw alreadyMade(known);
+    return this.detail(user, known);
+  }
+
+  private sameRows(row: BatchRow, request: { columns: string[]; body: string }, rows: readonly { line: number; to: string[]; cells: string[] }[]): boolean {
+    const items = this.store.items(row.id);
+    return (
+      row.body === request.body &&
+      row.columns_json === JSON.stringify(request.columns) &&
+      items.length === rows.length &&
+      items.every((i, n) => i.line === rows[n]!.line && i.recipient_json === JSON.stringify(rows[n]!.to) && i.cells_json === JSON.stringify(rows[n]!.cells))
+    );
+  }
+
+  private sameMail(row: BatchRow, request: MailBatchRequest, attachments: readonly OutgoingAttachment[]): boolean {
+    const files = this.store.files(row.id);
+    const added = files.slice(files.length - attachments.length);
+    return (
+      row.box_id === request.mailboxId &&
+      row.subject === request.subject.trim() &&
+      JSON.stringify((JSON.parse(row.options_json) as BatchOptions).mail) === JSON.stringify(mailOptions(request)) &&
+      (row.approval === 0 || row.note === this.note(request.note)) &&
+      files.length === (request.keepAttachments?.length ?? 0) + attachments.length &&
+      added.every((f, n) => f.filename === attachments[n]!.filename && f.size === attachments[n]!.content.length) &&
+      this.sameRows(row, request, request.rows)
+    );
+  }
+
+  private sameLine(row: BatchRow, request: LineBatchRequest): boolean {
+    const { imageIds, fileIds, publicDays } = (JSON.parse(row.options_json) as BatchOptions).line!;
+    return (
+      row.box_id === request.accountId &&
+      JSON.stringify([imageIds, fileIds]) === JSON.stringify([request.imageIds, request.fileIds]) &&
+      (imageIds.length + fileIds.length === 0 || publicDays === request.publicDays) &&
+      this.sameRows(row, request, request.rows.map((r) => ({ line: r.line, to: [r.conversationId], cells: r.cells })))
+    );
   }
 
   createMail(user: User, request: MailBatchRequest, attachments: OutgoingAttachment[]): BatchDetail {
     const port = this.deps.ports.mail;
     if (!port) throw notFound();
-    const known = this.known(user, 'mail', request.clientToken);
-    if (known) return this.detail(user, known);
+    const known = this.known(user, 'mail', request.clientToken, (row) => this.sameMail(row, request, attachments));
+    if (known) return known;
     const approval = port.mode(user, request.mailboxId) === 'approval';
     const files = attachments.map(newFile);
     const { content, items } = this.mailContent(user, request, files, approval);
@@ -293,7 +343,10 @@ export class Batches {
     const row = this.readable(user, id);
     if (!port || row.kind !== 'mail') throw notFound();
     if (row.author_id !== user.id) throw new DomainError('forbidden', '出し直せるのは、書いた本人だけです。');
-    if (row.submit_token === request.clientToken) return this.detail(user, row);
+    if (row.submit_token === request.clientToken) {
+      if (!this.sameMail(row, request, attachments)) throw alreadyMade(row);
+      return this.detail(user, row);
+    }
     if (row.state !== 'returned' || request.expectedVersion !== row.version) throw conflict();
     if (request.mailboxId !== row.box_id) throw validation('出し直すときは、差出人の受信箱を変更できません。変更するときは取り下げて、新しく作成してください。', 'mailboxId');
     const approval = port.mode(user, row.box_id) === 'approval';
@@ -301,7 +354,7 @@ export class Batches {
     const files: NewFile[] = [...this.store.fileContents(row.id).filter((f) => keep.has(f.idx)), ...attachments.map(newFile)];
     const { content, items } = this.mailContent(user, request, files, approval);
     const history: NewHistory[] = [{ actorId: user.id, action: approval ? 'resubmitted' : 'started', detail: content.note || null }];
-    if (!this.store.replace(row.id, row.version, approval ? 'pending' : 'sending', content, items, files, history, this.at())) throw conflict();
+    if (!this.store.replace(row.id, row.version, { state: approval ? 'pending' : 'sending', approval }, content, items, files, history, this.at())) throw conflict();
     if (approval) this.notify('requested', user, row.id);
     else this.kick('mail');
     return this.get(user, row.id);
@@ -310,9 +363,10 @@ export class Batches {
   async createLine(user: User, request: LineBatchRequest): Promise<BatchDetail> {
     const port = this.deps.ports.line;
     if (!port) throw notFound();
-    const known = this.known(user, 'line', request.clientToken);
-    if (known) return this.detail(user, known);
-    const messages = this.merged(request, request.rows);
+    const made = () => this.known(user, 'line', request.clientToken, (row) => this.sameLine(row, request));
+    const known = made();
+    if (known) return known;
+    const messages = this.merged(request, request.rows, LINE_LIMITS.replyMaxLength);
     const { bodies, until } = await port.prepare(user, request, messages);
     const id = `cb_${randomBytes(8).toString('hex')}`;
     const content: BatchContent = {
@@ -320,15 +374,15 @@ export class Batches {
       columns: request.columns,
       subject: '',
       body: request.body,
-      options: { line: { imageIds: request.imageIds, fileIds: request.fileIds, until } },
+      options: { line: { imageIds: request.imageIds, fileIds: request.fileIds, publicDays: request.publicDays, until } },
       skipped: request.skipped,
       note: '',
       submitToken: request.clientToken,
     };
     const items: NewItem[] = messages.map((m, idx) => ({ idx, line: m.line, title: m.title, recipient_json: JSON.stringify([m.conversationId]), cells_json: JSON.stringify(m.cells), subject: '', body: bodies[idx]!, token: randomUUID() }));
     // The same form twice at once: LINE was asked for its count between the look above and here.
-    const meanwhile = this.known(user, 'line', request.clientToken);
-    if (meanwhile) return this.detail(user, meanwhile);
+    const meanwhile = made();
+    if (meanwhile) return meanwhile;
     this.store.insert({ id, kind: 'line', state: 'sending', authorId: user.id, boxId: request.accountId, approval: false }, content, items, [], [{ actorId: user.id, action: 'started' }], this.at());
     this.kick('line');
     return this.get(user, id);
@@ -387,15 +441,22 @@ export class Batches {
   resume(user: User, id: string, version: number): BatchDetail {
     const row = this.readable(user, id);
     if (!this.store.change(row.id, version, ['paused', 'stopped'], { state: 'sending', reason: null, next_at: null, finished_at: null }, [{ actorId: user.id, action: 'resumed' }], this.at(), { items: [['canceled', 'waiting']] })) throw conflict();
-    this.streaks.delete(row.id);
+    this.fresh(row.id);
     this.kick(row.kind);
     return this.get(user, row.id);
   }
 
-  /** The rest is not sent. It can still be gone on with later. */
+  /** The rest is not sent. It can still be gone on with later, except for a message that may have gone out. */
   stopRest(user: User, id: string, version: number): BatchDetail {
     const row = this.readable(user, id);
-    if (!this.store.change(row.id, version, ['sending', 'paused'], { state: 'stopped', reason: null, next_at: null, finished_at: this.at() }, [{ actorId: user.id, action: 'stopped' }], this.at(), { items: [['waiting', 'canceled']] })) throw conflict();
+    const at = this.at();
+    const asked = this.store.items(row.id).flatMap((i) => {
+      const known = i.status === 'waiting' ? this.deps.ports[row.kind]!.known(i.token) : null;
+      return known ? [{ idx: i.idx, known }] : [];
+    });
+    const also = () => asked.forEach(({ idx, known }) => this.settleKnown(row.id, idx, known));
+    if (!this.store.change(row.id, version, ['sending', 'paused'], { state: 'stopped', reason: null, next_at: null, finished_at: at }, [{ actorId: user.id, action: 'stopped' }], at, { items: [['waiting', 'canceled']], also })) throw conflict();
+    this.finish(row.id, ['stopped']);
     return this.get(user, row.id);
   }
 
@@ -404,9 +465,15 @@ export class Batches {
     const row = this.readable(user, id);
     if (this.store.counts(row.id).failed === 0) throw conflict();
     if (!this.store.change(row.id, version, ['done', 'paused', 'stopped'], { state: 'sending', reason: null, next_at: null, finished_at: null }, [{ actorId: user.id, action: 'retried' }], this.at(), { items: [['failed', 'waiting']] })) throw conflict();
-    this.streaks.delete(row.id);
+    this.fresh(row.id);
     this.kick(row.kind);
     return this.get(user, row.id);
+  }
+
+  /** A person went on with it, or it is over: what was refused before counts no more. */
+  private fresh(id: string): void {
+    this.streaks.delete(id);
+    this.putOff.delete(id);
   }
 
   // ---- telling people
@@ -420,7 +487,9 @@ export class Batches {
       const targets = (kind === 'requested' ? (this.deps.ports.mail?.reviewers(row.box_id, row.author_id) ?? []) : author ? [author] : []).filter((u) => !u.disabled);
       if (targets.length === 0) return;
       const { from, title, count } = this.summary(actor, row);
-      this.deps.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, hasComment: kind === 'requested' ? row.note !== '' : kind === 'approved' && row.comment !== null, batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
+      // The progress of its messages does not raise the version: two troubles are told apart by their time.
+      const version = kind === 'batch_trouble' ? Math.floor(this.deps.now() / 1000) : row.version;
+      this.deps.notifier({ kind, requestId: row.id, version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, hasComment: kind === 'requested' ? row.note !== '' : kind === 'approved' && row.comment !== null, batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
     } catch {
       // The step is done; the screens show it.
     }
@@ -464,13 +533,15 @@ export class Batches {
 
   private async lane(kind: BatchKind): Promise<void> {
     this.takeUpCutOff(kind);
+    const passed = new Set<string>();
     for (;;) {
       if (this.stopping.signal.aborted) return;
-      const row = this.next(kind);
+      const row = this.next(kind, passed);
       if (!row) return;
-      const item = this.store.take(row.id);
+      const item = this.store.take(row.id, this.putOff.get(row.id));
       if (!item) {
-        if (!this.finish(row.id)) return;
+        // A step changed it just now: the others go on, and it is looked at again in the next round.
+        if (!this.finish(row.id)) passed.add(row.id);
         continue;
       }
       this.record(row.id, item, await this.sendOne(row, item));
@@ -479,9 +550,9 @@ export class Batches {
   }
 
   /** The batch whose turn it is: they take turns, so a long one does not hold a short one back. */
-  private next(kind: BatchKind): BatchRow | null {
+  private next(kind: BatchKind, passed: ReadonlySet<string>): BatchRow | null {
     const now = this.at();
-    const due = this.store.inStates(kind, ['sending']).filter((b) => b.next_at === null || b.next_at <= now);
+    const due = this.store.inStates(kind, ['sending']).filter((b) => !passed.has(b.id) && (b.next_at === null || b.next_at <= now));
     const row = due.sort((a, b) => (this.turns.get(a.id) ?? 0) - (this.turns.get(b.id) ?? 0))[0] ?? null;
     if (row) this.turns.set(row.id, (this.turn += 1));
     return row;
@@ -489,16 +560,24 @@ export class Batches {
 
   private takeUpCutOff(kind: BatchKind): void {
     for (const item of this.store.cutOff(kind)) {
-      // LINE tells a second request with the same retry key from a first (line/direct.ts): it is simply asked again.
-      const outcome: SendOutcome = kind === 'mail' ? this.deps.ports.mail!.afterStop(item.token) : { kind: 'later', reason: '' };
-      const status = outcome.kind === 'sent' ? 'sent' : outcome.kind === 'unknown' ? 'unknown' : 'waiting';
-      this.store.settle(item.batch_id, item.idx, status, this.at(), { error: outcome.kind === 'unknown' ? outcome.reason : null, ref: outcome.kind === 'sent' ? outcome.ref : null });
+      // LINE tells a second request with the same retry key from a first (line/direct.ts): it is simply asked again,
+      // unless the rest is not to be sent any more.
+      const stopped = this.store.batch(item.batch_id)?.state === 'stopped';
+      const known = kind === 'mail' || stopped ? this.deps.ports[kind]!.known(item.token) : null;
+      if (known) this.settleKnown(item.batch_id, item.idx, known);
+      else this.store.settle(item.batch_id, item.idx, 'waiting', this.at());
+      if (stopped) this.finish(item.batch_id, ['stopped']);
     }
+  }
+
+  private settleKnown(id: string, idx: number, known: KnownOutcome): void {
+    this.store.settle(id, idx, known.kind, this.at(), known.kind === 'sent' ? { ref: known.ref } : { error: known.reason });
   }
 
   private async sendOne(row: BatchRow, item: BatchItemRow): Promise<SendOutcome> {
     const author = this.deps.people.lookup(row.author_id);
     if (!author || author.disabled) return { kind: 'blocked', reason: '書いた人のアカウントが利用できないため、送信を止めました。' };
+    if (row.approval === 1 && row.decided_by === null) return { kind: 'blocked', reason: '承認した人の記録が無いため、送信を止めました。システム課に連絡してください。' };
     const recipient = JSON.parse(item.recipient_json) as string[];
     const options = JSON.parse(row.options_json) as BatchOptions;
     try {
@@ -515,11 +594,16 @@ export class Batches {
     }
   }
 
-  private record(id: string, item: BatchItemRow, outcome: SendOutcome): void {
+  private record(id: string, item: BatchItemRow, answer: SendOutcome): void {
     const now = this.at();
     const streak = this.streaks.get(id) ?? { refused: 0, later: 0, wait: 0 };
     this.streaks.set(id, streak);
     const row = this.store.batch(id)!;
+    // The rest was stopped while it was being handed over: one that may have gone out is not one of those not sent.
+    const outcome = row.state === 'stopped' && (answer.kind === 'later' || answer.kind === 'blocked') ? (this.deps.ports[row.kind]!.known(item.token) ?? answer) : answer;
+    // One in doubt stays the next: it is asked again while LINE still knows its key, and no second one gets in doubt.
+    const others = (this.putOff.get(id) ?? []).filter((idx) => idx !== item.idx);
+    this.putOff.set(id, outcome.kind === 'later' && !outcome.inDoubt ? [...others, item.idx] : others);
     switch (outcome.kind) {
       case 'sent':
         this.store.settle(id, item.idx, 'sent', now, { ref: outcome.ref });
@@ -555,13 +639,16 @@ export class Batches {
     this.tellTrouble(this.store.batch(id)!, `一時停止しました。${reason}`);
   }
 
-  /** False: something is left after all, or the rest was stopped. */
+  /** Nothing waits any more: done, or stopped again when some are not to be sent. False: something still waits. */
   private finish(id: string, from: BatchState[] = ['sending']): boolean {
     const counts = this.store.counts(id);
-    if (batchLeft(counts) + counts.canceled > 0) return false;
+    if (batchLeft(counts) > 0) return false;
+    const rest = counts.canceled > 0;
+    if (rest && from.includes('stopped')) return true;
     const at = this.at();
-    if (!this.store.change(id, null, from, { state: 'done', reason: null, next_at: null, finished_at: at }, [{ actorId: APP_ACTOR, action: 'finished' }], at, { dropFiles: counts.failed === 0 })) return false;
-    this.streaks.delete(id);
+    const history: NewHistory = { actorId: APP_ACTOR, action: 'finished', detail: rest ? `残りの ${counts.canceled} 件は送信していません。` : null };
+    if (!this.store.change(id, null, from, { state: rest ? 'stopped' : 'done', reason: null, next_at: null, finished_at: at }, [history], at, { dropFiles: !rest && counts.failed === 0 })) return false;
+    this.fresh(id);
     this.turns.delete(id);
     if (counts.failed + counts.unknown > 0) {
       const parts = [...(counts.failed > 0 ? [`送信できなかった分が ${counts.failed} 件`] : []), ...(counts.unknown > 0 ? [`送信できたか確認できない分が ${counts.unknown} 件`] : [])];
@@ -571,4 +658,5 @@ export class Batches {
   }
 }
 
+const mailOptions = (r: MailBatchRequest): NonNullable<BatchOptions['mail']> => ({ cc: r.cc, bcc: r.bcc, replyTo: r.replyTo?.trim() || null, replyDue: r.replyDue });
 const newFile = (f: OutgoingAttachment): NewFile => ({ filename: f.filename, content_type: f.contentType, size: f.content.length, content: f.content });

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LineBatchRequest } from '../../src/shared/connect.js';
 import { Harness, LINE_USERS, type Json, type Person } from './harness.js';
 
@@ -61,6 +61,11 @@ describe('sending one message for each row', () => {
     expect(a.json.id).toBe(b.json.id);
     await h.until(member, a.json.id, 'done');
     expect(h.pushes).toHaveLength(2);
+    // Changed in between: the first one went, and the change is not sent.
+    const changed = await create(member, { ...body, body: '書き直した {団体名} さんへ' });
+    expect(changed.status).toBe(409);
+    expect(changed.json).toMatchObject({ message: expect.stringContaining('すでに送信を始めています'), details: { batchId: a.json.id } });
+    expect(h.pushes).toHaveLength(2);
   });
 
   it('refuses the whole batch before anything goes out: no right, someone unknown, an empty text, the month', async () => {
@@ -88,6 +93,41 @@ describe('when LINE does not say yes', () => {
     expect(await h.until(member, made.json.id, 'done')).toMatchObject({ counts: { sent: 1 } });
     expect(h.pushes).toHaveLength(2);
     expect(h.pushes[1]!.retryKey).toBe(h.pushes[0]!.retryKey);
+  });
+
+  it('keeps the retry key of a lost one when LINE then says it is too busy', async () => {
+    h.lineAnswers.push('lost', 429);
+    const made = await create(member, request(['合成商店']));
+    await h.waitOver(member, made.json.id);
+    await vi.waitFor(() => expect(h.pushes).toHaveLength(2), { timeout: 5000 });
+    // LINE asks for some minutes of quiet after a 429, longer than the batch waits at first.
+    for (let i = 0; i < 6 && (await h.waitOver(member, made.json.id)); i += 1);
+    expect(h.pushes).toHaveLength(3);
+    expect((await h.until(member, made.json.id, 'done')).counts).toMatchObject({ sent: 1 });
+    expect(new Set(h.pushes.map((p) => p.retryKey)).size).toBe(1);
+  });
+
+  it('keeps one record of a refused message, so that the conversation cannot send it a second time', async () => {
+    h.lineAnswers.push(429);
+    const made = await create(member, request(['合成商店']));
+    for (let i = 0; i < 6 && (await h.waitOver(member, made.json.id)); i += 1);
+    await h.until(member, made.json.id, 'done');
+    const { outbox } = (await h.call('GET', `/api/line/conversations/${ids['合成商店']}`, { cookie: member.cookie })).json as { outbox: { id: string; attempts: unknown[] }[] };
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]!.attempts).toHaveLength(2);
+    expect((await h.call('POST', `/api/line/outbox/${outbox[0]!.id}/retry`, { cookie: member.cookie, body: { expectedAttempts: 2 } })).status).toBe(409);
+    expect(h.pushes).toHaveLength(2);
+  });
+
+  it('says 結果不明 of a lost one when the rest is given up, and does not send it with the rest later', async () => {
+    h.lineAnswers.push('lost');
+    const made = await create(member, request());
+    await h.settled(member, made.json.id, (d) => expect(d.retryAt).not.toBeNull());
+    const stopped = await h.step(member, made.json.id, 'stop', { expectedVersion: (await h.detail(member, made.json.id)).version });
+    expect(stopped.json).toMatchObject({ state: 'stopped', counts: { unknown: 1, canceled: 1 } });
+    await h.step(member, made.json.id, 'resume', { expectedVersion: stopped.json.version });
+    expect((await h.until(member, made.json.id, 'done')).counts).toMatchObject({ unknown: 1, sent: 1 });
+    expect(h.pushes.map((p) => p.to)).toEqual([LINE_USERS[0], LINE_USERS[1]]);
   });
 
   it('says 結果不明 when LINE no longer knows the key, and does not send again', async () => {

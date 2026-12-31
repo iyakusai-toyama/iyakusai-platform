@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { batchProgress } from '../../src/client/components/connect/batchText.js';
 import { insertAt } from '../../src/client/components/connect/insertAt.js';
-import { leftReason, leftRows, mergeRows, sentOf, type MergeRow } from '../../src/client/components/connect/mergeRows.js';
+import { emptyReason, leftReason, leftRows, mergeRows, sentOf, type MergeRow } from '../../src/client/components/connect/mergeRows.js';
+import { carryOff } from '../../src/client/components/connect/sheetRows.js';
 import { DemoSheetSource } from '../../src/server/demo-extras/connect-sheet.js';
 import { addressesOfCell, guessColumns, guessHeader } from '../../src/shared/connect.js';
 import { screenLine } from '../../src/shared/lineScreen.js';
@@ -41,6 +42,38 @@ describe('the rows of a batch on the screen', () => {
 
   it('only minds the empty cells the texts use', () => {
     expect(mergeRows(rows, COLUMNS, { subject: 'ご案内', body: '{団体名} 様' }, new Map(), none).every((r) => r.send)).toBe(true);
+  });
+
+  it('names a few of many empty columns', () => {
+    expect(emptyReason(['担当', '時刻'])).toBe('「担当」・「時刻」が空欄です');
+    expect(emptyReason(Array.from({ length: 200 }, (_, i) => `列${i + 1}`))).toBe('「列1」・「列2」・「列3」ほか 197 列が空欄です');
+  });
+});
+
+describe('the ticks when a sheet is read again', () => {
+  const sheet = (...names: string[]) => names.map((name, i) => ({ line: i + 2, cells: name.split('/') }));
+  const lines = (off: Set<number>) => [...off].sort();
+
+  it('go with the row, wherever it moved and whatever was corrected in it', () => {
+    const before = sheet('合成商店/9:00', '合成薬局/9:30', '合成書店/10:00');
+    expect(carryOff(before, new Set([3]), sheet('合成商店/9:00', '合成書店/10:00', '合成薬局/9:30'))).toEqual({ off: new Set([4]), added: 0 });
+    // A corrected row stays unticked, a corrected one that was ticked stays ticked.
+    expect(carryOff(before, new Set([3]), sheet('合成商店/9:15', '合成薬局/9:45', '合成書店/10:00'))).toEqual({ off: new Set([3]), added: 0 });
+    // Empty cells at the end are what the sheet leaves out or not: no change.
+    expect(carryOff(before, new Set([3]), sheet('合成商店/9:00/', '合成薬局/9:30/', '合成書店/10:00'))).toEqual({ off: new Set([3]), added: 0 });
+  });
+
+  it('are set for a new row only when every row was ticked', () => {
+    const before = sheet('合成商店', '合成薬局');
+    const after = sheet('合成商店', '合成薬局', '合成書店');
+    expect(carryOff(before, new Set(), after)).toEqual({ off: new Set(), added: 1 });
+    expect(carryOff(before, new Set([2]), after)).toEqual({ off: new Set([2, 4]), added: 1 });
+  });
+
+  it('tell rows with the same content apart by their order', () => {
+    const before = sheet('合成商店', '合成商店', '合成薬局');
+    expect(lines(carryOff(before, new Set([3]), sheet('合成薬局', '合成商店', '合成商店')).off)).toEqual([4]);
+    expect(carryOff(before, new Set([2, 3]), sheet('合成薬局')).off.size).toBe(0);
   });
 });
 

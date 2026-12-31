@@ -63,17 +63,17 @@ const hasAddress = (cell: string) => cell.includes('@') && addressesOfCell(cell)
 
 /**
  * Which row holds the columns' names (an index into `rows`), or null when the first one already is a recipient. A list
- * often has a title or a note above its header, so the fullest row before the first mail address is taken.
+ * often has a title or a note above its header, so the first row that is about as full as the fullest one before the
+ * first recipient is taken. A recipient is a row with a mail address, or with a name `isRecipient` knows (the official
+ * LINE): it is never a header, since a header is not sent to.
  */
-export function guessHeader(rows: readonly TableRow[]): number | null {
+export function guessHeader(rows: readonly TableRow[], isRecipient: (cell: string) => boolean = () => false): number | null {
   if (rows.length === 0) return null;
-  const firstAddress = rows.findIndex((r) => r.cells.some(hasAddress));
-  if (firstAddress === 0) return null;
-  const until = Math.min(firstAddress === -1 ? 5 : firstAddress, 10, rows.length);
-  const filled = (r: TableRow) => r.cells.filter((c) => c.trim() !== '').length;
-  let best = 0;
-  for (let i = 1; i < until; i += 1) if (filled(rows[i]!) > filled(rows[best]!)) best = i;
-  return best;
+  const first = rows.findIndex((r) => r.cells.some((c) => hasAddress(c) || isRecipient(c)));
+  if (first === 0) return null;
+  const head = rows.slice(0, Math.min(first === -1 ? 5 : first, 10));
+  const filled = head.map((r) => r.cells.filter((c) => c.trim() !== '').length);
+  return filled.findIndex((count) => count * 2 > Math.max(...filled));
 }
 
 const NAME_HEADERS = [/団体名|企業名|会社名|店名|貴社名|屋号/, /氏名|お名前|名前|宛名/, /団体|企業|会社|組織|名称/, /代表|担当/];
@@ -144,8 +144,8 @@ export function tablePeople(rows: readonly TableRow[], header: number | null, co
 // ---- writing a row into the text
 
 const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-/** {列名}, or ｛列名｝ as a Japanese keyboard types it. */
-const PLACE = /\{([^{}｛｝\r\n]{1,120})\}|｛([^{}｛｝\r\n]{1,120})｝/g;
+/** {列名}, or ｛列名｝ as a Japanese keyboard types it, or one of each. */
+const PLACE = /([{｛])([^{}｛｝\r\n]{1,120})([}｝])/g;
 
 export interface MergedText {
   text: string;
@@ -160,10 +160,10 @@ export function mergeText(text: string, columns: readonly string[], cells: reado
   const at = new Map(columns.map((c, i) => [nameKey(c), i]));
   const empty = new Set<string>();
   const unknown = new Set<string>();
-  const written = text.replace(PLACE, (whole: string, half: string | undefined, full: string | undefined) => {
-    const i = at.get(nameKey(half ?? full ?? ''));
+  const written = text.replace(PLACE, (whole: string, open: string, name: string, close: string) => {
+    const i = at.get(nameKey(name));
     if (i === undefined) {
-      if (half !== undefined) unknown.add(whole);
+      if (open === '{' || close === '}') unknown.add(whole);
       return whole;
     }
     const value = (cells[i] ?? '').replace(/\r\n?/g, '\n').trim();
@@ -173,13 +173,21 @@ export function mergeText(text: string, columns: readonly string[], cells: reado
   return { text: written, empty: [...empty], unknown: [...unknown] };
 }
 
+/** How long the merged text gets at most, without writing it: one cell named many times over can be longer than memory. */
+export function mergedLength(text: string, columns: readonly string[], cells: readonly string[]): number {
+  const at = new Map(columns.map((c, i) => [nameKey(c), i]));
+  let length = text.length;
+  for (const m of text.matchAll(PLACE)) length += (cells[at.get(nameKey(m[2]!)) ?? -1] ?? '').length;
+  return length;
+}
+
 /** The columns these texts ask for (indexes, in the table's order). */
 export function mergedColumns(texts: readonly string[], columns: readonly string[]): number[] {
   const at = new Map(columns.map((c, i) => [nameKey(c), i]));
   const used = new Set<number>();
   for (const text of texts) {
     for (const m of text.matchAll(PLACE)) {
-      const i = at.get(nameKey(m[1] ?? m[2] ?? ''));
+      const i = at.get(nameKey(m[2]!));
       if (i !== undefined) used.add(i);
     }
   }
@@ -188,7 +196,7 @@ export function mergedColumns(texts: readonly string[], columns: readonly string
 
 /** {…} written in a mail that is not merged: a row's cell was meant, and would go out as it is. */
 export function leftPlaces(text: string): string[] {
-  return [...new Set([...text.matchAll(/\{[^{}｛｝\r\n]{1,40}\}/g)].map((m) => m[0]))];
+  return [...new Set([...text.matchAll(/\{[^{}｛｝\r\n]{1,40}[}｝]|｛[^{}｛｝\r\n]{1,40}\}/g)].map((m) => m[0]))];
 }
 
 // ---- a row and the official LINE conversations
@@ -418,6 +426,11 @@ export interface BatchListResponse {
 export interface LineUsageResponse {
   used: number | null;
   limit: number | null;
+}
+
+/** The details of a 409: this form already made that batch, and what was changed in it since is not sent. */
+export interface AlreadyMadeDetails {
+  batchId: string;
 }
 
 export const emptyCounts = (): BatchCounts => ({ waiting: 0, sending: 0, sent: 0, failed: 0, unknown: 0, canceled: 0 });

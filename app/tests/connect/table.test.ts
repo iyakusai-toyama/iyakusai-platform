@@ -43,6 +43,15 @@ describe('the columns', () => {
     const rows = parsePastedTable('団体名\t時間帯\n合成商店\t9:00');
     expect(guessHeader(rows)).toBe(0);
     expect(guessColumns(rows, 0)).toEqual({ address: null, name: 0 });
+    // Someone the official LINE knows is no header: they would get nothing.
+    const known = (cell: string) => cell === '合成商店';
+    expect(guessHeader(rows, known)).toBe(0);
+    expect(guessHeader(parsePastedTable('合成商店\t9:00\n合成薬局\t10:00'), known)).toBeNull();
+    expect(guessHeader(parsePastedTable('シフト表（合成）\nお名前\t時間帯\t持ち物\n合成商店\t9:00\t\n合成薬局\t10:00\t軍手'), known)).toBe(1);
+  });
+
+  it('takes a header with a gap in it, and not a fuller row below', () => {
+    expect(guessHeader(parsePastedTable('団体名\t\tブース\n合成商店\t大学通り\tA-1\n合成薬局\t駅前\tA-2'))).toBe(0);
   });
 });
 
@@ -77,6 +86,8 @@ describe('a row written into the text', () => {
     expect(mergeText('{団体名}は{搬入 時刻}、{ブース}', columns, ['合成{搬入 時刻}', '', ''])).toEqual({ text: '合成{搬入 時刻}は、{ブース}', empty: ['搬入 時刻'], unknown: ['{ブース}'] });
     // ｛…｝ that is no column is the writer's own text.
     expect(mergeText('｛注意｝{団体名}', columns, ['合成商店', '', '']).unknown).toEqual([]);
+    // One brace of each width is a slip of the keyboard: it is filled in, and said when it is no column.
+    expect(mergeText('{団体名｝、｛搬入 時刻}、{ブース｝', columns, ['合成商店', '9:00', ''])).toEqual({ text: '合成商店、9:00、{ブース｝', empty: [], unknown: ['{ブース｝'] });
   });
 
   it('puts a cell with line breaks on one line in the subject only, and keeps $ and \\ as they are', () => {
@@ -92,6 +103,7 @@ describe('a row written into the text', () => {
     expect(leftPlaces('{団体名} 様、{団体名}と {搬入時刻}')).toEqual(['{団体名}', '{搬入時刻}']);
     expect(leftPlaces('if (x) {\n  y\n}')).toEqual([]);
     expect(leftPlaces('｛注意｝')).toEqual([]);
+    expect(leftPlaces('{団体名｝ 様')).toEqual(['{団体名｝']);
   });
 });
 

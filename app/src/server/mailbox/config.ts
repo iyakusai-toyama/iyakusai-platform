@@ -312,6 +312,8 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
     const config = loadConnectConfig(file);
     // Whoever may send can read what this account can: an account that also opens the books or members' calendars would show them.
     const others = [booksSheets?.clientEmail, availability?.key.clientEmail, siteStats?.key.clientEmail];
+    const compared: FeatureConfigKey[] = ['booksSheets', 'availability', 'siteStats'];
+    if (config?.sheetKey && features.some((f) => compared.includes(f.key) && f.state === 'config_error')) throw new ConfigError('会計のスプレッドシート・空き具合・閲覧数のどれかの設定を読み込めないため、connect.json のサービスアカウントがそれらと別のものかを確かめられません。先に、そちらの設定を直してください。');
     if (config?.sheetKey && others.includes(config.sheetKey.clientEmail)) throw new ConfigError('connect.json のサービスアカウントが、会計のスプレッドシート・空き具合・閲覧数のどれかと同じです。シートの読み取り専用に、別のサービスアカウントを作ってください。');
     return config;
   });

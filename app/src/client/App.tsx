@@ -1476,6 +1476,19 @@ function AppScreens() {
                     ← 一覧に戻る
                   </button>
                 )}
+                {/* Kept while one that goes out is looked at: what is being written is still there afterwards. */}
+                {broadcastAccount && (
+                  <div hidden={!!lineBatch}>
+                    <LineBroadcast
+                      key={broadcastAccount.id}
+                      accountId={broadcastAccount.id}
+                      refresh={refresh}
+                      onSent={bump}
+                      onClose={() => navigate({ ...route, lineBroadcast: false })}
+                      onOpenBatch={(id) => navigate({ ...EMPTY_ROUTE, view: 'line', lineAccountId: broadcastAccount.id, lineBroadcast: true, lineBatch: id })}
+                    />
+                  </div>
+                )}
                 {lineBatch ? (
                   <BatchDetailView
                     key={lineBatch}
@@ -1487,16 +1500,7 @@ function AppScreens() {
                     {...(broadcastAccount ? { onClose: () => navigate({ ...route, lineBatch: null }) } : {})}
                     mock={broadcastAccount?.sending === 'mock'}
                   />
-                ) : broadcastAccount ? (
-                  <LineBroadcast
-                    key={broadcastAccount.id}
-                    accountId={broadcastAccount.id}
-                    refresh={refresh}
-                    onSent={bump}
-                    onClose={() => navigate({ ...route, lineBroadcast: false })}
-                    onOpenBatch={(id) => navigate({ ...EMPTY_ROUTE, view: 'line', lineAccountId: broadcastAccount.id, lineBroadcast: true, lineBatch: id })}
-                  />
-                ) : route.conversationId ? (
+                ) : broadcastAccount ? null : route.conversationId ? (
                   <LineConversation key={route.conversationId} conversationId={route.conversationId} refresh={refresh} onChanged={bump} onRead={lineRead} caseTasks={caseTasks} userId={user?.id ?? null} />
                 ) : (
                   <div className="detail-placeholder">

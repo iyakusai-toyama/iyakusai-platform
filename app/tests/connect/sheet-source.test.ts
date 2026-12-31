@@ -100,6 +100,33 @@ describe('reading a shared spreadsheet', () => {
     expect(g.asked).toEqual([]);
   });
 
+  it('stops reading an answer that is too large, and says so when one is cut off', async () => {
+    let given = 0;
+    const endless = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            given += 1;
+            controller.enqueue(new Uint8Array(1_000_000).fill(32));
+          },
+        }),
+      );
+    await expect(google([], endless).source.read({ url: URL_OF })).rejects.toThrow('シートが大きすぎて');
+    expect(given).toBeLessThan(30);
+    const cut = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (given++ > 1000) controller.error(new Error('socket hang up'));
+            else controller.enqueue(new TextEncoder().encode('{"properties":'));
+            given = 2000;
+          },
+        }),
+      );
+    given = 0;
+    await expect(google([], cut).source.read({ url: URL_OF })).rejects.toThrow('接続できませんでした');
+  });
+
   it('finds the tab in the address', () => {
     expect(gidOf(`${URL_OF}?usp=sharing#gid=123`)).toBe(123);
     expect(gidOf(`${URL_OF}?gid=5&range=A1`)).toBe(5);
@@ -146,5 +173,14 @@ describe('connect.json', () => {
     const both = read({ [SITE_STATS_CONFIG_FILE]: { version: 1, propertyId: '123456789', siteHost: 'www.example.jp', serviceAccountKeyFile: shared }, [CONNECT_CONFIG_FILE]: { version: 1, serviceAccountKeyFile: shared } });
     expect(both.connect === null).toBe(true);
     expect(both.status.reason).toContain('別のサービスアカウント');
+  });
+
+  it('does not take a key while it cannot tell whose account the books use', () => {
+    const key = keyFile('sheets.json', ACCOUNT);
+    const unsure = read({ 'books-sheets.json': '{', [CONNECT_CONFIG_FILE]: { version: 1, serviceAccountKeyFile: key } });
+    expect(unsure.connect === null).toBe(true);
+    expect(unsure.status).toMatchObject({ state: 'config_error', reason: expect.stringContaining('先に、そちらの設定を直してください') });
+    // Pasted tables need no key.
+    expect(read({ 'books-sheets.json': '{', [CONNECT_CONFIG_FILE]: { version: 1 } }).connect).toEqual({ sheetKey: null });
   });
 });

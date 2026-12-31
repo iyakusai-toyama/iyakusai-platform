@@ -2,18 +2,19 @@ import type { LineBatchRequest } from '../../shared/connect.js';
 import type { OutboxView } from '../../shared/line.js';
 import { DomainError, type User } from '../domain/types.js';
 import { sendingAccount } from '../line/broadcast.js';
-import { beginDirect, directIntents, maySend, prepareDirect, retryWindowOpen } from '../line/direct.js';
+import { beginDirect, directIntents, mayHaveArrived, maySend, nextTry, prepareDirect, PUBLIC_ENDED, publicEnded, retryWindowOpen } from '../line/direct.js';
 import { shownTitle } from '../line/names.js';
 import { beginRetry, isQuotaError, type PreviewQuota, type SendContext } from '../line/reply.js';
 import type { LineStore } from '../line/store.js';
 import type { OutboxIntent } from '../line/types.js';
-import type { BatchBox, LineJob, LinePort, PreparedMessage, SendOutcome } from './port.js';
+import type { BatchBox, KnownOutcome, LineJob, LinePort, PreparedMessage, SendOutcome } from './port.js';
 
 // The official LINE as a batch uses it (2026-12-31): one push for each person, with the same rights, month's count and
 // send record as the replies on the screen (line/reply.ts, line/direct.ts). LINE tells a second request with the same
 // retry key from a first for 24 hours, so a message whose answer was lost is asked again and never arrives twice.
 
 const GAP_MS = 200;
+const UNSURE: KnownOutcome = { kind: 'unknown', reason: '送信できたか確認できませんでした。LINE の管理画面か、相手に確認してください。' };
 
 export interface LinePortDeps {
   store: LineStore;
@@ -30,14 +31,17 @@ export interface LinePortDeps {
 /** What the last attempt of a send record means for the batch. */
 function outcomeOf(intent: OutboxIntent, nowMs: number): SendOutcome {
   const last = intent.attempts.at(-1)!;
+  // Once an answer was lost, a later refusal says nothing about that first request.
+  const inDoubt = mayHaveArrived(intent);
+  if (inDoubt && (intent.status === 'manual_review' || !retryWindowOpen(intent, nowMs))) return UNSURE;
   switch (intent.status) {
     case 'accepted':
       return { kind: 'sent', ref: intent.conversationId };
     case 'manual_review':
-      return { kind: 'unknown', reason: '送信できたか確認できませんでした。LINE の管理画面か、相手に確認してください。' };
+      return { kind: 'failed', reason: intent.statusReason ?? 'この相手には送信できませんでした。' };
     case 'pending':
     case 'unknown':
-      return retryWindowOpen(intent, nowMs) ? { kind: 'later', reason: 'LINE の応答を確認できませんでした。' } : { kind: 'unknown', reason: '送信できたか確認できませんでした。LINE の管理画面か、相手に確認してください。' };
+      return { kind: 'later', reason: 'LINE の応答を確認できませんでした。', inDoubt };
     case 'failed':
       switch (last.outcome) {
         case 'permission_denied':
@@ -45,13 +49,13 @@ function outcomeOf(intent: OutboxIntent, nowMs: number): SendOutcome {
         case 'not_configured':
           return { kind: 'blocked', reason: 'LINE の送信用の鍵が使えません。システム課に連絡してください。' };
         case 'ineligible':
-          return { kind: 'failed', reason: 'この相手には送信できません（友だち解除など）。' };
+          return inDoubt ? UNSURE : { kind: 'failed', reason: 'この相手には送信できません（友だち解除など）。' };
         case 'invalid':
-          return { kind: 'failed', reason: 'LINE が、この内容を受け付けませんでした。' };
+          return inDoubt ? UNSURE : { kind: 'failed', reason: 'LINE が、この内容を受け付けませんでした。' };
         case 'rate_limited':
-          return { kind: 'later', reason: 'LINE の送信回数か、今月の通数の上限に達しました。' };
+          return { kind: 'later', reason: 'LINE の送信回数か、今月の通数の上限に達しました。', inDoubt };
         default:
-          return { kind: 'later', reason: 'LINE に接続できませんでした。' };
+          return { kind: 'later', reason: 'LINE に接続できませんでした。', inDoubt };
       }
   }
 }
@@ -98,29 +102,36 @@ export class OfficialLinePort implements LinePort {
     return directIntents(this.state, token).at(-1) ?? null;
   }
 
+  known(token: string): KnownOutcome | null {
+    const intent = this.latest(token);
+    if (intent?.status === 'accepted') return { kind: 'sent', ref: intent.conversationId };
+    return intent && mayHaveArrived(intent) ? UNSURE : null;
+  }
+
   async send(job: LineJob): Promise<SendOutcome> {
     const { store, clock } = this.deps;
     if (!maySend(this.state, job.author, job.accountId)) return { kind: 'blocked', reason: '書いた人に、この公式LINE から送信する権限がなくなったため、送信を止めました。' };
     try {
-      let known = this.latest(job.token);
-      if (known && this.deps.inFlight.has(known.id)) return { kind: 'later', reason: 'LINE の応答を待っています。' };
-      let started: { intentId: string; attemptNo: number } | null = null;
-      if (known && known.status !== 'failed') {
-        // Asked before: accepted, or the answer was lost (the same retry key again while LINE still knows it).
-        if (known.status === 'accepted' || known.status === 'manual_review' || !retryWindowOpen(known, this.nowMs())) return outcomeOf(known, this.nowMs());
-        const { id, attempts } = known;
-        const again = store.transact((s) => beginRetry(s, job.author, id, attempts.length, clock(), false));
-        if (again.kind === 'blocked') return { kind: 'unknown', reason: again.message };
+      const before = this.latest(job.token);
+      if (before && this.deps.inFlight.has(before.id)) return { kind: 'later', reason: 'LINE の応答を待っています。', inDoubt: true };
+      const inDoubt = before !== null && mayHaveArrived(before);
+      const next = before ? nextTry(before, this.nowMs()) : 'new';
+      if (before && next === 'none') return outcomeOf(before, this.nowMs());
+      if (before?.retryNotBefore && Date.parse(before.retryNotBefore) > this.nowMs()) return { kind: 'later', reason: 'LINE の送信回数の制限中です。', inDoubt };
+      let started: { intentId: string; attemptNo: number };
+      if (before && next === 'same') {
+        if (publicEnded(job.until, this.nowMs())) return inDoubt ? UNSURE : { kind: 'failed', reason: PUBLIC_ENDED };
+        const { id, attempts } = before;
+        const again = store.transact((s) => beginRetry(s, job.author, id, attempts.length, clock(), false, inDoubt));
+        if (again.kind === 'blocked') return outcomeOf(this.latest(job.token)!, this.nowMs());
         started = again;
       } else {
-        // The first time, or LINE surely did not take it: a send record of its own, after LINE's own wait.
-        if (known?.retryNotBefore && Date.parse(known.retryNotBefore) > this.nowMs()) return { kind: 'later', reason: 'LINE の送信回数の制限中です。' };
         const intentId = store.transact((s) => beginDirect(s, job.author, { operationId: job.token, accountId: job.accountId, conversationId: job.conversationId, text: job.body, imageIds: job.imageIds, fileIds: job.fileIds, until: job.until }, clock(), this.deps.sendContext()));
         started = { intentId, attemptNo: 1 };
       }
       const done = await this.deps.attempt(job.author, started.intentId, started.attemptNo);
-      known = this.latest(job.token);
-      if (!done.saved || !known) return { kind: 'later', reason: '送信の結果を保存できませんでした。' };
+      const known = this.latest(job.token);
+      if (!done.saved || !known) return { kind: 'later', reason: '送信の結果を保存できませんでした。', inDoubt: true };
       // LINE says the same for "too fast" and for "the month's messages are used up"; the second is not over in ten minutes.
       if (known.attempts.at(-1)!.outcome === 'rate_limited') {
         const quota = await this.deps.quota(job.accountId);
@@ -130,7 +141,9 @@ export class OfficialLinePort implements LinePort {
     } catch (err) {
       if (!(err instanceof DomainError)) throw err;
       if (isQuotaError(err) || err.code === 'forbidden') return { kind: 'blocked', reason: err.message };
-      return err.code === 'conflict' ? { kind: 'later', reason: err.message } : { kind: 'failed', reason: err.message };
+      const sure = this.known(job.token) === null;
+      if (err.code === 'conflict') return { kind: 'later', reason: err.message, inDoubt: !sure };
+      return sure ? { kind: 'failed', reason: err.message } : UNSURE;
     }
   }
 }

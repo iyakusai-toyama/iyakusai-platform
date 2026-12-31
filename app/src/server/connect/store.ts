@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { emptyCounts, type BatchAction, type BatchCounts, type BatchItemStatus, type BatchKind, type BatchSkipped, type BatchState } from '../../shared/connect.js';
+import type { LinePublicDays } from '../../shared/line.js';
 import { openWal } from '../sqlite-wal.js';
 
 // Batches (差し込み送信, 2026-12-31, batches.ts): one SQLite file beside mail.sqlite3, apart from it so that the
@@ -83,7 +84,7 @@ export const APP_ACTOR = '';
 /** What goes with every message of a batch; `mail` or `line` by its kind. */
 export interface BatchOptions {
   mail?: { cc: string[]; bcc: string[]; replyTo: string | null; replyDue: string | null };
-  line?: { imageIds: string[]; fileIds: string[]; until: string | null };
+  line?: { imageIds: string[]; fileIds: string[]; publicDays: LinePublicDays; until: string | null };
 }
 
 export interface BatchRow {
@@ -272,13 +273,13 @@ export class ConnectStore {
   }
 
   /** The author's new version of a returned batch: its messages and files are written anew. False: changed meanwhile. */
-  replace(id: string, version: number, state: BatchState, content: BatchContent, items: readonly NewItem[], files: readonly NewFile[], history: readonly NewHistory[], now: string): boolean {
+  replace(id: string, version: number, next: { state: BatchState; approval: boolean }, content: BatchContent, items: readonly NewItem[], files: readonly NewFile[], history: readonly NewHistory[], now: string): boolean {
     return this.tx(() => {
       const done = this.db
         .prepare(
-          "UPDATE batches SET state=?, version=version+1, source=?, columns_json=?, subject=?, body=?, options_json=?, skipped_json=?, note=?, submit_token=?, comment=NULL, decided_by=NULL, reason=NULL, next_at=NULL, updated_at=? WHERE id=? AND version=? AND state='returned'",
+          "UPDATE batches SET state=?, approval=?, version=version+1, source=?, columns_json=?, subject=?, body=?, options_json=?, skipped_json=?, note=?, submit_token=?, comment=NULL, decided_by=NULL, reason=NULL, next_at=NULL, updated_at=? WHERE id=? AND version=? AND state='returned'",
         )
-        .run(state, content.source, JSON.stringify(content.columns), content.subject, content.body, JSON.stringify(content.options), JSON.stringify(content.skipped), content.note, content.submitToken, now, id, version).changes;
+        .run(next.state, next.approval ? 1 : 0, content.source, JSON.stringify(content.columns), content.subject, content.body, JSON.stringify(content.options), JSON.stringify(content.skipped), content.note, content.submitToken, now, id, version).changes;
       if (Number(done) === 0) return false;
       this.db.prepare('DELETE FROM batch_items WHERE batch_id=?').run(id);
       this.db.prepare('DELETE FROM batch_files WHERE batch_id=?').run(id);
@@ -291,8 +292,9 @@ export class ConnectStore {
   /**
    * One step of the batch: to be taken only from these states and, when a person took it, at the version they read.
    * `items`: statuses that change with it (from → to). `dropFiles`: the contents of the files are deleted.
+   * `also`: written after those, and kept or undone together with them.
    */
-  change(id: string, version: number | null, from: readonly BatchState[], change: Change, history: readonly NewHistory[], now: string, more: { items?: [BatchItemStatus, BatchItemStatus][]; dropFiles?: boolean } = {}): boolean {
+  change(id: string, version: number | null, from: readonly BatchState[], change: Change, history: readonly NewHistory[], now: string, more: { items?: [BatchItemStatus, BatchItemStatus][]; dropFiles?: boolean; also?: () => void } = {}): boolean {
     return this.tx(() => {
       const fields = Object.entries(change) as [keyof Change, string | null][];
       const set = [...fields.map(([k]) => `${k}=?`), 'version=version+1', 'updated_at=?'].join(', ');
@@ -302,6 +304,7 @@ export class ConnectStore {
       if (Number(done) === 0) return false;
       for (const [a, b] of more.items ?? []) this.db.prepare('UPDATE batch_items SET status=?, error=NULL, at=NULL WHERE batch_id=? AND status=?').run(b, id, a);
       if (more.dropFiles) this.db.prepare('UPDATE batch_files SET content=NULL WHERE batch_id=?').run(id);
+      more.also?.();
       this.log(id, now, history);
       return true;
     });
@@ -309,13 +312,18 @@ export class ConnectStore {
 
   // ---- the progress of its messages (batches.ts's lanes)
 
-  /** The next message of a batch that is being sent, now marked as handed over; null: none is left, or it was stopped. */
-  take(id: string): BatchItemRow | null {
+  /**
+   * The next message of a batch that is being sent, now marked as handed over; null: none is left, or it was stopped.
+   * `last`: the ones refused for now, taken after all the others and in this order.
+   */
+  take(id: string, last: readonly number[] = []): BatchItemRow | null {
     return this.tx(() => {
-      const row = this.db.prepare("SELECT i.* FROM batch_items i JOIN batches b ON b.id=i.batch_id WHERE i.batch_id=? AND i.status='waiting' AND b.state='sending' ORDER BY i.idx LIMIT 1").get(id) as unknown as BatchItemRow | undefined;
-      if (!row) return null;
-      this.db.prepare("UPDATE batch_items SET status='sending', error=NULL WHERE batch_id=? AND idx=?").run(id, row.idx);
-      return { ...row, status: 'sending' };
+      const next = this.db
+        .prepare("SELECT i.idx FROM batch_items i JOIN batches b ON b.id=i.batch_id LEFT JOIN json_each(?) l ON l.value=i.idx WHERE i.batch_id=? AND i.status='waiting' AND b.state='sending' ORDER BY l.key, i.idx LIMIT 1")
+        .get(JSON.stringify(last), id) as { idx: number } | undefined;
+      if (!next) return null;
+      this.db.prepare("UPDATE batch_items SET status='sending', error=NULL WHERE batch_id=? AND idx=?").run(id, next.idx);
+      return this.item(id, next.idx);
     });
   }
 

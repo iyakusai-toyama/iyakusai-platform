@@ -3,7 +3,7 @@ import type { ConnectView, TablePerson } from '../../../shared/connect';
 import { addressesIn, type PickedAddress } from '../../../shared/recipientLabels';
 import type { MailRecipientField } from '../MailLabelPicker';
 import { n } from './count';
-import { SheetPicker, type PickedTable, type RowState, type SheetPick } from './SheetPicker';
+import { MergingHint, SheetPicker, type PickedTable, type RowState, type SheetPick, type SheetTable } from './SheetPicker';
 
 // 「シートから選ぶ」 of the mail form (2026-12-31). The rows become either one mail each, with the row's cells in the
 // text (差し込み送信), or recipients of the one mail being written. The first is offered first: nobody sees another
@@ -11,12 +11,14 @@ import { SheetPicker, type PickedTable, type RowState, type SheetPick } from './
 
 const INTO: Record<MailRecipientField, string> = { to: '宛先に', cc: ' CC に', bcc: ' BCC に' };
 
-const rowState = (p: TablePerson): RowState =>
+/** Whom a row of a sheet is mailed to (useSheetTable). */
+export const mailRowState = (p: TablePerson): RowState =>
   p.addresses.length > 0 ? { ok: true, detail: p.addresses.map((a) => a.address).join('、'), who: p.addresses.map((a) => a.address.toLowerCase()) } : { ok: false, detail: 'メールアドレスを読み取れません', who: [] };
 
 export function MailSheetPicker({
   view,
   pick,
+  sheet,
   to,
   cc,
   bcc,
@@ -30,6 +32,7 @@ export function MailSheetPicker({
 }: {
   view: ConnectView;
   pick: SheetPick;
+  sheet: SheetTable;
   to: string;
   cc: string;
   bcc: string;
@@ -39,7 +42,7 @@ export function MailSheetPicker({
   onRemove: (field: MailRecipientField, addresses: Set<string>) => void;
   /** One mail for each of these rows; null: not offered (a reply answers one message). */
   onMerge: ((table: PickedTable) => void) | null;
-  /** The mail already goes to the rows of a table: the rows can only be changed. */
+  /** The mail already goes to the rows of a table: the form takes every change of the ticks at once. */
   merging: boolean;
   disabled: boolean;
 }) {
@@ -49,15 +52,7 @@ export function MailSheetPicker({
 
   const use = (table: PickedTable) => {
     const rows = table.people.length;
-    if (merging) {
-      return (
-        <div className="label-pick-actions">
-          <button type="button" className="secondary" onClick={() => onMerge?.(table)} disabled={disabled || rows === 0} data-testid="sheet-merge">
-            差し込み送信の行を、選んだ {n(rows)} 行に変更
-          </button>
-        </div>
-      );
-    }
+    if (merging) return <MergingHint rows={rows} />;
     const typed = addressesIn(to, cc, bcc);
     const seen = new Set(typed);
     const people = table.people.flatMap((p) => p.addresses).filter((a) => !seen.has(a.address.toLowerCase()) && !!seen.add(a.address.toLowerCase()));
@@ -146,5 +141,5 @@ export function MailSheetPicker({
     );
   };
 
-  return <SheetPicker testId="compose-sheet" view={view} pick={pick} mail nameLabel="名前の列（宛先に付ける名前）" rowState={rowState} renderUse={use} disabled={disabled} />;
+  return <SheetPicker testId="compose-sheet" view={view} pick={pick} sheet={sheet} mail nameLabel="名前の列（宛先に付ける名前）" renderUse={use} disabled={disabled} />;
 }

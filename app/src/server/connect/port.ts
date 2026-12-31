@@ -7,11 +7,14 @@ import type { OutgoingAttachment } from '../mailbox/compose.js';
 
 /**
  * What became of one message.
- * later: nothing went out (or LINE will tell a second one from the first): the same message again after a while.
+ * later: nothing went out: the same message again after a while. `inDoubt`: it may have, and LINE will tell a second
+ * one from the first (the same retry key).
  * failed: refused for good. unknown: it may have gone out, and is never sent again. blocked: nothing went out, and
  * nothing of this batch will until a person does something (a right was lost, the month's or the day's limit).
  */
-export type SendOutcome = { kind: 'sent'; ref: string | null } | { kind: 'later'; reason: string } | { kind: 'failed'; reason: string } | { kind: 'unknown'; reason: string } | { kind: 'blocked'; reason: string };
+export type SendOutcome = { kind: 'sent'; ref: string | null } | { kind: 'later'; reason: string; inDoubt?: boolean } | { kind: 'failed'; reason: string } | { kind: 'unknown'; reason: string } | { kind: 'blocked'; reason: string };
+
+export type KnownOutcome = Extract<SendOutcome, { kind: 'sent' | 'unknown' }>;
 
 export interface BatchBox {
   id: string;
@@ -33,6 +36,8 @@ interface Port {
   box(id: string): BatchBox | null;
   /** 「名前 <address>」, or the conversation's name now. */
   recipientLabel(recipient: string[]): string;
+  /** What its record says of a message that is not being handed over now: it went out, it may have, or (null) it did not. */
+  known(token: string): KnownOutcome | null;
 }
 
 export interface MailPort extends Port {
@@ -47,8 +52,6 @@ export interface MailPort extends Port {
   /** The rules of a send for one message of the batch, before any goes out. Throws with why not. */
   check(author: User, request: Pick<MailBatchRequest, 'mailboxId' | 'cc' | 'bcc' | 'replyTo' | 'replyDue'>, message: PreparedMessage & { to: string[] }, files: Pick<OutgoingAttachment, 'content'>[], now: Date): void;
   send(job: MailJob): Promise<SendOutcome>;
-  /** A message that was being handed over when the app stopped: whether it went out. */
-  afterStop(token: string): SendOutcome;
 }
 
 export interface MailJob {

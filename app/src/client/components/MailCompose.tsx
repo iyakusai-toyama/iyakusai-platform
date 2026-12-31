@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { mergedColumns, mergeText, type BatchDetail, type MailBatchRequest } from '../../shared/connect';
+import { mergedColumns, mergeText, type AlreadyMadeDetails, type BatchDetail, type MailBatchRequest } from '../../shared/connect';
 import { rowsFindings } from '../../shared/mergeChecks';
 import { MAIL_LIMITS } from '../../shared/mailDraft';
 import type { BotReplyRequest } from '../../shared/mailHandoff';
@@ -34,10 +34,10 @@ import { MailLabelPicker } from './MailLabelPicker';
 import { n } from './connect/count';
 import { insertAt } from './connect/insertAt';
 import { intoView } from './connect/intoView';
-import { MailSheetPicker } from './connect/MailSheetPicker';
-import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
+import { MailSheetPicker, mailRowState } from './connect/MailSheetPicker';
+import { MergeChecks, MergeColumns, MergePreview, showMessage } from './connect/MergeParts';
 import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
-import { useSheetPick, type PickedTable } from './connect/SheetPicker';
+import { useSheetPick, useSheetTable, type PickedTable } from './connect/SheetPicker';
 import { RecipientInput } from './RecipientInput';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
@@ -173,6 +173,8 @@ export function MailCompose({
   onScheduled,
   onSubmitted,
   onBatch,
+  onAlreadyMade,
+  onOpenBatch,
   onCancel,
   resubmit,
   initialReplyDue = '',
@@ -197,6 +199,9 @@ export function MailCompose({
   onSubmitted?: (detail: MailApprovalDetail) => void;
   /** A 差し込み送信 was made: it goes out from now on, or waits for its approval. Absent: not offered here. */
   onBatch?: (detail: BatchDetail) => void;
+  /** The 差し込み送信 asked for with this token was already there, and what is in the form now is not it: it needs a new token. */
+  onAlreadyMade?: (token: string) => void;
+  onOpenBatch?: (id: string) => void;
   onCancel: () => void;
   /** A returned request, changed and asked again. */
   resubmit?: ComposeResubmit;
@@ -242,13 +247,25 @@ export function MailCompose({
   // The time to send it at (2026-12-31), as the field holds it; empty: at once.
   const [sendAt, setSendAt] = useState(initialSendAt);
   const sendAtField = useRef<HTMLInputElement>(null);
-  const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string; batchId?: string } | null>(null);
   const [locked, setLocked] = useState(false);
   // 差し込み送信 (2026-12-31): the rows in place of the 宛先, what the person decided for single rows, and the one shown.
   const [table, setTable] = useState<PickedTable | null>(resubmit?.table ?? null);
   const [rowChoice, setRowChoice] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [rowAt, setRowAt] = useState(0);
   const sheetPick = useSheetPick(options.connect?.sheetAccount ?? null);
+  const sheet = useSheetTable(sheetPick, mailRowState);
+  // While it is a 差し込み送信, the rows ticked under 「シートから選ぶ」 are its rows at once.
+  const [taken, setTaken] = useState<PickedTable | null>(null);
+  if (table && sheet.table && sheet.table !== taken) {
+    setTaken(sheet.table);
+    setTable(sheet.table);
+    setRowAt(0);
+    if (sheet.table.columns !== table.columns) setRowChoice(new Map());
+    setPreview(null);
+    setConfirmed(false);
+  }
+  const shownMessage = useRef<HTMLElement>(null);
   const subjectInput = useRef<HTMLInputElement>(null);
   /** Where a pressed column goes: the field the cursor was in last. */
   const lastField = useRef<'subject' | 'body'>('body');
@@ -264,6 +281,8 @@ export function MailCompose({
   useEffect(() => {
     if (clientToken) token.current = clientToken;
   }, [clientToken]);
+  // A 差し込み送信 whose answer was lost: asked again with its token, also when the draft has another one by now.
+  const unanswered = useRef<string | null>(null);
   const sending = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
@@ -333,6 +352,12 @@ export function MailCompose({
   }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, fileCount]);
   const mergedFindings = rowsFindings(merged.filter((r) => r.send), (r) => rowChecks.get(r.key) ?? []);
   const warnings = (table ? mergedFindings : findings).filter((f) => f.level === 'warning').length;
+  const showRow = (key: string) => {
+    setRowAt(merged.findIndex((r) => r.key === key));
+    showMessage(shownMessage);
+  };
+  // Typed before it became a 差し込み送信, which has no time of its own.
+  const timeNotUsed = table && sendAt ? `入力した日時（${sendAtLabel(sendAtFromLocal(sendAt) ?? sendAt)}）は使われません。` : '';
   // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
   const choices = signatureChoices(options, draft.mailboxId);
   const inBody = choices.length > 1 ? currentSignature(options, draft.mailboxId, draft.body) : null;
@@ -356,6 +381,7 @@ export function MailCompose({
   /** From now on one mail goes to each of these rows (差し込み送信), or to these rows instead of the ones before. */
   function mergeTo(next: PickedTable) {
     setTable(next);
+    setTaken(next);
     setRowChoice(new Map());
     setRowAt(0);
     setPreview(null);
@@ -369,6 +395,16 @@ export function MailCompose({
   function changeRows() {
     sheetPick.setOpen(true);
     requestAnimationFrame(() => document.getElementById('compose-sheet-open')?.focus());
+  }
+
+  /** Back to the rows the returned request had. */
+  function rowsAsReturned() {
+    sheetPick.clear();
+    setTable(resubmit?.table ?? null);
+    setRowChoice(new Map());
+    setPreview(null);
+    setConfirmed(false);
+    requestAnimationFrame(() => tableLine.current?.focus());
   }
 
   function stopMerging() {
@@ -473,6 +509,7 @@ export function MailCompose({
     const cc = read('cc', 'CC');
     const bcc = read('bcc', 'BCC');
     if (!table && to.length === 0 && !next.to) next.to = '宛先を入力してください。';
+    if (table?.people.length === 0) next.to = '送信する行を 1 行以上選択してください。';
     const replyText = (draft.replyTo ?? '').trim();
     let replyTo: string | null = null;
     if (replyText) {
@@ -511,8 +548,9 @@ export function MailCompose({
   /** The whole 差し込み送信 as one request: only the columns the texts use go with it. */
   async function sendBatch(rows: PickedTable, checked: Checked, mailboxId: string) {
     const used = mergedColumns([draft.subject, checked.body], rows.columns);
+    const clientToken = unanswered.current ?? token.current;
     const request: MailBatchRequest = {
-      clientToken: token.current,
+      clientToken,
       mailboxId,
       source: rows.source,
       columns: used.map((i) => rows.columns[i]!),
@@ -531,11 +569,22 @@ export function MailCompose({
     form.append('message', JSON.stringify(request));
     for (const f of files) form.append('attachments', f, f.name);
     try {
-      onBatch?.(await apiForm<BatchDetail>(resubmit?.table ? `/api/connect/batches/${resubmit.id}/mail` : '/api/connect/batches/mail', form, resubmit?.table ? 'PUT' : 'POST'));
+      const made = await apiForm<BatchDetail>(resubmit?.table ? `/api/connect/batches/${resubmit.id}/mail` : '/api/connect/batches/mail', form, resubmit?.table ? 'PUT' : 'POST');
+      unanswered.current = null;
+      onBatch?.(made);
     } catch (err) {
       const failure = toFailure(err);
-      if ((failure.body?.details as { field?: string } | undefined)?.field) setPreview(null);
+      const { field, batchId } = (failure.body?.details ?? {}) as { field?: string } & Partial<AlreadyMadeDetails>;
+      if (field || batchId) setPreview(null);
       const unsure = failure.status === 0 || failure.status >= 500;
+      if (unsure) unanswered.current = clientToken;
+      if (batchId) {
+        unanswered.current = null;
+        if (!resubmit) onAlreadyMade?.(clientToken);
+        const next = resubmit ? '変更した内容にするには、校閲者に差し戻してもらってください。' : `もう一度${needsApproval ? '依頼' : '送信'}すると、新しい差し込み送信として、同じ相手にも届きます。`;
+        setMessage({ kind: 'warning', batchId, text: `${failure.message}${next}` });
+        return;
+      }
       setMessage({ kind: 'error', text: unsure ? `${failure.message} ${needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確認できます（二重には出ません）。' : '始まったかどうかは、もう一度押すと確認できます（二重には送信されません）。'}` : failure.message });
     } finally {
       sending.current = false;
@@ -685,12 +734,16 @@ export function MailCompose({
             <>
               <span className="compose-label">宛先</span>
               <div className="merge-to" ref={tableLine} tabIndex={-1} data-testid="merge-table">
-                <p>
-                  <strong>
-                    「{table.source}」の {n(table.people.length)} 行に、1 通ずつ{verb}します
-                  </strong>
-                  （差し込み送信）
-                </p>
+                {table.people.length > 0 ? (
+                  <p>
+                    <strong>
+                      「{table.source}」の {n(table.people.length)} 行に、1 通ずつ{verb}します
+                    </strong>
+                    （差し込み送信）
+                  </p>
+                ) : (
+                  <p>「{table.source}」の行を選択していません（差し込み送信）</p>
+                )}
                 {draft.to.trim() !== '' && <p className="field-hint">入力してあった宛先には{verb}しません。差し込み送信を解除すると元に戻ります。</p>}
                 <div className="merge-to-actions">
                   {sheetPick.loaded && (
@@ -703,7 +756,26 @@ export function MailCompose({
                       差し込み送信を解除
                     </button>
                   )}
+                  {resubmit?.table && table !== resubmit.table && (
+                    <button type="button" className="quiet" onClick={rowsAsReturned} disabled={busy} data-testid="merge-rows-returned">
+                      差し戻されたときの行に戻す
+                    </button>
+                  )}
                 </div>
+                {resubmit?.table === table && table.skipped.length > 0 && (
+                  <details className="line-to-list" data-testid="merge-left-before">
+                    <summary>前回、送信しないことにした行（{n(table.skipped.length)} 行）</summary>
+                    <p className="field-hint">送信するときは、［シートから選ぶ］で表を読み込み直してください。</p>
+                    <ul className="broadcast-list">
+                      {table.skipped.map((s, i) => (
+                        <li key={i}>
+                          {n(s.line)} 行目「{s.title}」<span className="hint">：{s.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {errorOf('to')}
               </div>
             </>
           ) : (
@@ -793,6 +865,7 @@ export function MailCompose({
             <MailSheetPicker
               view={options.connect}
               pick={sheetPick}
+              sheet={sheet}
               to={draft.to}
               cc={draft.cc}
               bcc={draft.bcc}
@@ -949,7 +1022,10 @@ export function MailCompose({
             </>
           )}
           {table ? (
-            <p className="field-hint">差し込み送信では、送信する日時を指定できません。{needsApproval ? '承認されると' : '次の画面で確かめて送信すると'}、すぐに始まります。</p>
+            <p className={`field-hint ${sendAt ? 'caution' : ''}`} data-testid="merge-no-time">
+              差し込み送信では、送信する日時を指定できません。{timeNotUsed}
+              {needsApproval ? '承認されると' : '次の画面で確認して送信すると'}、すぐに始まります。
+            </p>
           ) : (
             <>
               <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
@@ -1049,6 +1125,12 @@ export function MailCompose({
               </>
             )}
           </dl>
+          {table && timeNotUsed && (
+            <p className="status warning" role="status" data-testid="preview-time-unused">
+              {timeNotUsed}
+              {needsApproval ? '承認される' : '送信する'}と、すぐに始まります。
+            </p>
+          )}
           {!dueHere && replyDue.trim() !== '' && (
             <p className="status warning" role="status" data-testid="preview-due-unavailable">
               この受信箱では回答期限を付けられないため、期限は付きません。
@@ -1063,6 +1145,7 @@ export function MailCompose({
               }}
               at={rowAt}
               onAt={setRowAt}
+              message={shownMessage}
               unit="通"
               busy={busy}
             />
@@ -1078,7 +1161,7 @@ export function MailCompose({
             </p>
           )}
           {table ? (
-            <MergeChecks findings={mergedFindings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" onShow={(key) => setRowAt(merged.findIndex((r) => r.key === key))} testId="compose-screen" />
+            <MergeChecks findings={mergedFindings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" onShow={showRow} testId="compose-screen" />
           ) : (
             <section className="compose-screen" aria-labelledby={`${p}-screen-title`} data-testid="compose-screen">
               <h5 id={`${p}-screen-title`}>送信前のチェック</h5>
@@ -1108,7 +1191,7 @@ export function MailCompose({
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked || (!!table && mergedCount === 0)} data-testid="compose-send">
-              {table && !needsApproval ? (busy ? '送信を始めています…' : `${n(mergedCount)} 通を${verb}する`) : needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
+              {table && !needsApproval ? (busy ? '送信開始中…' : `${n(mergedCount)} 通を${verb}する`) : needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る
@@ -1118,7 +1201,12 @@ export function MailCompose({
       )}
       {message && (
         <p className={`status ${message.kind}`} role="alert" data-testid="compose-message">
-          {message.text}
+          <span>{message.text}</span>
+          {message.batchId && onOpenBatch && (
+            <button type="button" className="secondary" onClick={() => onOpenBatch(message.batchId!)} data-testid="compose-made-open">
+              {resubmit || needsApproval ? '依頼を開く' : '進み具合を見る'}
+            </button>
+          )}
         </p>
       )}
       <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} signatures={signatureTexts(options, draft.mailboxId)} meta={meta} />

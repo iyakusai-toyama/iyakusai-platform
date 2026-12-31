@@ -106,8 +106,10 @@ const newToken = () => crypto.randomUUID().replace(/-/g, '');
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-/** The table of the mail, or the one its draft was saved with until it is read again or a recipient is typed. */
-const tableOf = (snap: ComposeSnapshot, s: Session) => snap.table ?? (snap.draft.to.trim() === '' ? (s.savedTable ?? null) : null);
+/** The draft was a 差し込み送信, and neither its table was read again nor other recipients typed since. */
+const missingTable = (snap: ComposeSnapshot, s: Session) => (snap.table || snap.draft.to !== s.initial.to ? null : (s.savedTable ?? null));
+/** The table of the mail, or the one its draft was saved with. */
+const tableOf = (snap: ComposeSnapshot, s: Session) => snap.table ?? missingTable(snap, s);
 
 function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftContent {
   const table = tableOf(snap, s);
@@ -412,7 +414,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       setSubject(snap.draft.subject);
       setHasFiles(snap.files.length > 0);
       const s = sessionRef.current;
-      setTableGone(!!s?.savedTable && !snap.table && snap.draft.to.trim() === '');
+      setTableGone(!!s && missingTable(snap, s) !== null);
       if (!s || s.resubmit || supported.current === false) return;
       if (JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current) return;
       stopTimer();
@@ -708,6 +710,26 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     [finish],
   );
 
+  /**
+   * The mail asked for with this token went out (or waits for its approval) and took its draft with it; what is in the
+   * window was changed since. It becomes a draft of its own, and is sent as another one.
+   */
+  const onAlreadyMade = useCallback(
+    (used: string) => {
+      if (tokenRef.current !== used) return;
+      tokenRef.current = newToken();
+      setToken(tokenRef.current);
+      setDraft(null, null);
+      savedJson.current = null;
+      void saveNow();
+    },
+    [saveNow],
+  );
+  const onOpenBatch = useCallback((id: string) => {
+    setView('min');
+    hostRef.current?.openApproval(id);
+  }, []);
+
   // Leaving the page with something not yet kept asks first (the browser's own question).
   useEffect(() => {
     if (!session) return;
@@ -818,8 +840,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               </p>
             )}
             {tableGone && (
-              <p className="status info" role="status" data-testid="compose-dock-table">
+              <p className={`status ${session.initial.to.trim() ? 'warning' : 'info'}`} role="status" data-testid="compose-dock-table">
                 「{session.savedTable!.source}」の {session.savedTable!.rows.toLocaleString('ja-JP')} 行への差し込み送信でした。行は下書きに残らないため、［シートから選ぶ］でもう一度読み込んでください。
+                {session.initial.to.trim() && '読み込まずに送信すると、いま宛先に入っているアドレスへの 1 通になります。'}
               </p>
             )}
             <MailCompose
@@ -841,6 +864,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               onScheduled={onScheduled}
               onSubmitted={onSubmitted}
               onBatch={onBatch}
+              onAlreadyMade={onAlreadyMade}
+              onOpenBatch={onOpenBatch}
               onCancel={() => void discard()}
               cancelLabel={session.resubmit ? 'キャンセル' : '破棄'}
             />

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type RefObject } from 'react';
 import { findingRows, type RowsFinding } from '../../../shared/mergeChecks';
 import { n } from './count';
 import { emptyReason, leftReason, sentOf, type MergedRow } from './mergeRows';
@@ -28,16 +28,25 @@ export function MergeColumns({ columns, where, onInsert, disabled }: { columns: 
 
 const SHOWN = 200;
 
-export function MergePreview({ rows, onSend, at, onAt, unit, busy }: { rows: MergedRow[]; onSend: (key: string, send: boolean) => void; at: number; onAt: (index: number) => void; unit: '通' | '人'; busy: boolean }) {
+/** The message shown is often out of sight above what asked for it: it comes into view, and the keyboard goes to it. */
+export function showMessage(message: RefObject<HTMLElement | null>): void {
+  requestAnimationFrame(() => {
+    message.current?.focus({ preventScroll: true });
+    message.current?.scrollIntoView({ block: 'start' });
+  });
+}
+
+export function MergePreview({ rows, onSend, at, onAt, message, unit, busy }: { rows: MergedRow[]; onSend: (key: string, send: boolean) => void; at: number; onAt: (index: number) => void; /** Where the row shown is (showMessage). */ message: RefObject<HTMLElement | null>; unit: '通' | '人'; busy: boolean }) {
   const sent = sentOf(rows);
   const left = rows.length - sent;
+  // The rows left out are listed first: those of when the list was opened, so that no row moves when it is ticked.
+  const [first] = useState(() => new Set(rows.filter((r) => !r.send).map((r) => r.key)));
   // The list starts open when a row was left out, so the reason is seen without looking for it.
   const [listOpen, setListOpen] = useState(() => left > 0);
   const [shown, setShown] = useState(SHOWN);
   const index = Math.min(at, rows.length - 1);
   const row = rows[index];
-  // The rows left out first.
-  const listed = [...rows.map((r, i) => ({ r, i }))].sort((a, b) => Number(a.r.send) - Number(b.r.send) || a.i - b.i);
+  const listed = rows.map((r, i) => ({ r, i })).sort((a, b) => Number(first.has(b.r.key)) - Number(first.has(a.r.key)) || a.i - b.i);
   if (!row) return null;
   const note = (r: MergedRow) => (r.send ? (r.empty.length > 0 ? `${emptyReason(r.empty)}（空欄のまま送信します）` : null) : leftReason(r));
   return (
@@ -56,17 +65,18 @@ export function MergePreview({ rows, onSend, at, onAt, unit, busy }: { rows: Mer
         </span>
       </p>
       <div className="merge-pager">
-        <button type="button" className="secondary" onClick={() => onAt(index - 1)} disabled={index === 0} data-testid="merge-prev">
+        {/* Not disabled at the ends: the keyboard would lose its place. */}
+        <button type="button" className="secondary" onClick={() => index > 0 && onAt(index - 1)} aria-disabled={index === 0} data-testid="merge-prev">
           前の行
         </button>
         <span role="status" data-testid="merge-at">
           {n(index + 1)} / {n(rows.length)}
         </span>
-        <button type="button" className="secondary" onClick={() => onAt(index + 1)} disabled={index >= rows.length - 1} data-testid="merge-next">
+        <button type="button" className="secondary" onClick={() => index < rows.length - 1 && onAt(index + 1)} aria-disabled={index >= rows.length - 1} data-testid="merge-next">
           次の行
         </button>
       </div>
-      <article className={`merge-message ${row.send ? '' : 'is-left'}`} aria-label={`${n(row.line)} 行目「${row.title}」`} data-testid="merge-message">
+      <article ref={message} tabIndex={-1} className={`merge-message ${row.send ? '' : 'is-left'}`} aria-label={`${n(row.line)} 行目「${row.title}」`} data-testid="merge-message">
         <label className="confirm-check">
           <input type="checkbox" checked={row.send} onChange={(e) => onSend(row.key, e.target.checked)} disabled={busy || row.problem !== null} data-testid="merge-send" />
           {n(row.line)} 行目「{row.title}」に送信する
@@ -99,7 +109,16 @@ export function MergePreview({ rows, onSend, at, onAt, unit, busy }: { rows: Mer
                   {n(r.line)} 行目{note(r) ? `・${note(r)}` : ''}
                 </span>
               </label>
-              <button type="button" className="quiet" onClick={() => onAt(i)} aria-label={`${n(r.line)} 行目「${r.title}」の内容を表示`}>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  onAt(i);
+                  showMessage(message);
+                }}
+                aria-label={`${n(r.line)} 行目「${r.title}」の内容を表示`}
+                data-testid="merge-row-show"
+              >
                 表示
               </button>
             </li>

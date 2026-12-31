@@ -54,7 +54,7 @@ export class Harness {
   readonly answers: (SmtpError | null)[] = [];
   /** While set, the mail server keeps the connection open and answers only when this settles. */
   answering: Promise<void> | null = null;
-  readonly notices: { targetIds: string[]; text: string }[] = [];
+  readonly notices: { targetIds: string[]; text: string; clientOperationId: string }[] = [];
   readonly pushes: { to: string; text: string; retryKey: string | null }[] = [];
   /** LINE's next answers to a push (empty: 200); 'lost': no answer comes. */
   readonly lineAnswers: (number | 'lost')[] = [];
@@ -110,8 +110,8 @@ export class Harness {
     baseUrl: 'https://bot.example.invalid',
     key: randomBytes(32),
     fetchImpl: async (_input, init) => {
-      const { targetIds, text } = JSON.parse(String(init?.body)) as { targetIds: string[]; text: string };
-      this.notices.push({ targetIds, text });
+      const { targetIds, text, clientOperationId } = JSON.parse(String(init?.body)) as { targetIds: string[]; text: string; clientOperationId: string };
+      this.notices.push({ targetIds, text, clientOperationId });
       return new Response(JSON.stringify({ job: { id: 'j_00000000000000000000', kind: 'remind', state: 'queued' } }), { status: 202, headers: { 'content-type': 'application/json' } });
     },
   });
@@ -233,6 +233,16 @@ export class Harness {
   /** Waits until this holds of the batch. */
   settled(who: Person, id: string, check: (d: BatchDetail) => void): Promise<void> {
     return vi.waitFor(async () => check(await this.detail(who, id)), { timeout: 5000, interval: 10 });
+  }
+
+  /** Lets the wait after a refusal for now pass: the clock goes to when the batch is taken up again. */
+  async waitOver(who: Person, id: string): Promise<boolean> {
+    const waits = (d: BatchDetail) => Date.parse(d.retryAt ?? '') > this.ctx.clock.now;
+    await this.settled(who, id, (d) => expect(d.state !== 'sending' || waits(d)).toBe(true));
+    const { state, retryAt } = await this.detail(who, id);
+    if (state !== 'sending') return false;
+    this.ctx.clock.now = Date.parse(retryAt!) + 1000;
+    return true;
   }
 
   /** Waits until the batch is in this state. */

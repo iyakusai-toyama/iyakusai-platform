@@ -62,7 +62,7 @@ const table = {
   source: z.string().max(400),
   // A repeated name has its number after it (columnNames).
   columns: z.array(z.string().min(1).max(COLUMN_NAME_MAX + 10)).max(TABLE_COLUMNS_MAX),
-  skipped: z.array(z.strictObject({ line, title, reason: z.string().max(400) })).max(TABLE_ROWS_MAX),
+  skipped: z.array(z.strictObject({ line, title, reason: z.string().max(1000) })).max(TABLE_ROWS_MAX),
 };
 const mailBody = z.strictObject({
   ...table,

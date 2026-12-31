@@ -3,6 +3,7 @@ import { columnNames, guessColumns, guessHeader, parsePastedTable, TABLE_ROWS_MA
 import { CsvError } from '../../../shared/organizations';
 import { api, toFailure } from '../../api';
 import { n } from './count';
+import { carryOff, contentKey } from './sheetRows';
 
 // 「シートから選ぶ」 under the 宛先 of the mail and the official LINE forms (2026-12-31), folded like 「ラベルで選ぶ」: the
 // address of a Google spreadsheet, or a table pasted from one → which columns hold what (guessed, and changed here) →
@@ -41,8 +42,11 @@ const FILTER_FROM = 12;
 const SHOWN = 200;
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 
-/** What the picker holds, kept by the form around it. */
-export function useSheetPick(sheetAccount: string | null) {
+type ColumnOf = 'address' | 'name';
+const NOT_CHOSEN = { address: false, name: false };
+
+/** What the picker holds, kept by the form around it. `isRecipient`: a cell that names one, for a table without addresses. */
+export function useSheetPick(sheetAccount: string | null, isRecipient?: (cell: string) => boolean) {
   const [open, setOpen] = useState(false);
   // Until the person picks one: the URL where a sheet can be read (the LINE form learns that only after it opened).
   const [chosenHow, setHow] = useState<'url' | 'paste' | null>(null);
@@ -51,7 +55,12 @@ export function useSheetPick(sheetAccount: string | null) {
   const [pasted, setPasted] = useState('');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [header, setHeader] = useState<number | null>(null);
-  const [columns, setColumns] = useState<{ address: number | null; name: number | null }>({ address: null, name: null });
+  const [columns, setColumns] = useState<Record<ColumnOf, number | null>>({ address: null, name: null });
+  // The columns a person chose: another header row does not change them.
+  const [chosen, setChosen] = useState(NOT_CHOSEN);
+  // What stayed and what did not when the same sheet was read again.
+  const [note, setNote] = useState<string | null>(null);
+  const last = useRef<Loaded | null>(null);
   const [filter, setFilter] = useState('');
   const [off, setOff] = useState<ReadonlySet<number>>(new Set());
   const [shown, setShown] = useState(SHOWN);
@@ -59,14 +68,50 @@ export function useSheetPick(sheetAccount: string | null) {
   const [error, setError] = useState<string | null>(null);
 
   function take(next: Loaded) {
-    const at = guessHeader(next.rows);
+    // The same sheet again: what was chosen stays, as far as it is still there.
+    const before = last.current && next.url !== null && last.current.url === next.url && last.current.tabId === next.tabId ? last.current : null;
+    last.current = next;
+    const names = before && header !== null ? contentKey(before.rows[header]?.cells ?? []) : null;
+    const found = names === null ? -1 : next.rows.findIndex((r) => contentKey(r.cells) === names);
+    const same = before !== null && (header === null || found >= 0);
+    const at = same ? (header === null ? null : found) : guessHeader(next.rows, isRecipient);
+    const carried = before ? carryOff(before.rows.slice(header === null ? 0 : header + 1), off, next.rows.slice(at === null ? 0 : at + 1)) : null;
     setLoaded(next);
     setHeader(at);
-    setColumns(guessColumns(next.rows, at));
+    if (!same) {
+      setColumns(guessColumns(next.rows, at));
+      setChosen(NOT_CHOSEN);
+    }
+    setOff(carried?.off ?? new Set());
+    setNote(
+      carried &&
+        `再読み込みしました。${same ? '' : '見出しの行が変わったため、列を選び直しました。確認してください。'}${carried.added > 0 ? `新しい行が ${n(carried.added)} 行あります${carried.off.size > 0 ? '（選択していません）' : ''}。` : ''}`,
+    );
     setFilter('');
-    setOff(new Set());
     setShown(SHOWN);
     setError(next.rows.length === 0 ? `「${next.title}」には、読み取れる行がありません。` : null);
+  }
+
+  function chooseHeader(at: number | null) {
+    const guess = guessColumns(loaded?.rows ?? [], at);
+    setHeader(at);
+    setColumns({ address: chosen.address ? columns.address : guess.address, name: chosen.name ? columns.name : guess.name });
+    setNote(null);
+  }
+
+  function chooseColumn(which: ColumnOf, at: number | null) {
+    setColumns({ ...columns, [which]: at });
+    setChosen({ ...chosen, [which]: true });
+    setNote(null);
+  }
+
+  /** As before anything was read. */
+  function clear() {
+    last.current = null;
+    setLoaded(null);
+    setError(null);
+    setNote(null);
+    setOpen(false);
   }
 
   async function readSheet(address: string, tab?: number) {
@@ -99,17 +144,49 @@ export function useSheetPick(sheetAccount: string | null) {
     }
   }
 
-  return { open, setOpen, how, setHow, url, setUrl, pasted, setPasted, loaded, header, setHeader, columns, setColumns, filter, setFilter, off, setOff, shown, setShown, busy, error, setError, readSheet, readPasted };
+  return { open, setOpen, how, setHow, url, setUrl, pasted, setPasted, loaded, header, chooseHeader, columns, chooseColumn, note, filter, setFilter, off, setOff, shown, setShown, busy, error, setError, readSheet, readPasted, clear };
 }
 export type SheetPick = ReturnType<typeof useSheetPick>;
+
+/**
+ * What was read as rows with their recipients, and those that are ticked as a table. The form asks for it, so that it
+ * can go by the ticks as they are now. `rowState`: stable while its answers are the same.
+ */
+export function useSheetTable({ loaded, header, columns, off }: SheetPick, rowState: (person: TablePerson) => RowState) {
+  const names = useMemo(() => (loaded ? columnNames(header === null ? null : (loaded.rows[header]?.cells ?? []), tableWidth(loaded.rows)) : []), [loaded, header]);
+  const people = useMemo(() => (loaded ? tablePeople(loaded.rows, header, columns) : []), [loaded, header, columns]);
+  const states = useMemo(() => people.map((person) => ({ person, ...rowState(person) })), [people, rowState]);
+  return useMemo(() => {
+    const usable = states.filter((s) => s.ok);
+    const picked = usable.filter((s) => !off.has(s.person.line));
+    const table: PickedTable | null = loaded && { source: loaded.source, columns: names, people: picked.map((s) => s.person), skipped: states.filter((s) => !s.ok).map((s) => ({ line: s.person.line, title: s.person.title, reason: s.detail })) };
+    const seen = new Set<string>();
+    let repeated = 0;
+    for (const s of picked) {
+      if (s.who.some((w) => seen.has(w))) repeated += 1;
+      for (const w of s.who) seen.add(w);
+    }
+    return { names, states, usable, picked, repeated, table };
+  }, [loaded, names, states, off]);
+}
+export type SheetTable = ReturnType<typeof useSheetTable>;
+
+/** Under the rows, once the form goes to them: a tick changes whom it goes to. */
+export function MergingHint({ rows, people = '' }: { rows: number; people?: string }) {
+  return (
+    <p className="field-hint" data-testid="sheet-live">
+      {rows > 0 ? `選んだ ${n(rows)} 行${people}が、そのまま差し込み送信の宛先になります。` : '行を選ぶと、そのまま差し込み送信の宛先になります。'}
+    </p>
+  );
+}
 
 export function SheetPicker({
   testId,
   view,
   pick,
+  sheet,
   mail,
   nameLabel,
-  rowState,
   chooser,
   renderUse,
   disabled,
@@ -117,11 +194,10 @@ export function SheetPicker({
   testId: string;
   view: ConnectView;
   pick: SheetPick;
+  sheet: SheetTable;
   /** Asks for the column of the mail addresses (the official LINE has none). */
   mail: boolean;
   nameLabel: string;
-  /** Stable while its answers are the same (the rows are looked at again when it changes). */
-  rowState: (person: TablePerson) => RowState;
   /** Shown under a row: a way to say who it is (the official LINE). */
   chooser?: (person: TablePerson, state: RowState) => ReactNode;
   /** What can be done with the ticked rows. */
@@ -139,26 +215,12 @@ export function SheetPicker({
     before.current = loaded;
   }, [loaded]);
 
-  const width = useMemo(() => (loaded ? tableWidth(loaded.rows) : 0), [loaded]);
-  const names = useMemo(() => (loaded ? columnNames(header === null ? null : (loaded.rows[header]?.cells ?? []), width) : []), [loaded, header, width]);
-  const people = useMemo(() => (loaded ? tablePeople(loaded.rows, header, columns) : []), [loaded, header, columns]);
-  const states = useMemo(() => people.map((person) => ({ person, ...rowState(person) })), [people, rowState]);
+  const { names, states, usable, picked, repeated, table } = sheet;
   const q = fold(filter.trim());
   const matching = q ? states.filter((s) => s.person.cells.some((c) => fold(c).includes(q)) || fold(s.detail).includes(q)) : states;
-  const usable = states.filter((s) => s.ok);
-  const picked = usable.filter((s) => !off.has(s.person.line));
   const left = states.length - usable.length;
-  const table: PickedTable | null = loaded && { source: loaded.source, columns: names, people: picked.map((s) => s.person), skipped: states.filter((s) => !s.ok).map((s) => ({ line: s.person.line, title: s.person.title, reason: s.detail })) };
-  const repeated = useMemo(() => {
-    const seen = new Set<string>();
-    let count = 0;
-    for (const s of states) {
-      if (!s.ok || off.has(s.person.line)) continue;
-      if (s.who.some((w) => seen.has(w))) count += 1;
-      for (const w of s.who) seen.add(w);
-    }
-    return count;
-  }, [states, off]);
+  const headerRow = header === null ? null : loaded?.rows[header];
+  const firstRow = loaded?.rows[0];
 
   /** Ticks exactly these rows. */
   function tickOnly(lines: Set<number>) {
@@ -308,6 +370,11 @@ export function SheetPicker({
           )}
         </p>
       )}
+      {loaded && pick.note && (
+        <p className="field-hint" role="status" data-testid="sheet-note">
+          {pick.note}
+        </p>
+      )}
       {loaded?.rows.length === 0 && tabPicker && <div className="sheet-pick-columns">{tabPicker}</div>}
       {loaded && loaded.rows.length > 0 && table && (
         <>
@@ -318,12 +385,9 @@ export function SheetPicker({
               <select
                 id={`${id}-header`}
                 value={header ?? ''}
-                onChange={(e) => {
-                  const next = at(e.target.value);
-                  pick.setHeader(next);
-                  pick.setColumns(guessColumns(loaded.rows, next));
-                }}
+                onChange={(e) => pick.chooseHeader(at(e.target.value))}
                 disabled={locked}
+                aria-describedby={headerRow ? `${id}-header-hint` : undefined}
                 data-testid="sheet-header"
               >
                 <option value="">なし（1 行目から宛先）</option>
@@ -337,7 +401,7 @@ export function SheetPicker({
             {mail && (
               <div>
                 <label htmlFor={`${id}-address`}>メールアドレスの列</label>
-                <select id={`${id}-address`} value={columns.address ?? ''} onChange={(e) => pick.setColumns((c) => ({ ...c, address: at(e.target.value) }))} disabled={locked} data-testid="sheet-address-column">
+                <select id={`${id}-address`} value={columns.address ?? ''} onChange={(e) => pick.chooseColumn('address', at(e.target.value))} disabled={locked} data-testid="sheet-address-column">
                   <option value="">（選んでください）</option>
                   {columnOptions}
                 </select>
@@ -345,12 +409,17 @@ export function SheetPicker({
             )}
             <div>
               <label htmlFor={`${id}-name`}>{nameLabel}</label>
-              <select id={`${id}-name`} value={columns.name ?? ''} onChange={(e) => pick.setColumns((c) => ({ ...c, name: at(e.target.value) }))} disabled={locked} data-testid="sheet-name-column">
+              <select id={`${id}-name`} value={columns.name ?? ''} onChange={(e) => pick.chooseColumn('name', at(e.target.value))} disabled={locked} data-testid="sheet-name-column">
                 <option value="">{mail ? '（なし）' : '（選んでください）'}</option>
                 {columnOptions}
               </select>
             </div>
           </div>
+          {headerRow && firstRow && (
+            <p className="field-hint" id={`${id}-header-hint`} data-testid="sheet-header-hint">
+              見出しの行{firstRow.line < headerRow.line ? `と、その上の行（${n(firstRow.line)}〜${n(headerRow.line)} 行目）` : `（${n(headerRow.line)} 行目）`}には送信しません。
+            </p>
+          )}
           {states.length > FILTER_FROM && (
             <>
               <label className="sr-only" htmlFor={`${id}-filter`}>

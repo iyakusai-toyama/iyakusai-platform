@@ -21,6 +21,12 @@ const LONG_FROM = 300;
 const LOOK_AGAIN_LONG_MS = 10_000;
 const SHOWN = 200;
 
+/** As a ref: the button that was pressed may be gone, so what it did is seen, and the keyboard goes on from there. */
+const announced = (el: HTMLElement | null) => {
+  intoView(el);
+  el?.focus({ preventScroll: true });
+};
+
 /** What needs a look first. */
 const ORDER: Record<BatchItemStatus, number> = { failed: 0, unknown: 1, sending: 2, waiting: 2, sent: 2, canceled: 2 };
 
@@ -189,23 +195,27 @@ export function BatchDetailView({
   }
   const [missed, setMissed] = useState(0);
   const [mode, setMode] = useState<'view' | 'return' | 'withdraw'>('view');
-  const [confirmed, setConfirmed] = useState(false);
+  // The version that was confirmed: what the author changed meanwhile is another one.
+  const [confirmedVersion, setConfirmedVersion] = useState<number | null>(null);
+  const confirmed = detail !== null && confirmedVersion === detail.version;
+  const setConfirmed = (on: boolean) => setConfirmedVersion(on && detail ? detail.version : null);
   const [comment, setComment] = useState('');
   const [handover, setHandover] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error' | 'warning'; text: string } | null>(null);
   const { retry } = loader;
 
-  // While it goes out: looked at again every few seconds (which does not count as using the mail on this device).
+  // While it goes out (also the last one after a pause): looked at again every few seconds (which does not count as
+  // using the mail on this device).
   useEffect(() => {
-    if (detail?.state !== 'sending') return;
+    if (!detail || (detail.state !== 'sending' && detail.counts.sending === 0)) return;
     const controller = new AbortController();
     const t = window.setTimeout(
       () => {
         api<BatchDetail>('GET', `/api/connect/batches/${id}?watch=1`, undefined, controller.signal).then(
           (next) => {
             setDetail(next);
-            if (next.state !== 'sending') onChanged();
+            if (next.state !== detail.state) onChanged();
           },
           (err: unknown) => {
             if (controller.signal.aborted) return;
@@ -223,10 +233,13 @@ export function BatchDetailView({
     };
   }, [detail, missed, id, onChanged, retry]);
 
-  const reviewing = detail?.canReview === true;
-  const loadChecks = useCallback((signal: AbortSignal) => (reviewing ? api<BatchChecksResponse>('GET', `/api/connect/batches/${id}/checks`, undefined, signal) : Promise.resolve(null)), [id, reviewing]);
+  // The checks of the version on the screen: another one is checked anew.
+  const reviewed = detail?.canReview === true ? detail.version : null;
+  const reviewing = reviewed !== null;
+  const loadChecks = useCallback((signal: AbortSignal) => (reviewed !== null ? api<BatchChecksResponse>('GET', `/api/connect/batches/${id}/checks`, undefined, signal).then((r) => ({ ...r, version: reviewed })) : Promise.resolve(null)), [id, reviewed]);
   const checks = useLoader(loadChecks);
-  const findings = useMemo(() => checks.data?.findings ?? [], [checks.data]);
+  const checked = checks.data?.version === reviewed ? checks.data : null;
+  const findings = useMemo(() => checked?.findings ?? [], [checked]);
 
   async function step(name: 'approve' | 'return' | 'withdraw' | 'pause' | 'resume' | 'stop' | 'retry', text: string, body: Record<string, unknown> = {}) {
     if (!detail || busy) return;
@@ -328,7 +341,7 @@ export function BatchDetailView({
 
       {message && (
         // The steps are at the end of a long page, what they did is said here above the progress.
-        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} ref={intoView} data-testid="batch-message">
+        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} ref={announced} tabIndex={-1} data-testid="batch-message">
           {message.text}
         </p>
       )}
@@ -500,7 +513,7 @@ export function BatchDetailView({
           <h3 className="section-label" id="batch-review-title">
             校閲
           </h3>
-          {checks.data ? <MergeChecks findings={findings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" testId="batch-checks" /> : <LoadStatus loader={checks} what="送信前のチェック" compact />}
+          {checked ? <MergeChecks findings={findings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" testId="batch-checks" /> : <LoadStatus loader={checks} what="送信前のチェック" compact />}
           {mode === 'return' ? (
             <form
               className="compose-form"
@@ -531,7 +544,7 @@ export function BatchDetailView({
                 </p>
               </div>
               <label className="confirm-check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || !checks.data} data-testid="batch-confirm" />
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || !checked} data-testid="batch-confirm" />
                 {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この内容の {n(count)} 通を、1 通ずつ{mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}
               </label>
               <div className="actions">

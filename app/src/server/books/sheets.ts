@@ -106,6 +106,23 @@ interface SheetMeta {
   developerMetadata?: { metadataKey?: unknown }[];
 }
 
+/** The answer's text, or null when it is longer than `max` characters (the rest is not read). */
+async function textUpTo(res: Response, max: number): Promise<string | null> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    text += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    if (text.length > max) {
+      if (!done) await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    if (done) return text;
+  }
+}
+
 /** The Sheets API v4 with a service account's short-lived token: one for the server's key, whatever the spreadsheet. */
 export class SheetsClient {
   private token: { value: string; until: number } | null = null;
@@ -119,15 +136,23 @@ export class SheetsClient {
   ) {}
 
   private async call(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
+    const lost = (err: unknown) => new SheetsError(err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'timeout' : 'network');
     let res: Response;
+    let text: string | null;
     try {
       res = await this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
-      throw new SheetsError(err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'timeout' : 'network');
+      throw lost(err);
     }
-    const text = await res.text().catch(() => '');
-    if (!res.ok) throw new SheetsError(url === TOKEN_URL && res.status === 400 ? 'token' : failureOf(res.status, text));
-    if (text.length > (this.options.maxBody ?? MAX_BODY)) throw new SheetsError(this.options.maxBody ? 'too_large' : 'invalid');
+    try {
+      text = await textUpTo(res, this.options.maxBody ?? MAX_BODY);
+    } catch (err) {
+      // Cut off half way: an answer that says no is known by its status, any other is none.
+      if (res.ok) throw lost(err);
+      text = '';
+    }
+    if (!res.ok) throw new SheetsError(url === TOKEN_URL && res.status === 400 ? 'token' : failureOf(res.status, text ?? ''));
+    if (text === null) throw new SheetsError(this.options.maxBody ? 'too_large' : 'invalid');
     try {
       return text ? JSON.parse(text) : {};
     } catch {

@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { mergedColumns, mergeText, type BatchDetail, type LineBatchRequest, type LineUsageResponse } from '../../shared/connect';
-import { LINE_ATTACH_LIMITS, LINE_LIMITS, type BroadcastOptionsResponse, type BroadcastPreviewResponse, type BroadcastSendResponse, type LinePublicDays } from '../../shared/line';
+import { mergedColumns, mergeText, type AlreadyMadeDetails, type BatchDetail, type LineBatchRequest, type LineUsageResponse } from '../../shared/connect';
+import { LINE_ATTACH_LIMITS, LINE_LIMITS, type BroadcastOptionsResponse, type BroadcastRecipientView, type BroadcastPreviewResponse, type BroadcastSendResponse, type LinePublicDays } from '../../shared/line';
 import { composeLineReviewRequest } from '../../shared/lineReview';
 import { screenLine } from '../../shared/lineScreen';
 import { rowsFindings } from '../../shared/mergeChecks';
@@ -13,8 +13,8 @@ import { BatchRow, useBatches } from './connect/BatchList';
 import { n } from './connect/count';
 import { insertAt } from './connect/insertAt';
 import { intoView } from './connect/intoView';
-import { LineSheetPicker, useLineSheetPick, type LineTable } from './connect/LineSheetPicker';
-import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
+import { LineSheetPicker, sameLineTable, useLineSheetPick, type LineTable } from './connect/LineSheetPicker';
+import { MergeChecks, MergeColumns, MergePreview, showMessage } from './connect/MergeParts';
 import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
 import { LineAttachPicker, PreviewAttachments, type PickedFile } from './LineAttachPicker';
 import type { PickedImage } from './LineImagePicker';
@@ -22,6 +22,9 @@ import { LineRecipientField } from './LineRecipientField';
 import { LineScreenChecks } from './LineScreenChecks';
 import { LoadStatus } from './LoadStatus';
 import { useLineSignature } from './useLineSignature';
+
+const NO_RECIPIENTS: BroadcastRecipientView[] = [];
+const newToken = () => crypto.randomUUID().replace(/-/g, '');
 
 /**
  * Sending from the official account (broadcast 2026-11-02; the form shaped like the mail one 2026-11-09): the same
@@ -51,7 +54,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<'to' | 'body', string>>>({});
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error' | 'warning'; text: string; batchId?: string } | null>(null);
   const sending = useRef(false);
   // The committee's short signature at the end (2026-11-10): put in once it is known, unless typing came first.
   const signature = useLineSignature();
@@ -64,13 +67,37 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
   const o = options.data;
   const connect = o?.connect ?? null;
   const batches = useBatches('line', !!connect, refresh);
-  const held = useLineSheetPick(connect?.sheetAccount ?? null);
+  const held = useLineSheetPick(connect?.sheetAccount ?? null, o?.recipients ?? NO_RECIPIENTS);
   // 差し込み送信: the rows in place of the 宛先, what the person decided for single rows, and the one shown.
   const [table, setTable] = useState<LineTable | null>(null);
   const [rowChoice, setRowChoice] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [rowAt, setRowAt] = useState(0);
-  /** Set while the messages are shown before sending: the form's token, and LINE's own count read just before. */
-  const [mergeCheck, setMergeCheck] = useState<{ token: string; usage: LineUsageResponse } | null>(null);
+  /** Set while the messages are shown before sending: LINE's own count read just before. */
+  const [mergeCheck, setMergeCheck] = useState<{ usage: LineUsageResponse } | null>(null);
+  // One token until the server answers, whatever is changed meanwhile: what was asked for twice goes out once.
+  const batchToken = useRef(newToken());
+  const shownMessage = useRef<HTMLElement>(null);
+  // Left while the server was answering: it is not brought back.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  // While it is a 差し込み送信, the rows ticked under 「シートから選ぶ」 are its rows at once.
+  const [taken, setTaken] = useState<LineTable | null>(null);
+  if (table && held.table && held.table !== taken) {
+    setTaken(held.table);
+    if (!sameLineTable(table, held.table)) {
+      setTable(held.table);
+      setRowAt(0);
+      if (held.table.columns !== table.columns) setRowChoice(new Map());
+      if (mergeCheck) setMessage({ kind: 'warning', text: '送信できる相手が変わったため、宛先を更新しました。もう一度、送信内容を確認してください。' });
+      setMergeCheck(null);
+      setConfirmed(false);
+    }
+  }
   const bodyInput = useRef<HTMLTextAreaElement>(null);
   const bodyUsed = useRef(false);
   const tableLine = useRef<HTMLDivElement>(null);
@@ -97,6 +124,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
   /** From now on each of these rows gets its own text, or these rows instead of the ones before. */
   function mergeTo(next: LineTable) {
     setTable(next);
+    setTaken(next);
     setRowChoice(new Map());
     setRowAt(0);
     changed();
@@ -143,6 +171,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     const next: typeof errors = {};
     const unknown = table ? mergeText(body, table.columns, []).unknown : [];
     if (!table && count === 0) next.to = '宛先を選んでください。';
+    if (table?.rows.length === 0) next.to = '送信する行を 1 行以上選択してください。';
     if (own.length === 0) next.body = '本文を入力してください。';
     else if (unknown.length > 0) next.body = `${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
@@ -157,7 +186,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     if (table) {
       try {
         const usage = await api<LineUsageResponse>('GET', `/api/connect/line/${encodeURIComponent(accountId)}/usage`);
-        setMergeCheck({ token: crypto.randomUUID().replace(/-/g, ''), usage });
+        setMergeCheck({ usage });
         setConfirmed(false);
       } catch (err) {
         setMessage({ kind: 'error', text: toFailure(err).message });
@@ -184,6 +213,19 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     }
   }
 
+  /** What was written is on its way: the form as it was at first. */
+  function empty() {
+    changed();
+    setBody(signature ? `\n\n${signature}` : '');
+    setImages([]);
+    setFiles([]);
+    setSelected([]);
+    setAll(false);
+    setTable(null);
+    setRowChoice(new Map());
+    held.pick.clear();
+  }
+
   async function send() {
     if (!preview || !operationId || !confirmed || sending.current) return;
     sending.current = true;
@@ -191,12 +233,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     setMessage(null);
     try {
       const res = await api<BroadcastSendResponse>('POST', '/api/line/broadcast/send', { consentId: preview.consentId, operationId, body: preview.body });
-      changed();
-      setBody(signature ? `\n\n${signature}` : '');
-      setImages([]);
-      setFiles([]);
-      setSelected([]);
-      setAll(false);
+      empty();
       setMessage({ kind: 'ok', text: res.message });
       onSent();
     } catch (err) {
@@ -218,7 +255,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     setMessage(null);
     const used = mergedColumns([body], table.columns);
     const request: LineBatchRequest = {
-      clientToken: mergeCheck.token,
+      clientToken: batchToken.current,
       accountId,
       source: table.source,
       columns: used.map((i) => table.columns[i]!),
@@ -232,12 +269,24 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     try {
       const made = await api<BatchDetail>('POST', '/api/connect/batches/line', request);
       onSent();
+      if (!here.current) return;
+      batchToken.current = newToken();
+      empty();
       onOpenBatch(made.id);
     } catch (err) {
       const failure = toFailure(err);
       const unsure = failure.status === 0 || failure.status >= 500;
+      const { batchId } = (failure.body?.details ?? {}) as Partial<AlreadyMadeDetails>;
       if (!unsure) changed();
-      setMessage({ kind: 'error', text: unsure ? `${failure.message} 始まったかどうかは、もう一度押すと確認できます（二重には送信されません）。` : failure.message });
+      if (batchId) {
+        // Known now: what is sent from here on is another one, and the person was told so.
+        batchToken.current = newToken();
+        setMessage({ kind: 'warning', batchId, text: `${failure.message}もう一度送信すると、新しい差し込み送信として、同じ相手にも届きます。` });
+      } else {
+        setMessage({ kind: 'error', text: unsure ? `${failure.message} 始まったかどうかは、もう一度押すと確認できます（二重には送信されません）。` : failure.message });
+      }
+      // It may have started all the same: the list says so.
+      onSent();
     } finally {
       sending.current = false;
       setBusy(false);
@@ -249,6 +298,10 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     merged.filter((r) => r.send),
     (r) => screenLine({ body: r.body, recipients: [{ title: r.to, friend: friendOf.get(conversationOf.get(r.key)!) }], attached }),
   );
+  const showRow = (key: string) => {
+    setRowAt(merged.findIndex((r) => r.key === key));
+    showMessage(shownMessage);
+  };
   const mergeWarnings = mergedFindings.filter((f) => f.level === 'warning').length;
   const openBatches = batches.data?.open ?? [];
   const doneBatches = batches.data?.done ?? [];
@@ -308,12 +361,16 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
               <>
                 <span className="compose-label">宛先</span>
                 <div className="merge-to" ref={tableLine} tabIndex={-1} data-testid="merge-table">
-                  <p>
-                    <strong>
-                      「{table.source}」の {n(table.count)} 行に、1 人ずつ{o.mock ? '模擬送信' : '送信'}します
-                    </strong>
-                    （差し込み送信{table.rows.length !== table.count ? `・${n(table.rows.length)} 人` : ''}）
-                  </p>
+                  {table.count > 0 ? (
+                    <p>
+                      <strong>
+                        「{table.source}」の {n(table.count)} 行に、1 人ずつ{o.mock ? '模擬送信' : '送信'}します
+                      </strong>
+                      （差し込み送信{table.rows.length !== table.count ? `・${n(table.rows.length)} 人` : ''}）
+                    </p>
+                  ) : (
+                    <p>「{table.source}」の行を選択していません（差し込み送信）</p>
+                  )}
                   {count > 0 && <p className="field-hint">選んであった宛先には送信しません。差し込み送信を解除すると元に戻ります。</p>}
                   <div className="merge-to-actions">
                     {held.pick.loaded && (
@@ -325,6 +382,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
                       差し込み送信を解除
                     </button>
                   </div>
+                  {errorOf('to')}
                 </div>
               </>
             ) : (
@@ -463,10 +521,11 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
               }}
               at={rowAt}
               onAt={setRowAt}
+              message={shownMessage}
               unit="人"
               busy={busy}
             />
-            <MergeChecks findings={mergedFindings} clean="書きかけ・日付と曜日・画像で、気になる点は見つかりませんでした。" onShow={(key) => setRowAt(merged.findIndex((r) => r.key === key))} testId="line-screen" />
+            <MergeChecks findings={mergedFindings} clean="書きかけ・日付と曜日・画像で、気になる点は見つかりませんでした。" onShow={showRow} testId="line-screen" />
             <p className="status warning">送信したものは、相手の LINE に届き、取り消せません。途中で一時停止はできます。</p>
             <label className="confirm-check">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || mergedCount === 0} data-testid="broadcast-confirm" />
@@ -474,7 +533,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
             </label>
             <div className="actions">
               <button type="button" onClick={() => void sendBatch()} disabled={!confirmed || busy || mergedCount === 0} data-testid="broadcast-send">
-                {busy ? '送信を始めています…' : o.mock ? `${n(mergedCount)} 人に模擬送信する` : `${n(mergedCount)} 人に LINE で送信する`}
+                {busy ? '送信開始中…' : o.mock ? `${n(mergedCount)} 人に模擬送信する` : `${n(mergedCount)} 人に LINE で送信する`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={changed}>
                 編集に戻る
@@ -544,7 +603,12 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
         ) : null)}
       {message && (
         <p className={`status ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'} data-testid="broadcast-message">
-          {message.text}
+          <span>{message.text}</span>
+          {message.batchId && (
+            <button type="button" className="secondary" onClick={() => onOpenBatch(message.batchId!)} data-testid="broadcast-made-open">
+              進み具合を見る
+            </button>
+          )}
         </p>
       )}
       {o && (

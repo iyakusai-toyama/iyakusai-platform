@@ -34,7 +34,8 @@ export function mergeRows(rows: readonly MergeRow[], columns: readonly string[],
   });
 }
 
-export const emptyReason = (empty: readonly string[]) => `${empty.map((c) => `「${c}」`).join('・')}が空欄です`;
+const NAMED = 3;
+export const emptyReason = (empty: readonly string[]) => `${empty.slice(0, NAMED).map((c) => `「${c}」`).join('・')}${empty.length > NAMED ? `ほか ${empty.length - NAMED} 列` : ''}が空欄です`;
 
 /** Why a row is not sent, for the screen and for the record of the batch. */
 export const leftReason = (row: Pick<MergedRow, 'problem' | 'empty'>) => row.problem ?? (row.empty.length > 0 ? emptyReason(row.empty) : '送信しないことにしました');

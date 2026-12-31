@@ -7,7 +7,7 @@ import type { OutgoingAttachment } from '../mailbox/compose.js';
 import { SendRefusedError, type MailSender } from '../mailbox/send.js';
 import type { MailboxService, People } from '../mailbox/service.js';
 import type { MailboxStore } from '../mailbox/store.js';
-import type { BatchBox, MailJob, MailPort, SendOutcome } from './port.js';
+import type { BatchBox, KnownOutcome, MailJob, MailPort, SendOutcome } from './port.js';
 
 // The committee mailbox as a batch uses it (2026-12-31): the same sending service, grants and approval rule as the
 // mail screens (mailbox/send.ts). A batch's own is only which answers mean "again later" and which stop it.
@@ -92,9 +92,9 @@ export class CommitteeMailPort implements MailPort {
     }
   }
 
-  afterStop(token: string): SendOutcome {
+  known(token: string): KnownOutcome | null {
     const known = this.store.outgoingByToken(token);
-    if (!known || known.status === 'failed') return { kind: 'later', reason: '' };
+    if (!known || known.status === 'failed') return null;
     if (known.status === 'sent') return { kind: 'sent', ref: known.message_id ? (this.store.message(known.message_id)?.thread_id ?? null) : null };
     return { kind: 'unknown', reason: '送信の途中でシステムが止まったため、送信できたか確認できませんでした。委員会の Gmail の送信済みか、相手に確認してください。' };
   }

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { LinePublicDays } from '../../shared/line.js';
 import { DomainError, type User } from '../domain/types.js';
-import { evaluateTarget, attachedLabel, attachedText, checkLineQuota, checkMonthlyLimit, filesOf, imagesOf, normalizeReplyBody, RETRY_KEY_SAFE_WINDOW_MS, targetFingerprint, type PreviewQuota, type SendContext } from './reply.js';
+import { evaluateTarget, attachedLabel, attachedText, checkLineQuota, checkMonthlyLimit, filesOf, imagesOf, normalizeReplyBody, RETRYABLE, RETRY_KEY_SAFE_WINDOW_MS, targetFingerprint, type PreviewQuota, type SendContext } from './reply.js';
 import { canReplyLine } from './access.js';
 import { broadcastTargets, sendingAccount } from './broadcast.js';
 import { markFilesSent } from './files.js';
@@ -44,10 +44,29 @@ export function prepareDirect(state: LineState, user: User, input: DirectBatchIn
   return { bodies, until };
 }
 
-/** The records of this message, the newest last: a refused one is followed by another only when a person asks for it again. */
+/** The records of this message, the newest last: another follows only one that surely did not arrive (nextTry). */
 export const directIntents = (state: LineState, operationId: string): OutboxIntent[] => state.outbox.filter((o) => o.operationId === operationId || o.operationId.startsWith(`${operationId}:`));
 
 export const retryWindowOpen = (intent: OutboxIntent, nowMs: number) => nowMs - Date.parse(intent.attempts[0]!.startedAt) < RETRY_KEY_SAFE_WINDOW_MS;
+
+/** The answer to one of its attempts was lost: it may have arrived, whatever LINE said to a later one. */
+export const mayHaveArrived = (intent: OutboxIntent) => intent.status !== 'accepted' && intent.attempts.some((a) => a.outcome === null || a.outcome === 'unknown');
+
+/**
+ * How a message that has a record already is asked for again. 'same': with its retry key, which LINE answers once; also
+ * after a refusal for now, so that the conversation's own 再試行 and the batch never make two messages of one.
+ * 'new': it surely did not arrive and that record cannot be tried again. 'none': it arrived, or no one can tell any more.
+ */
+export function nextTry(intent: OutboxIntent, nowMs: number): 'same' | 'new' | 'none' {
+  if (intent.status === 'accepted') return 'none';
+  const open = retryWindowOpen(intent, nowMs);
+  if (mayHaveArrived(intent)) return open && intent.status !== 'manual_review' ? 'same' : 'none';
+  const last = intent.attempts.at(-1)!.outcome;
+  return open && intent.status === 'failed' && last !== null && RETRYABLE.has(last) ? 'same' : 'new';
+}
+
+export const PUBLIC_ENDED = '本文に書いたファイル・画像の公開期限が過ぎています。残りを送信しないで、新しく作成してください。';
+export const publicEnded = (until: string | null, nowMs: number) => until !== null && Date.parse(until) <= nowMs;
 
 /** Writes the send record before LINE is asked (inside one store transaction). `text` is what prepareDirect answered. */
 export function beginDirect(
@@ -61,7 +80,7 @@ export function beginDirect(
   const a = sendingAccount(state, user, input.accountId);
   const conv = state.conversations.find((c) => c.id === input.conversationId && c.accountId === a.id);
   if (!conv || conv.target.kind !== 'messaging_api' || conv.target.type !== 'user') throw new DomainError('validation', 'この相手の会話が見つかりません。');
-  if (input.until && Date.parse(input.until) <= nowMs) throw new DomainError('validation', '本文に書いたファイル・画像の公開期限が過ぎています。残りを送信しないで、新しく作成してください。');
+  if (publicEnded(input.until, nowMs)) throw new DomainError('validation', PUBLIC_ENDED);
   const check = evaluateTarget(state, conv, nowMs);
   if (!check.ok) throw new DomainError('validation', check.reason);
   const images = imagesOf(state, user, a.id, input.imageIds, nowMs, ctx);

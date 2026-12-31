@@ -67,6 +67,20 @@ describe('sending one mail for each row', () => {
     expect((await h.create(chair, request)).status).toBe(409);
   });
 
+  it('says so when the form was changed after its first request was taken, and sends nothing of the change', async () => {
+    const { member } = await h.people('direct');
+    const request = mailBatch();
+    const first = await h.create(member, request, [PDF]);
+    await h.until(member, first.json.id, 'done');
+    for (const [changes, files] of [[{ body: '書き直した {団体名} 様へ' }, [PDF]], [{ cc: ['cc@partner.example'] }, [PDF]], [{ rows: [row(2, '合成商店')] }, [PDF]], [{}, []], [{}, [{ ...PDF, name: 'other.pdf' }]]] as const) {
+      const changed = await h.create(member, { ...request, ...changes } as typeof request, [...files]);
+      expect(changed.status).toBe(409);
+      expect(changed.json).toMatchObject({ message: expect.stringContaining('すでに送信を始めています'), details: { batchId: first.json.id } });
+    }
+    expect((await h.create(member, request, [PDF])).json.id).toBe(first.json.id);
+    expect(h.sent).toHaveLength(2);
+  });
+
   it('takes far more than 30 an hour, and leaves the 30 of the mails sent by hand', { timeout: 60_000 }, async () => {
     const { member } = await h.people('direct');
     const made = await h.create(member, { rows: Array.from({ length: 45 }, (_, i) => row(i + 2, `合成 ${i}`)) });
@@ -88,13 +102,17 @@ describe('sending one mail for each row', () => {
     expect((await h.create(member, { rows: [row(2, '合成商店', undefined, ['合成商店'])] })).json.message).toContain('列の数が合いません');
     // An empty subject made by an empty cell is a mail without a subject.
     expect((await h.create(member, { subject: '{団体名}', rows: [row(2, '（名前なし）', undefined, ['', '9:00'])] })).json.message).toMatch(/^2 行目「（名前なし）」：/);
+    // A long cell many times over: too long before it is written.
+    const long = await h.create(member, { subject: '合成', body: '{団体名}'.repeat(5000), rows: [row(2, '合成商店', undefined, ['長'.repeat(2000), '9:00'])] });
+    expect(long.status).toBe(422);
+    expect(long.json.message).toMatch(/^2 行目「合成商店」：本文は、.*100,000 文字以内/);
     expect(h.sent).toHaveLength(0);
     expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: member.cookie })).json).toEqual({ review: [], open: [], done: [] });
   });
 });
 
 describe('when the mail server refuses', () => {
-  it('waits and tries the same mail again by itself', async () => {
+  it('waits and goes on by itself, the refused mail after the ones not tried yet', async () => {
     const { member } = await h.people('direct');
     h.answers.push(refused(421, true));
     const made = await h.create(member);
@@ -105,7 +123,28 @@ describe('when the mail server refuses', () => {
     expect(h.sent).toHaveLength(0);
     h.ctx.clock.now += 61_000;
     expect(await h.until(member, made.json.id, 'done')).toMatchObject({ counts: { sent: 2 }, reason: null });
-    expect(h.sent.map((m) => m.to[0])).toEqual(['dantai2@partner.example', 'dantai3@partner.example']);
+    expect(h.sent.map((m) => m.to[0])).toEqual(['dantai3@partner.example', 'dantai2@partner.example']);
+  });
+
+  it('does not let one that is refused every time hold up the others', async () => {
+    const { member } = await h.people('direct');
+    h.answers.push(refused(452, true), null, null, refused(452, true));
+    const made = await h.create(member, { rows: [2, 3, 4].map((n) => row(n, `合成 ${n}`)) });
+    await h.waitOver(member, made.json.id);
+    await h.settled(member, made.json.id, (d) => expect(d.counts).toMatchObject({ sent: 2, waiting: 1 }));
+    await h.waitOver(member, made.json.id);
+    expect((await h.until(member, made.json.id, 'done')).counts).toMatchObject({ sent: 3 });
+    expect(h.sent.map((m) => m.to[0])).toEqual(['dantai3@partner.example', 'dantai4@partner.example', 'dantai2@partner.example']);
+  });
+
+  it('tells the author of each run of refusals, not only of the first', async () => {
+    const { member } = await h.people('direct');
+    h.answers.push(refused(421, true), refused(421, true), refused(421, true), null, refused(421, true), refused(421, true), refused(421, true));
+    const made = await h.create(member);
+    for (let i = 0; i < 6; i += 1) await h.waitOver(member, made.json.id);
+    await h.until(member, made.json.id, 'done');
+    await eventually(() => expect(h.notices).toHaveLength(2));
+    expect(new Set(h.notices.map((n) => n.clientOperationId)).size).toBe(2);
   });
 
   it('keeps the reason of one that was refused for good, goes on, tells the author, and sends it again when asked', async () => {
@@ -184,6 +223,21 @@ describe('a person\'s steps', () => {
     await h.step(member, made.json.id, 'resume', { expectedVersion: stopped.json.version });
     expect((await h.until(member, made.json.id, 'done')).counts).toMatchObject({ sent: 4, canceled: 0 });
     expect(new Set(h.sent.map((m) => m.to[0])).size).toBe(4);
+  });
+
+  it('sends the refused ones again after the rest was given up, and leaves the rest', async () => {
+    const { member } = await h.people('direct');
+    h.answers.push(refused(550), refused(421, true));
+    const made = await h.create(member, { rows: [2, 3, 4].map((n) => row(n, `合成 ${n}`)) });
+    await h.settled(member, made.json.id, (d) => expect(d.retryAt).not.toBeNull());
+    const stopped = await h.step(member, made.json.id, 'stop', { expectedVersion: (await h.detail(member, made.json.id)).version });
+    expect(stopped.json).toMatchObject({ state: 'stopped', counts: { failed: 1, canceled: 2 } });
+    await h.step(member, made.json.id, 'retry', { expectedVersion: stopped.json.version });
+    // Over again, with the two still not sent: it neither goes on for ever nor holds up another one.
+    expect(await h.until(member, made.json.id, 'stopped')).toMatchObject({ counts: { sent: 1, canceled: 2, waiting: 0 } });
+    const other = await h.create(member);
+    await h.until(member, other.json.id, 'done');
+    expect(h.sent).toHaveLength(3);
   });
 
   it('is done, not paused, when the last mail went out meanwhile', async () => {
@@ -324,6 +378,35 @@ describe('mail that needs an approval', () => {
     await h.until(member, made.json.id, 'done');
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.raw).toContain('map.pdf');
+  });
+
+  it('goes by the author\'s own right once their mail no longer needs an approval', async () => {
+    const { chair, member } = await h.people('approval');
+    const made = await h.create(member);
+    const back = await h.step(chair, made.json.id, 'return', { expectedVersion: 1, comment: '時刻を太字に' });
+    await h.grant(chair, { userId: member.id, mailboxId: 'sponsorship', send: true });
+    let answer!: () => void;
+    h.answering = new Promise((resolve) => (answer = resolve));
+    const again = await h.mailRows('PUT', `/api/connect/batches/${made.json.id}/mail`, member, mailBatch({ expectedVersion: back.json.version }));
+    expect(again.json).toMatchObject({ state: 'sending', decidedByName: null });
+    await eventually(async () => expect(statuses(await h.detail(member, made.json.id))[0]).toBe('sending'));
+    await h.grant(chair, { userId: member.id, mailboxId: 'sponsorship', send: false });
+    answer();
+    expect((await h.until(member, made.json.id, 'paused')).counts).toMatchObject({ sent: 1, waiting: 1 });
+  });
+
+  it('answers a resubmission asked twice with the same request, and says so when it was changed in between', async () => {
+    const { chair, member } = await h.people('approval');
+    const made = await h.create(member);
+    const back = await h.step(chair, made.json.id, 'return', { expectedVersion: 1, comment: '時刻を太字に' });
+    const url = `/api/connect/batches/${made.json.id}/mail`;
+    const next = mailBatch({ subject: '改めて {団体名} 様へ', expectedVersion: back.json.version });
+    const again = await h.mailRows('PUT', url, member, next);
+    expect((await h.mailRows('PUT', url, member, next)).json).toMatchObject({ state: 'pending', version: again.json.version });
+    const changed = await h.mailRows('PUT', url, member, { ...next, subject: '三度目の {団体名} 様へ' });
+    expect(changed.status).toBe(409);
+    expect(changed.json).toMatchObject({ message: expect.stringContaining('すでに承認を依頼しています'), details: { batchId: made.json.id } });
+    expect((await h.detail(chair, made.json.id)).subject).toBe('改めて {団体名} 様へ');
   });
 
   it('is withdrawn by its author, and then nothing goes out', async () => {
