@@ -8,7 +8,7 @@ import type { User } from '../domain/types.js';
 // the subject, the mail's text or a reviewer's words: a person whose direct messages are closed gets it as a mention in a channel.
 // A notice that cannot be delivered changes nothing: the counts on the mail screens are the record.
 
-export type ApprovalNoticeKind = 'requested' | 'approved' | 'scheduled' | 'returned' | 'rescheduled' | 'unscheduled' | 'send_failed' | 'send_unknown';
+export type ApprovalNoticeKind = 'requested' | 'approved' | 'scheduled' | 'returned' | 'rescheduled' | 'unscheduled' | 'send_failed' | 'send_unknown' | 'batch_trouble';
 
 export interface ApprovalNotice {
   kind: ApprovalNoticeKind;
@@ -32,6 +32,8 @@ export interface ApprovalNotice {
   hasComment?: boolean;
   /** Scheduled mail that needed no approval. */
   direct?: boolean;
+  /** One notice for a whole batch (差し込み送信, connect/batches.ts, 2026-12-31). */
+  batch?: { kind: 'mail' | 'line'; count: number; boxId: string; trouble?: string };
 }
 
 export type ApprovalNotifier = (notice: ApprovalNotice) => void;
@@ -39,13 +41,38 @@ export type ApprovalNotifier = (notice: ApprovalNotice) => void;
 /** How many people one job of the Bot tells (its contract); more people are told in several jobs (http/app.ts). */
 export const APPROVAL_NOTICE_MAX_TARGETS = 30;
 
-/** Where the request opens in the app, or null when the app's public address is not known. */
-export function approvalUrl(publicOrigin: string | null, requestId: string): string | null {
-  return publicOrigin ? `${publicOrigin.replace(/\/+$/, '')}/#/all?approval=${encodeURIComponent(requestId)}` : null;
+/** Where the request opens in the app (a path of it). A batch of the official LINE opens on its send screen. */
+export function approvalPath(notice: Pick<ApprovalNotice, 'requestId' | 'batch'>): string {
+  const id = encodeURIComponent(notice.requestId);
+  return notice.batch?.kind === 'line' ? `/#/line/${encodeURIComponent(notice.batch.boxId)}?broadcast=${id}` : `/#/all?approval=${id}`;
+}
+
+/** Its whole address, or null when the app's public address is not known. */
+export function approvalUrl(publicOrigin: string | null, notice: Pick<ApprovalNotice, 'requestId' | 'batch'>): string | null {
+  return publicOrigin ? `${publicOrigin.replace(/\/+$/, '')}${approvalPath(notice)}` : null;
+}
+
+function batchNoticeText(notice: ApprovalNotice, batch: NonNullable<ApprovalNotice['batch']>, url: string | null): string {
+  const line = batch.kind === 'line';
+  const where = `統合アプリの${line ? '「公式LINE › 公式LINEを送信」' : '「メール › 承認待ち・予約」'}${url ? `\n${url}` : ''}`;
+  const what = `差し込み送信（${batch.count} 通／${line ? '公式LINE' : '受信箱'}：${notice.mailboxName}）`;
+  const by = `${notice.actor.displayName} さん`;
+  const comment = notice.hasComment ? `${by}からの申し送りがあります。` : '';
+  switch (notice.kind) {
+    case 'requested':
+      return `📨 ${what}の承認依頼が届きました（書いた人：${notice.authorName}）。\n${comment}内容を確かめて、承認か差し戻しをしてください。${where}`;
+    case 'approved':
+      return `✅ 依頼した${what}が ${by}に承認され、送信を始めました。\n${comment}${where}`;
+    case 'returned':
+      return `↩️ 依頼した${what}が ${by}から差し戻されました。\n理由を確かめて、直して出し直すか取り下げてください。${where}`;
+    default:
+      return `⚠️ ${what}：${batch.trouble ?? '送信が止まっています。'}\n${where}`;
+  }
 }
 
 export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string | null, now: Date = new Date()): string {
-  const url = approvalUrl(publicOrigin, notice.requestId);
+  const url = approvalUrl(publicOrigin, notice);
+  if (notice.batch) return batchNoticeText(notice, notice.batch, url).slice(0, 500);
   const where = `統合アプリの「メール › 承認待ち・予約」${url ? `\n${url}` : ''}`;
   const box = `受信箱：${notice.mailboxName}`;
   const by = `${notice.actor.displayName} さん`;
@@ -60,6 +87,8 @@ export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string 
     unscheduled: () => [`↩️ 予約したメール（${box}）の予約を ${by}が取り消し、承認待ちに戻しました。`, where],
     send_failed: () => [`⚠️ 予約したメール（書いた人：${notice.authorName}／${box}）を送信できませんでした。`, `${notice.direct ? '理由を確かめて、直して送り直すか取り下げてください。' : '承認待ちに戻しました。校閲者が内容を確かめて、もう一度承認すると送信できます。'}${where}`],
     send_unknown: () => [`⚠️ 予約したメール（書いた人：${notice.authorName}／${box}）が送信できたか確認できませんでした。`, `届いている可能性があるため、再送信せず、委員会の Gmail の送信済みか相手に確認してください。${where}`],
+    // Always about a batch (above).
+    batch_trouble: () => [where],
   };
   return text[notice.kind]().join('\n').slice(0, 500);
 }

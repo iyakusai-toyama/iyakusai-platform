@@ -47,7 +47,8 @@ import { nextLineId, type LineAccount, type LineBroadcast, type LineConversation
 
 const NOT_SENDABLE = 'この公式LINE からは送信できない設定です。';
 
-function account(state: LineState, user: User, accountId: string): LineAccount {
+/** The official LINE account, when this person may send from it now (a batch's messages too, direct.ts). */
+export function sendingAccount(state: LineState, user: User, accountId: string): LineAccount {
   const a = state.accounts.find((x) => x.id === accountId);
   if (!a || !canReadLine(state, user, accountId)) throw notFound();
   if (a.kind !== 'official_account' || (a.outbound !== 'push' && a.outbound !== 'push_mock')) throw new DomainError('validation', NOT_SENDABLE);
@@ -82,7 +83,7 @@ function unsendableLabels(state: LineState, user: User, accountId: string, targe
 }
 
 export function broadcastOptions(state: LineState, user: User, accountId: string, nowMs: number, ctx: SendContext): BroadcastOptionsResponse {
-  const a = account(state, user, accountId);
+  const a = sendingAccount(state, user, accountId);
   const targets = broadcastTargets(state, a.id);
   return {
     account: { id: a.id, name: a.name },
@@ -135,7 +136,7 @@ function chosen(state: LineState, accountId: string, recipients: BroadcastInput[
 
 export function previewBroadcast(state: LineState, user: User, accountId: string, input: BroadcastInput, now: string, quota: PreviewQuota | null, ctx: SendContext): BroadcastPreviewResponse {
   const nowMs = Date.parse(now);
-  const a = account(state, user, accountId);
+  const a = sendingAccount(state, user, accountId);
   const body = normalizeReplyBody(input.body, draftImageIds(input).length + draftFileIds(input).length > 0);
   const images = imagesOf(state, user, a.id, draftImageIds(input), nowMs, ctx);
   const files = filesOf(state, user, a.id, draftFileIds(input), nowMs, ctx);
@@ -218,7 +219,7 @@ export function beginBroadcast(state: LineState, user: User, input: { consentId:
   const consent = (state.broadcastConsents ?? []).find((c) => c.tokenHash === sha256(input.consentId));
   if (!consent || consent.actorId !== user.id || Date.parse(consent.expiresAt) <= nowMs) throw new DomainError('conflict', INVALID_CONSENT);
   if (consent.consumedByBroadcastId !== null) throw new DomainError('conflict', 'この確認内容は既に送信処理に使われています。二重送信はしません。');
-  const a = account(state, user, consent.accountId);
+  const a = sendingAccount(state, user, consent.accountId);
   const body = normalizeReplyBody(input.body, true);
   if (sha256(body) !== consent.bodyHash) throw new DomainError('conflict', '確認した後に本文が変更されています。もう一度内容を確認してください。');
   const imageIds = draftImageIds(consent);

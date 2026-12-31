@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import type { BatchSummary } from '../../shared/connect';
 import {
   MAIL_APPROVAL_COMMENT_MAX,
   MAIL_APPROVAL_FIELD_LABELS,
@@ -27,6 +28,7 @@ import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSc
 import { screenMail, screenPrivateMail } from '../../shared/mailScreen';
 import { api, apiForm, fmtDate, fmtListDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { BatchRow, MoreBatches, useBatches } from './connect/BatchList';
 import { LoadStatus } from './LoadStatus';
 import { RecipientInput } from './RecipientInput';
 import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
@@ -103,6 +105,7 @@ export function MailApprovalList({
   onSelect,
   onBack,
   mock = false,
+  batches: withBatches = false,
 }: {
   refresh: number;
   selectedId: string | null;
@@ -110,6 +113,8 @@ export function MailApprovalList({
   onBack: () => void;
   /** The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信). */
   mock?: boolean;
+  /** The server has 差し込み送信 (2026-12-31): its batches are listed here too. */
+  batches?: boolean;
 }) {
   const [doneCount, setDoneCount] = useState(MAIL_APPROVALS_DONE_STEP);
   const load = useCallback(
@@ -122,6 +127,24 @@ export function MailApprovalList({
   const list = useLoader(load);
   const data = list.data;
   const scheduled = data?.scheduled ?? [];
+  const batchLoader = useBatches('mail', withBatches, refresh);
+  const batches = batchLoader.data;
+  const waiting = batches ? [...batches.review, ...batches.open] : [];
+  const batchSection = (id: string, title: string, items: BatchSummary[], hint?: string) => (
+    <section className="approval-section" aria-labelledby={`approval-${id}-title`} data-testid={`approval-${id}`}>
+      <h3 className="section-label" id={`approval-${id}-title`}>
+        {title}
+        <span className="hint">
+          {items.length} 件{hint ? `・${hint}` : ''}
+        </span>
+      </h3>
+      <ul className="rows-list">
+        {items.map((b) => (
+          <BatchRow key={b.id} item={b} selected={selectedId === b.id} onSelect={onSelect} showAuthor={!b.mine} />
+        ))}
+      </ul>
+    </section>
+  );
   const section = (id: string, title: string, items: MailApprovalSummary[], showAuthor: boolean, hint?: string) => (
     <section className="approval-section" aria-labelledby={`approval-${id}-title`} data-testid={`approval-${id}`}>
       <h3 className="section-label" id={`approval-${id}-title`}>
@@ -142,18 +165,22 @@ export function MailApprovalList({
       <button type="button" className="quiet approval-back" onClick={onBack}>
         ← 受信箱の一覧へ
       </button>
-      <h2>承認待ち・予約のメール</h2>
+      <h2>{withBatches ? '承認待ち・予約・差し込みのメール' : '承認待ち・予約のメール'}</h2>
       <p className="hint">
         {mock ? '校閲者が承認すると模擬送信されるメールと、送信の日時を待っているメールです。デモなので、相手には届きません。' : '校閲者が承認すると送信されるメールと、送信の日時を待っているメールです。送信されるまで、相手には届きません。'}
+        {withBatches && '差し込み送信は、進み具合もここに出ます。'}
       </p>
       <LoadStatus loader={list} what="承認待ちのメール" compact />
+      {/* Looked at again every few seconds while one is being sent: only a failure is said. */}
+      {batchLoader.error && <LoadStatus loader={batchLoader} what="差し込み送信" compact />}
+      {waiting.length > 0 && batchSection('batches', '差し込み送信', waiting)}
       {data && (
         <>
-          {data.reviewer && data.review.length === 0 && <p className="empty">あなたの承認を待っているメールはありません。</p>}
+          {data.reviewer && data.review.length === 0 && (batches?.review.length ?? 0) === 0 && <p className="empty">あなたの承認を待っているメールはありません。</p>}
           {data.review.length > 0 && section('review', '承認する', data.review, true, '古い順')}
           {scheduled.length > 0 && section('scheduled', '予約済み', scheduled, true, '送信が早い順')}
           {data.mine.length > 0 && section('mine', '自分の依頼', data.mine, false)}
-          {!data.reviewer && scheduled.length === 0 && data.mine.length === 0 && data.done.length === 0 && (
+          {!data.reviewer && scheduled.length === 0 && data.mine.length === 0 && data.done.length === 0 && waiting.length === 0 && (batches?.done.length ?? 0) === 0 && (
             <p className="empty">依頼・予約したメールはまだありません。</p>
           )}
           {data.done.length > 0 && section('done', '済んだもの', data.done, true, data.doneMore ? '新しい順・続きがあります' : '新しい順')}
@@ -166,6 +193,8 @@ export function MailApprovalList({
           )}
         </>
       )}
+      {batches && batches.done.length > 0 && batchSection('batches-done', '済んだ差し込み送信', batches.done, batches.doneMore ? '新しい順・続きがあります' : '新しい順')}
+      <MoreBatches of={batchLoader} />
     </div>
   );
 }

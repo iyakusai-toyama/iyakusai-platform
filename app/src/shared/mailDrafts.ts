@@ -39,6 +39,11 @@ export interface MailDraftContent {
   /** Files that were attached when it was saved (names and sizes only; the files themselves are not kept). */
   attachments: { filename: string; size: number }[];
   /**
+   * One mail for each row of a table (差し込み送信, 2026-12-31): where the rows were from and how many. The rows are not
+   * kept: the screen says to read the table again.
+   */
+  table?: { source: string; rows: number };
+  /**
    * A reply (2026-12-07, written in the compose window like new mail): the message answered and how. Only the ids are
    * kept; the message's text is read again from its thread when the draft opens. Absent: new mail (older drafts too).
    */

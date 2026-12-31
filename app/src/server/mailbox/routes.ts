@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HANDLING_STATUSES, LIMITS, type ThreadListResponse } from '../../shared/api.js';
 import type { InboxResponse } from '../../shared/line.js';
-import { MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, RECIPIENT_MAX, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
+import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, RECIPIENT_MAX, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
 import { RECIPIENT_LABELS_MAX, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { fiscalYearOf, tokyoDate } from '../../shared/books.js';
@@ -21,6 +21,9 @@ import { MasterSync } from '../books/master/sync.js';
 import { SheetsClient, SheetsSync, SheetsWriter } from '../books/sheets.js';
 import { BooksStore } from '../books/store.js';
 import { booksOf } from '../books/views.js';
+import { openConnect, withBatches, type ConnectRuntime } from '../connect/runtime.js';
+import type { SheetSource } from '../connect/sheet-source.js';
+import type { ConnectView } from '../../shared/connect.js';
 import { registerContactRoutes } from '../contacts/routes.js';
 import { ContactsStore } from '../contacts/store.js';
 import type { DecisionsStore } from '../decisions/store.js';
@@ -41,9 +44,8 @@ import type { LinePushConnector } from '../line/connector.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import type { Fetch } from '../line/messaging-api.js';
 import { collectLineItems, lineLabelFacets, namesFrom } from '../line/queries.js';
-import { canReadLine } from '../line/access.js';
+import { canReadLine, canReplyLine } from '../line/access.js';
 import type { CommitteeAddresses } from './addresses.js';
-import type { OutgoingAttachment } from './compose.js';
 import type { MailboxConfig, MailSendConfig } from './config.js';
 import { fetchPublicImage, type RemoteImageFetch } from './images.js';
 import { attachMailIngest } from './ingest.js';
@@ -52,6 +54,7 @@ import type { ApprovalNotifier } from './approval-notice.js';
 import { privateSendBody, registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
 import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
+import { readSendForm, sendFormBytes, sendFormParser, type SendFormLimits } from './send-form.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
 import { MailboxService, type People } from './service.js';
@@ -96,6 +99,9 @@ export interface MailboxRuntime {
   /** Replace LINE's HTTP (the receiver and the Messaging API) or its push connector (tests). */
   lineFetch?: Fetch;
   lineConnector?: LinePushConnector;
+  /** Replace reading spreadsheets, and the times of the batches (tests of connect/). */
+  sheetSource?: SheetSource;
+  connectTimes?: { mailGapMs?: number; lineGapMs?: number; roundMs?: number };
   /** 設定 › 期限と見張り (2026-12-11): told whether each optional feature built here started. Absent in tests. */
   features?: FeatureStatusBoard | null;
   /**
@@ -252,25 +258,6 @@ const sendBody = z.strictObject({
 const dueBody = z
   .strictObject({ expectedVersion: z.number().int().min(1), responseDue: dueDay.nullable().optional(), replyDue: dueDay.nullable().optional() })
   .refine((b) => b.responseDue !== undefined || b.replyDue !== undefined, { message: '変更内容がありません' });
-
-// eslint-disable-next-line no-control-regex
-const FILENAME_CONTROL = /[\u0000-\u001f\u007f]/g;
-// 255: the longest name a file can have, so its extension is never cut off.
-const attachmentName = (name: string | undefined) => (name ?? '').replace(FILENAME_CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 255) || 'attachment';
-const attachmentType = (type: string | undefined) => {
-  const t = (type ?? '').toLowerCase().trim();
-  return /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/.test(t) ? t : 'application/octet-stream';
-};
-
-/** Multipart errors of the send form, as validation answers the screen shows. */
-function sendFormError(err: unknown, send: MailSendConfig): never {
-  if (err instanceof DomainError || err instanceof HttpError) throw err;
-  const code = (err as { code?: unknown } | null)?.code;
-  if (code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_FILES_LIMIT' || code === 'FST_PARTS_LIMIT') {
-    throw new DomainError('validation', `添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個・合わせて ${Math.floor(send.maxAttachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
-  }
-  throw new DomainError('validation', '送信データを読み取れませんでした。画面を再読み込みしてから、もう一度送信してください。');
-}
 
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
@@ -500,6 +487,19 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     registerMinutesRoutes(app, rt.config.minutes, minutes, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, ...(deps.now ? { now: deps.now } : {}), parse: deps.parse, decisions: deps.decisions ?? null, ...(retentionDays ? { retentionDays } : {}) });
   }
 
+  // Recipients from a spreadsheet and 差し込み送信 (2026-12-31, connect/), when connect.json is next to the mail
+  // configuration: their own file in the mail folder. Opened before the official LINE and the sending, whose screens say
+  // that it is there; a file that cannot be opened turns off this only.
+  let connect: ConnectRuntime | null = null;
+  if (rt.config.connect) {
+    connect = openConnect(rt.config.dataDir, rt.config.connect, { ...(rt.sheetSource ? { sheets: rt.sheetSource } : {}), now });
+    if (connect) {
+      const opened = connect;
+      app.addHook('onClose', async () => opened.close());
+      rt.features?.started('connect');
+    } else rt.features?.stopped('connect', '差し込み送信の保存ファイル（connect.sqlite3）を開けないか、形式が正しくありません。ファイルは変更していません。');
+  }
+
   // The official LINE account (2026-10-28), when line.json is next to the mail configuration. It shares the mail
   // screens' sign-in, trial list and idle limit, and shows in the same inbox. A state file that cannot be read
   // turns off LINE only, never the mailbox.
@@ -561,6 +561,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
       requireDemoAdmin: () => {
         throw notFound();
       },
+      connect: connect?.view ?? null,
       committee: {
         people: () => deps.people.list(),
         imageBaseUrl,
@@ -571,6 +572,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
           : null,
       },
     });
+    if (connect) connect.ports.line = handle.batchPort(rt.connectTimes?.lineGapMs);
     if (deps.lineNotifier) {
       const notify = deps.lineNotifier;
       // Received messages from the webhook feed only (never the history file or a legacy export), one notice per
@@ -655,7 +657,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const { canOpen, reauthRequired } = accessOf(session);
     const open = canOpen && !reauthRequired;
     // The approval counts exist only with sending (absent otherwise, as on a server before 2026-11-11).
-    return { enabled: true, canOpen, reauthRequired, idleHours: rt.config.idleHours, unhandledTotal: open ? service.unhandledTotal() : null, ...(approvals ? { approvals: open ? approvals.counts(deps.requireUser(request)) : null } : {}), ...(open ? { sentBox: true as const } : {}) };
+    return { enabled: true, canOpen, reauthRequired, idleHours: rt.config.idleHours, unhandledTotal: open ? service.unhandledTotal() : null, ...(approvals ? { approvals: open ? withBatches(approvals.counts(deps.requireUser(request)), connect?.batches?.counts(deps.requireUser(request))) : null } : {}), ...(open ? { sentBox: true as const } : {}) };
   });
 
   // Mailbox names and counts (home screen and side bar): needs the idle limit, but is not mail use.
@@ -818,7 +820,20 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // without it the compose window keeps the text in memory.
   const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
   if (drafts) app.addHook('onClose', async () => drafts.close());
-  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
+  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, connect: connect?.view ?? null, ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
+  if (connect) {
+    const lineStore = line?.store ?? null;
+    connect.register(app, {
+      people: deps.people,
+      mail: sender && sendConfig ? { store: rt.store, addresses: rt.addresses, service, sender, maxAttachmentBytes: sendConfig.maxAttachmentBytes, ...(rt.connectTimes?.mailGapMs !== undefined ? { gapMs: rt.connectTimes.mailGapMs } : {}) } : null,
+      notifier: deps.approvalNotifier ?? null,
+      reader,
+      maySend: (user) => sending.optionsFor(user).from.length > 0 || (lineStore !== null && lineStore.current.accounts.some((a) => canReplyLine(lineStore.current, user, a.id))),
+      parse: deps.parse,
+      onMade: (user, clientToken) => void drafts?.deleteByToken(user.id, clientToken),
+      ...(rt.connectTimes?.roundMs !== undefined ? { roundMs: rt.connectTimes.roundMs } : {}),
+    });
+  }
 
   // Task links show a message's subject; the trial list applies, the idle limit does not (no session here).
   const caseReader = (user: User) => {
@@ -903,6 +918,8 @@ export interface MailSendRouteContext {
   mock?: boolean;
   /** How often the scheduled mail is looked at (tests); absent: every 10 seconds. */
   sendDueIntervalMs?: number;
+  /** Recipients from a spreadsheet and 差し込み送信 (2026-12-31, connect/); null or absent: off. */
+  connect?: ConnectView | null;
 }
 
 /** The routes of sending: the send options, 送信箱, the drafts, the approvals and the send. */
@@ -943,41 +960,15 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
       signature,
       ...(signaturePresets ? { signaturePresets } : {}),
       ...(ctx.mock ? { mock: true as const } : {}),
+      ...(ctx.connect ? { connect: ctx.connect } : {}),
     };
   };
   app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => optionsFor(reader(request, false)));
 
   // One message: the "message" part (JSON, MailSendRequest) and the "attachments" files.
   if (!sender || !sendConfig) return { optionsFor };
-  /** The "message" part (JSON) and the "attachments" files of a send form. */
-  const readForm = async (request: FastifyRequest): Promise<{ message: unknown; files: OutgoingAttachment[] }> => {
-    if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data 形式で送信してください。');
-    let message: unknown;
-    const files: OutgoingAttachment[] = [];
-    let total = 0;
-    try {
-      for await (const part of request.parts()) {
-        if (part.fieldname === 'message' && part.type === 'field' && message === undefined && !part.valueTruncated) {
-          try {
-            message = JSON.parse(String(part.value));
-          } catch {
-            throw new DomainError('validation', '送信データを読み取れませんでした。');
-          }
-        } else if (part.fieldname === 'attachments' && part.type === 'file') {
-          const content = await part.toBuffer();
-          total += content.length;
-          if (total > sendConfig.maxAttachmentBytes) throw new DomainError('validation', `添付ファイルは合わせて ${Math.floor(sendConfig.maxAttachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
-          files.push({ filename: attachmentName(part.filename), contentType: attachmentType(part.mimetype), content });
-        } else {
-          throw new DomainError('validation', '送信フィールドを確認してください。');
-        }
-      }
-    } catch (err) {
-      sendFormError(err, sendConfig);
-    }
-    if (message === undefined) throw new DomainError('validation', '送信データ（message）がありません。');
-    return { message, files };
-  };
+  const formLimits: SendFormLimits = { attachmentBytes: sendConfig.maxAttachmentBytes, messageBytes: 512 * 1024 };
+  const readForm = (request: FastifyRequest) => readSendForm(request, formLimits);
   if (drafts) registerMailDraftRoutes(app, { drafts, reader, fromChoices, mailboxName: (id) => ctx.addresses.mailboxes.find((m) => m.id === id)?.name ?? null, parse: ctx.parse, clock: ctx.clock });
   // A mail sent or asked for takes its draft (the same send token) with it: a draft left after a send could be
   // changed and "sent" again with that token, which only answers the first send.
@@ -996,10 +987,8 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
     });
   }
   void app.register(async (scope) => {
-    await scope.register(multipart, {
-      limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },
-    });
-    const bodyLimit = sendConfig.maxAttachmentBytes + 1024 * 1024;
+    await scope.register(multipart, sendFormParser(formLimits));
+    const bodyLimit = sendFormBytes(formLimits);
     scope.post('/api/mail/send', { bodyLimit }, async (request) => {
       const user = reader(request, true);
       const { message, files } = await readForm(request);

@@ -130,6 +130,8 @@ services:
 | `print-forms/` | 事務 › 印刷 の「申請・報告の用紙を印刷」に出す用紙の PDF と一覧 `forms.json`（`mailbox.json` と同じフォルダの中。任意）。置く・差し替えるときに再起動は要らない。説明は [print.md](../app/docs/print.md) |
 | `site-stats.json` | Webサイトの閲覧数（Google アナリティクス。`mailbox.json` と同じフォルダ。任意）。あれば「事務」に「Webサイトの閲覧数」が出る。下の「Webサイトの閲覧数」 |
 | `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
+| `connect.json` | メールと公式LINE の「シートから選ぶ」と差し込み送信（`mailbox.json` と同じフォルダ。任意）。あれば、送信できる委員の作成欄に出る。説明は [app/docs/connect.md](../app/docs/connect.md) |
+| `connect-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。読み取り専用。**この機能だけのアカウントにする**。会計のマスターシートと同じ鍵は受け付けない。権限 600） |
 | `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿・物品・当日の連絡板・組織と設定を読ませる、届いたメールを整理させる、予定と決定事項に書かせる、掲示板への投稿とメールの承認を用意させることもできる。投稿・承認・送信を押すのは画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
@@ -287,7 +289,7 @@ Webサイトの閲覧数（Google アナリティクス、2026-12-25）を使う
 docker exec <コンテナ名> node dist/server/ops/backup.js
 ```
 
-`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・期限と見張りの外の期限と知らせの記録（`watch-deadlines.json`・`watch-state.json`）・機能の設定で画面から変えた値（`feature-settings.json`）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
+`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・期限と見張りの外の期限と知らせの記録（`watch-deadlines.json`・`watch-state.json`）・機能の設定で画面から変えた値（`feature-settings.json`）・差し込み送信（`connect.sqlite3`）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
 
 戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。`accounts/accounts.json` と `accounts/auth-settings.json` は一緒に戻します（画面で保存した臨時スタッフの番号帯で `accounts.json` を確かめるため）。
 

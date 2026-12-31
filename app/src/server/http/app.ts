@@ -88,6 +88,7 @@ import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { MailFiles } from '../books/filebox/from-mail.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
+import { canReplyLine } from '../line/access.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
@@ -722,7 +723,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   const lineRoutes = options.line
-    ? registerLineRoutes(app, { line: options.line, mail: store, clock, demo, parse, requireUser, requireDemoAdmin })
+    ? registerLineRoutes(app, { line: options.line, mail: store, clock, demo, parse, requireUser, requireDemoAdmin, connect: options.demoMail?.connect?.view ?? null })
     : null;
 
   const claimNotifier: ClaimNotifier | null = push ? (notice) => void push.notify([notice.claimantId], 'claim', claimPush(notice)) : null;
@@ -1038,7 +1039,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse, claimNotifier, mailFiles: demoMailFiles });
   // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
   // synthetic inbox); the access-only administrator is answered 404 (R13).
-  if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
+  if (demo && options.demoMail) {
+    const lineState = options.line?.store ?? null;
+    registerDemoMailSend(app, options.demoMail, {
+      requireUser,
+      isMember: (u) => isVerifiedCommitteeReader(store.current, u),
+      people: { lookup: (userId) => findUser(store.current, userId), list: () => store.current.users.filter((u) => !u.disabled) },
+      linePort: lineRoutes?.batchPort() ?? null,
+      mayReplyLine: (u) => lineState !== null && lineState.current.accounts.some((a) => canReplyLine(lineState.current, u, a.id)),
+      clock,
+      parse,
+    });
+  }
   if (demo && options.demoSite) registerDemoSiteLaunchers(app, { requireUser, listUsers: () => store.current.users });
   // The demo's minutes (2026-12-16, its full data): the same synthetic current members as the demo's sending; the
   // access-only administrator is answered 404. Retention as saved on the demo's 設定 › 機能の設定.
