@@ -3,6 +3,7 @@ import type { MailSentItem, MailSentResponse, MailSentState } from '../../shared
 import { notFound, type User } from '../domain/types.js';
 import type { CommitteeAddresses } from './addresses.js';
 import type { MailboxDefinition } from './config.js';
+import { privateFacts, privateRepliesOf, type PrivateSendFacts } from './private-send.js';
 import { SIGN_IN_MAIL_SUBJECT } from './restricted.js';
 import { normalizeForSearch, type MailboxStore, type MessageRow, type OutgoingRow } from './store.js';
 
@@ -16,8 +17,11 @@ import { normalizeForSearch, type MailboxStore, type MessageRow, type OutgoingRo
 // - Sends from this app whose message is not kept here: refused by the mail server, cut off half way, or sent but
 //   their copy not stored yet. Their subject and text are never stored: the row has the time, the mailbox, the
 //   number of recipients and the member.
+// - Of those, the ones sent in 個人情報送信モード (2026-12-31, private-send.ts): their copy is never stored. Their row has
+//   what is kept of them instead: the subject, every recipient, the number of files and the sender's memo.
 // Everyone who reads the committee mail sees every row, the ones that did not go out too (decided 2026-11-23).
-// Addresses of BCC recipients are never shown (only the number, in the count of recipients).
+// Addresses of BCC recipients are not shown (only the number, in the count of recipients), except for 個人情報送信モード,
+// where the record of whom it went to is all there is.
 
 /** The name Google Groups give mail they deliver for someone else: "'Name' via Group". */
 export const GROUP_REWRITE = /\svia\s/i;
@@ -37,15 +41,19 @@ export interface SentQuery {
   pageSize: number;
 }
 
-export interface SentDeps {
+/** What the row of a send needs. */
+export interface SendRowDeps {
   store: MailboxStore;
   addresses: CommitteeAddresses;
   nameOf(userId: string): string;
-  /** The member whose own address this is (設定 › 署名), or null. */
-  ownerOf(address: string): string | null;
   /** Sign-in mail this person may not read. */
   hidden(user: User, row: MessageRow): boolean;
   now: Date;
+}
+
+export interface SentDeps extends SendRowDeps {
+  /** The member whose own address this is (設定 › 署名), or null. */
+  ownerOf(address: string): string | null;
 }
 
 /** The step of the SMTP conversation that refused a send (smtp.ts), in words. */
@@ -74,7 +82,9 @@ function stateOf(send: OutgoingRow, now: Date): MailSentState {
 const shown = (a: Address) => a.name?.trim() || a.address;
 
 /** A stored message: `mailbox` null when a member sent it from their own address; `fromApp` when it is a send from this app. */
-type Entry = { kind: 'message'; id: string; at: string; mailbox: MailboxDefinition | null; senderId: string | null; fromApp: boolean } | { kind: 'send'; send: OutgoingRow; at: string; mailbox: MailboxDefinition; state: MailSentState };
+type Entry = { kind: 'message'; id: string; at: string; mailbox: MailboxDefinition | null; senderId: string | null; fromApp: boolean } | SendEntry;
+/** `facts`: what is kept of a mail sent in 個人情報送信モード; null for any other. */
+type SendEntry = { kind: 'send'; send: OutgoingRow; at: string; mailbox: MailboxDefinition; state: MailSentState; facts: PrivateSendFacts | null };
 
 const keyOf = (e: Entry) => (e.kind === 'message' ? e.id : e.send.id);
 
@@ -96,20 +106,40 @@ export function listSentMail(deps: SentDeps, user: User, query: SentQuery): Mail
       if (wanted(mailbox, senderId)) entries.push({ kind: 'message', id: c.id, at: c.received_at, mailbox, senderId, fromApp });
     }
   }
-  // A search looks in subjects and text, which a send not kept here does not have; such a send has a mailbox.
-  if (terms.length === 0 && !query.personal) {
+  // A search looks in subjects and text, which a send not kept here does not have; one of 個人情報送信モード has its
+  // subject, recipients and memo. Such a send has a mailbox.
+  if (!query.personal) {
+    const facts = privateFacts(store);
     for (const send of store.unkeptOutgoing()) {
       const mailbox = addresses.mailboxes.find((m) => m.id === send.mailbox_id);
       if (!mailbox || !wanted(mailbox, send.user_id)) continue;
+      const own = facts.get(send.id) ?? null;
+      if (terms.length > 0 && (!own || !found(own, terms))) continue;
       const state = stateOf(send, deps.now);
       if (query.state === 'problem' && state !== 'unknown' && state !== 'failed') continue;
-      entries.push({ kind: 'send', send, at: send.created_at, mailbox, state });
+      entries.push({ kind: 'send', send, at: send.created_at, mailbox, state, facts: own });
     }
   }
   entries.sort((a, b) => b.at.localeCompare(a.at) || keyOf(a).localeCompare(keyOf(b)));
   const start = (query.page - 1) * query.pageSize;
   const items = entries.slice(start, start + query.pageSize).map((e) => (e.kind === 'message' ? messageItem(deps, user, e) : sendItem(deps, user, e)));
   return { items, total: entries.length, page: query.page, pageSize: query.pageSize };
+}
+
+function found(facts: PrivateSendFacts, terms: string[]): boolean {
+  const text = normalizeForSearch([facts.subject, ...facts.to, ...facts.cc, ...facts.bcc, facts.memo].join('\n'));
+  return terms.every((t) => text.includes(t));
+}
+
+/** The replies sent from this thread in 個人情報送信モード, oldest first: the thread itself has no message of them. */
+export function privateReplies(deps: SendRowDeps, user: User, threadId: string): MailSentItem[] {
+  const sends = privateRepliesOf(deps.store, threadId);
+  if (sends.length === 0) return [];
+  const facts = privateFacts(deps.store);
+  return sends.flatMap((send) => {
+    const mailbox = deps.addresses.mailboxes.find((m) => m.id === send.mailbox_id);
+    return mailbox ? [sendItem(deps, user, { kind: 'send', send, at: send.created_at, mailbox, state: stateOf(send, deps.now), facts: facts.get(send.id) ?? null })] : [];
+  });
 }
 
 function messageItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'message' }>): MailSentItem {
@@ -137,8 +167,8 @@ function messageItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'mess
   };
 }
 
-function sendItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'send' }>): MailSentItem {
-  const { send } = e;
+function sendItem(deps: SendRowDeps, user: User, e: SendEntry): MailSentItem {
+  const { send, facts } = e;
   const answered = send.reply_to_id ? deps.store.message(send.reply_to_id) : null;
   const readable = answered && (deps.store.links([answered.id]).get(answered.id) ?? []).some((id) => deps.addresses.mailboxes.some((m) => m.id === id));
   return {
@@ -149,11 +179,12 @@ function sendItem(deps: SentDeps, user: User, e: Extract<Entry, { kind: 'send' }
     via: 'app',
     senderName: deps.nameOf(send.user_id),
     threadId: null,
-    subject: null,
-    to: [],
+    subject: facts?.subject ?? null,
+    to: facts?.to ?? [],
     recipients: send.recipients,
-    attachments: null,
+    attachments: facts?.attachments ?? null,
     replyTo: answered && readable ? { threadId: answered.thread_id, subject: deps.hidden(user, answered) ? SIGN_IN_MAIL_SUBJECT : answered.subject } : null,
     reason: e.state === 'failed' ? reasonOf(send.error) : null,
+    ...(facts ? { privateSend: { to: facts.to, cc: facts.cc, bcc: facts.bcc, memo: facts.memo } } : {}),
   };
 }

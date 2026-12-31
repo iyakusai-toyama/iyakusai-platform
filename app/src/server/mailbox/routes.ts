@@ -49,13 +49,13 @@ import { fetchPublicImage, type RemoteImageFetch } from './images.js';
 import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
-import { registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
+import { privateSendBody, registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
 import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
 import { MailboxService, type People } from './service.js';
-import { smtpTransport, type MailTransport } from './smtp.js';
+import { smtpTransport, type MailTransport, type SmtpSettings } from './smtp.js';
 import type { MailboxStore } from './store.js';
 import type { FeatureStatusBoard } from '../ops/feature-status.js';
 import type { FeatureSettings } from '../ops/feature-settings.js';
@@ -72,6 +72,8 @@ export interface MailboxRuntime {
   addresses: CommitteeAddresses;
   /** Replaces SMTP (tests). */
   transport?: MailTransport;
+  /** Replaces the way out of 個人情報送信モード (tests); it exists only with `mailPrivate` in the configuration. */
+  privateTransport?: MailTransport;
   /** How often the scheduled mail is looked at (tests). */
   sendDueIntervalMs?: number;
   /** Replaces the contacts file next to mail.sqlite3 (tests). */
@@ -239,6 +241,7 @@ const sendBody = z.strictObject({
   replyDue: dueDay.nullable().optional(),
   // A scheduled send (2026-12-31), optional: absent or null sends at once.
   sendAt: sendAtBody.nullable().optional(),
+  privateSend: privateSendBody.nullable().optional(),
 });
 const dueBody = z
   .strictObject({ expectedVersion: z.number().int().min(1), responseDue: dueDay.nullable().optional(), replyDue: dueDay.nullable().optional() })
@@ -272,7 +275,13 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
   const ehloHost = deps.publicOrigin ? new URL(deps.publicOrigin).hostname : undefined;
-  const sender = sendConfig ? new MailSender(rt.store, rt.addresses, { ...rt.config, send: sendConfig }, rt.transport ?? smtpTransport({ ...sendConfig.smtp, ...(ehloHost ? { ehloHost } : {}) }), service) : null;
+  const smtp = (server: Partial<SmtpSettings>) => (sendConfig ? smtpTransport({ ...sendConfig.smtp, ...server, ...(ehloHost ? { ehloHost } : {}) }) : null);
+  // 個人情報送信モード (mail-private.json, 2026-12-31): the same account through a server that keeps no copy in it.
+  const privateServer = sendConfig ? (rt.config.mailPrivate ?? null) : null;
+  const sender = sendConfig
+    ? new MailSender(rt.store, rt.addresses, { ...rt.config, send: sendConfig }, rt.transport ?? smtp({})!, service, privateServer ? (rt.privateTransport ?? smtp(privateServer)) : null)
+    : null;
+  if (privateServer) rt.features?.started('mailPrivate');
   // Approval before sending (2026-11-11): exists with sending.
   const approvals = sender ? new MailApprovals(rt.store, rt.addresses, deps.people, service, sender, deps.approvalNotifier ?? null) : null;
   const now = deps.now ?? Date.now;

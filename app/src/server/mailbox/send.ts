@@ -9,6 +9,7 @@ import {
   SEND_DUPLICATE,
   SEND_UNKNOWN,
   splitRecipients,
+  type MailPrivateSend,
   type MailSendOptions,
   type MailSendRequest,
   type MailSendResponse,
@@ -21,6 +22,7 @@ import { buildRawMail, ComposeError, isMessageId, newMessageId, type OutgoingAdd
 import type { MailboxConfig, MailboxDefinition, MailSendConfig } from './config.js';
 import { loadDue, startReplyWait } from './due.js';
 import { parseRawMail } from './parse.js';
+import { isPrivateSend, privateMemo, type PrivateSendFacts } from './private-send.js';
 import type { MailboxService } from './service.js';
 import { SmtpError, type MailTransport } from './smtp.js';
 import { messageIdFor, type MailboxStore } from './store.js';
@@ -30,6 +32,8 @@ import { messageIdFor, type MailboxStore } from './store.js';
 // Every message also goes as BCC to the archive address (draftBccAddress), so it reaches the mail record
 // as mail sent from personal accounts with that BCC does. A sent message is stored at once (status 完了)
 // in its thread; the account's own copy, collected later, has the same Message-ID and only links to it.
+// 個人情報送信モード (2026-12-31, private-send.ts) is the one exception: it goes through a mail server that keeps no copy
+// in the account, without the BCC, and is not stored; only the record that it was sent is.
 // Server logs never get addresses, subjects or text: the audit row has the send's ID, mailbox and count.
 
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -63,6 +67,8 @@ export class MailSender {
     private readonly config: MailboxConfig & { send: MailSendConfig },
     private readonly transport: MailTransport,
     private readonly service: MailboxService,
+    /** The way out for 個人情報送信モード (mail-private.json); null: this server does not have the mode. */
+    private readonly privateTransport: MailTransport | null = null,
   ) {}
 
   private get send(): MailSendConfig {
@@ -97,7 +103,23 @@ export class MailSender {
       maxAttachmentBytes: this.send.maxAttachmentBytes,
       maxRecipients: this.send.maxRecipients,
       senderName: user.displayName,
+      ...(this.privateTransport ? { privateSend: { committeeDomains: this.addresses.domainsWithAliases() } } : {}),
     };
+  }
+
+  /**
+   * 個人情報送信モード of a mail, checked: its memo and the way out; null for an ordinary mail. What such a mail cannot
+   * have is refused rather than dropped: a scheduled send would keep its text here until then, and a reply deadline
+   * needs the stored message.
+   */
+  private privately(request: { privateSend?: MailPrivateSend | null; sendAt?: string | null; replyDue?: string | null }): { memo: string; transport: MailTransport } | null {
+    if (!request.privateSend) return null;
+    if (!this.privateTransport) {
+      throw new HttpError(503, { error: 'send_unavailable', message: '個人情報送信モードは、いまこのシステムでは使えません（写しを残さない送信の経路が設定されていません）。画面を再読み込みして確認し、システム課に連絡してください。' });
+    }
+    if (request.sendAt) throw validation('個人情報送信モードでは、送信する日時を指定できません。', 'sendAt');
+    if (request.replyDue) throw validation('個人情報送信モードでは、回答期限を付けられません。', 'replyDue');
+    return { memo: privateMemo(request.privateSend), transport: this.privateTransport };
   }
 
   private recipients(values: string[], field: 'to' | 'cc' | 'bcc'): OutgoingAddress[] {
@@ -185,6 +207,7 @@ export class MailSender {
    * `dueHolders`: a reply deadline needs the mailbox's edit grant of one of them.
    */
   check(dueHolders: User[], from: MailboxDefinition, request: Omit<MailSendRequest, 'clientToken'>, attachments: Pick<OutgoingAttachment, 'content'>[], now: Date): void {
+    this.privately(request);
     this.checkDue(dueHolders, from, request.replyDue ?? null, now);
     this.prepare(from, request, attachments);
     if (request.replyToReceiptId) this.replyContext(request.replyToReceiptId);
@@ -240,13 +263,14 @@ export class MailSender {
 
   /** Sends one checked mail with `user` as the sender of record. */
   private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date): Promise<MailSendResponse> {
+    const privately = this.privately(request);
     const replyDue = request.replyDue ?? null;
     this.checkDue(dueHolders, from, replyDue, dueFrom);
     const { toOnce, ccOnce, bccOnce, count, subject, replyTo } = this.prepare(from, request, attachments);
 
     const reply = request.replyToReceiptId ? this.replyContext(request.replyToReceiptId) : null;
 
-    const messageId = newMessageId(from.address);
+    const messageId = newMessageId(from.address, privately !== null);
     let raw: Buffer;
     try {
       raw = buildRawMail({
@@ -268,31 +292,41 @@ export class MailSender {
     }
 
     const nowIso = now.toISOString();
-    const archive = this.config.draftBccAddress;
+    const archive = privately ? null : this.config.draftBccAddress;
     // The configuration requires it with "send"; never send without the record.
-    if (!archive) throw new HttpError(503, { error: 'send_unavailable', message: '送ったメールの記録先（BCC）が設定されていないため、送れません。システム課に連絡してください。' });
-    const claim = this.store.claimOutgoing({
-      id: `og_${randomBytes(8).toString('hex')}`,
-      client_token: request.clientToken,
-      user_id: user.id,
-      mailbox_id: from.id,
-      internet_message_id: messageId,
-      reply_to_id: request.replyToReceiptId,
-      recipients: count,
-      bcc_json: JSON.stringify([...bccOnce.map((a) => a.address), ...(archive ? [archive] : [])]),
-      size: raw.length,
-      created_at: nowIso,
-    });
+    if (!archive && !privately) throw new HttpError(503, { error: 'send_unavailable', message: '送ったメールの記録先（BCC）が設定されていないため、送れません。システム課に連絡してください。' });
+    const addresses = (list: OutgoingAddress[]) => list.map((a) => a.address);
+    const facts: PrivateSendFacts | null = privately ? { subject, to: addresses(toOnce), cc: addresses(ccOnce), bcc: addresses(bccOnce), attachments: attachments.length, memo: privately.memo } : null;
+    const claim = this.store.claimOutgoing(
+      {
+        id: `og_${randomBytes(8).toString('hex')}`,
+        client_token: request.clientToken,
+        user_id: user.id,
+        mailbox_id: from.id,
+        internet_message_id: messageId,
+        reply_to_id: request.replyToReceiptId,
+        recipients: count,
+        bcc_json: JSON.stringify([...addresses(bccOnce), ...(archive ? [archive] : [])]),
+        size: raw.length,
+        created_at: nowIso,
+      },
+      facts,
+    );
     if (!claim) return this.answerKnown(user, request.clientToken, now);
 
-    const envelope = [...new Set([...toOnce, ...ccOnce, ...bccOnce].map((a) => a.address).concat(archive ? [archive] : []))];
+    const envelope = [...new Set([...addresses([...toOnce, ...ccOnce, ...bccOnce]), ...(archive ? [archive] : [])])];
     try {
-      await this.transport.send({ from: this.send.smtp.user, to: envelope }, raw);
+      await (privately?.transport ?? this.transport).send({ from: this.send.smtp.user, to: envelope }, raw);
     } catch (err) {
       const smtp = err instanceof SmtpError ? err : new SmtpError('connect', null, 'no', 'メールを送れませんでした。');
       if (smtp.delivered === 'unknown') {
         this.store.finishOutgoing(claim.id, { status: 'unknown', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-        throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認してください。' });
+        throw new HttpError(502, {
+          error: SEND_UNKNOWN,
+          message: privately
+            ? '送信できたか確認できませんでした。届いている可能性があるため、再送信せず相手に確認してください。送信箱には試行の記録が残ります。'
+            : '送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認してください。',
+        });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
       throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500 || ACCOUNT_STEPS.includes(smtp.step));
@@ -301,13 +335,15 @@ export class MailSender {
     // Accepted by the mail server: from here on the answer is "sent", whatever happens to the copy here.
     let receiptId: string | null = null;
     let threadId: string | null = reply?.threadId ?? null;
-    try {
-      const parsed = await parseRawMail(raw);
-      const stored = this.store.store({ source: 'sent', providerId: claim.id, receivedAt: nowIso, parsed, mailboxIds: this.addresses.withForwards([from]).map((m) => m.id), now: nowIso, status: 'done' });
-      receiptId = stored.id;
-      threadId = this.store.message(stored.id)?.thread_id ?? threadId;
-    } catch {
-      // The account's own copy is collected within minutes and shows the message then.
+    if (!privately) {
+      try {
+        const parsed = await parseRawMail(raw);
+        const stored = this.store.store({ source: 'sent', providerId: claim.id, receivedAt: nowIso, parsed, mailboxIds: this.addresses.withForwards([from]).map((m) => m.id), now: nowIso, status: 'done' });
+        receiptId = stored.id;
+        threadId = this.store.message(stored.id)?.thread_id ?? threadId;
+      } catch {
+        // The account's own copy is collected within minutes and shows the message then.
+      }
     }
     try {
       this.store.finishOutgoing(claim.id, { status: 'sent', messageId: receiptId }, user.id, nowIso);
@@ -333,13 +369,18 @@ export class MailSender {
         // The message is sent; the answer says the wait was not kept, and the screen can set it again.
       }
     }
-    return { status: 'sent', receiptId, threadId, threadDone, replyWait };
+    return { status: 'sent', receiptId, threadId, threadDone, replyWait, ...(privately ? { privateSend: true as const } : {}) };
   }
 
   /** The same message (clientToken) again: the earlier result, or why it cannot be sent now. */
   private answerKnown(user: User, token: string, now: Date): MailSendResponse {
     const known = this.store.outgoingByToken(token);
     if (!known || known.user_id !== user.id) throw new HttpError(409, { error: SEND_DUPLICATE, message: 'このメールは送信の受付が重なりました。画面を読み込み直してください。' });
+    const privately = isPrivateSend(this.store, known.id);
+    if (known.status === 'sent' && privately) {
+      const answered = known.reply_to_id ? this.store.message(known.reply_to_id) : null;
+      return { status: 'sent', receiptId: null, threadId: answered?.thread_id ?? null, threadDone: false, privateSend: true };
+    }
     if (known.status === 'sent') {
       const row = known.message_id ? this.store.message(known.message_id) : null;
       // The reply wait is keyed by the Message-ID (as in sendMail). It is named only when it is kept: the outgoing
@@ -350,7 +391,10 @@ export class MailSender {
     }
     // A send still "sending" after ten minutes was cut off (the app stopped): it may have gone out.
     if (known.status === 'unknown' || now.getTime() - Date.parse(known.created_at) > 10 * 60_000) {
-      throw new HttpError(409, { error: SEND_UNKNOWN, message: '前回の送信が届いたか確認できていません。もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。' });
+      throw new HttpError(409, {
+        error: SEND_UNKNOWN,
+        message: privately ? '前回の送信が届いたか確認できていません。もう一度は送信せず、相手に確認してください。' : '前回の送信が届いたか確認できていません。もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。',
+      });
     }
     throw new HttpError(409, { error: SEND_DUPLICATE, message: 'このメールはいま送信中です。少し待ってから画面を確かめてください。' });
   }

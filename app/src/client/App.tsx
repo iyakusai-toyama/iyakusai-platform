@@ -669,6 +669,7 @@ function AppScreens() {
               setNewMailNote({ threadId, text: note });
             },
             openApproval: (id) => navigate({ ...EMPTY_ROUTE, approval: id }),
+            openSent: () => navigate({ ...EMPTY_ROUTE, mailSent: true }),
             onChanged: bump,
           }
         : null,

@@ -147,6 +147,15 @@ export function sensitiveInfo(text: string): string[] {
   });
 }
 
+/**
+ * 個人情報送信モード (2026-12-31): mail to the committee's own addresses is kept there after all, which the sender may not
+ * expect. `committeeDomains`: the committee's domains and their aliases (MailSendOptions.privateSend).
+ */
+export function screenPrivateMail(recipients: { address: string }[], committeeDomains: readonly string[]): ScreenFinding[] {
+  const own = [...new Set(recipients.map((r) => r.address.toLowerCase()))].filter((a) => committeeDomains.includes(a.slice(a.lastIndexOf('@') + 1)));
+  return own.length > 0 ? [{ level: 'warning', text: `${own.join('、')} は委員会のアドレスです。届いたメールの本文と添付は、委員会の受信箱と記録に残ります。` }] : [];
+}
+
 export function screenMail(input: ScreenInput): ScreenFinding[] {
   const now = input.now ?? new Date();
   const own = ownText(input.body);

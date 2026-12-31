@@ -11,6 +11,7 @@ import { notFound, type User } from '../domain/types.js';
 import { CommitteeAddresses } from '../mailbox/addresses.js';
 import { MailApprovals } from '../mailbox/approval.js';
 import { requestBySubmitToken, setReviewGrant } from '../mailbox/approval-store.js';
+import type { OutgoingAttachment } from '../mailbox/compose.js';
 import type { MailboxConfig, MailboxDefinition, MailSendConfig } from '../mailbox/config.js';
 import { openMailDrafts, type MailDraftStore } from '../mailbox/drafts.js';
 import { registerMailSendRoutes } from '../mailbox/routes.js';
@@ -27,6 +28,7 @@ import { FULL_USER_ID } from './context.js';
 // - 外へは何も出ない（模擬送信）。transport は何もしない関数を直接渡すので、SMTP にもグローバルの fetch にも触れない。
 //   送ったメールは demo-mail/ の mail.sqlite3 に記録され、送信箱に出る。合成の受信箱（state.json）のスレッドには加わらない
 //   （返信は作れない。合成のスレッドの受信は state.json にあり、ここの送信からは答えられない）。
+// - 個人情報送信モード（2026-12-31）も同じ何もしない transport で使える（本番で要る mail-private.json は読まない）。
 // - 入れるのは合成の現役委員（syntheticCurrentMemberIds）だけ。権限管理だけのデモ管理者（u-admin、要件 R13）は 404。
 // - 受信の取り込み（/v1/mail/ingest）と /api/mail/status は登録しない（受信は今までどおり合成の受信箱）。
 // 送信と校閲の権限は種で入れるだけで、画面からは変えられない（受信箱の権限の画面は合成の受信箱のまま）。
@@ -95,9 +97,11 @@ interface SeedSent {
   to: string[];
   subject: string;
   body: string;
+  /** 個人情報送信モードで送った分。本文と添付は残らず、送信箱に記録だけが出る。 */
+  privately?: { memo: string; files: OutgoingAttachment[] };
 }
 
-/** 送信済みの種 2 通。 */
+/** 送信済みの種 3 通（最後の 1 通は個人情報送信モード）。 */
 const SEED_SENT: SeedSent[] = [
   {
     token: 'demoseed-sent-0001',
@@ -116,6 +120,16 @@ const SEED_SENT: SeedSent[] = [
     to: ['印刷会社サンプル <invoice@print-vendor.example>'],
     subject: '請求書の受領のご連絡',
     body: '印刷会社サンプル ご担当者様\n\n請求書を受け取りました。社内で確認のうえ、期日までにお支払いします。\n\n学園祭実行委員会（デモ） 編集担当C',
+  },
+  {
+    token: 'demoseed-sent-0003',
+    userId: FULL_USER_ID,
+    mailboxId: 'mbx-support',
+    daysAgo: 0.8,
+    to: ['レンタカー会社サンプル <reserve@rentacar.example>'],
+    subject: '車両の予約に必要な書類の送付',
+    body: '（個人情報送信モードのため、この本文はどこにも残りません）',
+    privately: { memo: '前日搬入の車の予約。運転する委員 1 名の免許証の写しを送付', files: [{ filename: 'sample.txt', contentType: 'text/plain', content: Buffer.from('sample') }] },
   },
 ];
 
@@ -150,7 +164,7 @@ const SEED_DRAFT: MailDraftContent = {
 /**
  * 種を入れる。送信の権限がまだ 1 つも無いとき（初めての起動とリセットのあと）だけ入れる。権限: u-full は 3 箱の送信と
  * 校閲（承認者）、u-editor-c は請求の送信。ほかの現役委員は付与なしで、校閲者のいる箱では承認を依頼する側になる。
- * 中身（送信済み 2 通・承認待ち 1 件・下書き 1 件）は送信の識別子でも重ねない。日付は起動時刻からの相対。
+ * 中身（送信済み 3 通・承認待ち 1 件・下書き 1 件）は送信の識別子でも重ねない。日付は起動時刻からの相対。
  */
 async function seed(d: Omit<DemoMailSend, 'reset' | 'close'>, people: People, now: string): Promise<void> {
   if (d.store.sendGrants().length > 0) return;
@@ -163,8 +177,8 @@ async function seed(d: Omit<DemoMailSend, 'reset' | 'close'>, people: People, no
   for (const s of SEED_SENT) {
     const user = people.lookup(s.userId);
     if (!user || d.store.outgoingByToken(s.token)) continue;
-    const request: MailSendRequest = { clientToken: s.token, mailboxId: s.mailboxId, to: s.to, cc: [], bcc: [], subject: s.subject, body: s.body, replyToReceiptId: null, markThreadDone: false };
-    await d.sender.sendMail(user, request, [], at(now, s.daysAgo));
+    const request: MailSendRequest = { clientToken: s.token, mailboxId: s.mailboxId, to: s.to, cc: [], bcc: [], subject: s.subject, body: s.body, replyToReceiptId: null, markThreadDone: false, privateSend: s.privately ? { memo: s.privately.memo } : null };
+    await d.sender.sendMail(user, request, s.privately?.files ?? [], at(now, s.daysAgo));
   }
   const author = people.lookup(SEED_APPROVAL.userId);
   if (author && !requestBySubmitToken(d.store, SEED_APPROVAL.token)) {
@@ -209,7 +223,7 @@ export async function openDemoMailSend(dir: string, people: People, now: string)
     }
     const addresses = new CommitteeAddresses(config.mailboxes, config.domainAliases);
     const service = new MailboxService(store, addresses, people, config.send.mailboxIds, () => new Date().toISOString());
-    const sender = new MailSender(store, addresses, config, MOCK_TRANSPORT, service);
+    const sender = new MailSender(store, addresses, config, MOCK_TRANSPORT, service, MOCK_TRANSPORT);
     // 承認の知らせ（Discord・プッシュ）は送らない。件数は画面に出る。
     const approvals = new MailApprovals(store, addresses, people, service, sender, null);
     const parts = { store, drafts, signatures, addresses, service, sender, approvals, sendConfig: config.send, organization: DEMO_FROM_NAME };
