@@ -37,9 +37,12 @@ describe('the proposals of a member', () => {
     expect(later.settle('100', second.id, 'done')).toBe(false);
     expect(later.states('100').map((p) => p.state)).toEqual(['expired', 'done']);
     at += 60_000;
-    for (let i = 0; i < PROPOSALS_MAX; i++) later.add('100', notice(`件 ${i}`), 'A');
+    later.add('100', notice('三つ目'), 'A');
     expect(readFileSync(file, 'utf8')).not.toContain('二つ目');
-    expect(() => later.add('100', notice('あふれる'), 'A')).toThrow('たまっています');
+    // The limit is counted in memory: a file written (and flushed) for each would take seconds.
+    const full = McpProposals.memory({ now });
+    for (let i = 0; i < PROPOSALS_MAX; i++) full.add('100', notice(`件 ${i}`), 'A');
+    expect(() => full.add('100', notice('あふれる'), 'A')).toThrow('たまっています');
     writeFileSync(file, '{"version":1,"proposals":[{"id":"x"}]}');
     const broken = new McpProposals(file, { now });
     expect(broken.unreadable).not.toBeNull();

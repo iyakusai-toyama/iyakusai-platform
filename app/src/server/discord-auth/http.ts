@@ -43,7 +43,7 @@ export const INTERNAL_TICKET_HEADER = 'x-smm-internal-ticket';
 
 /** A route an in-process write as a member may reach: the method and the route's pattern, as Fastify matched it. */
 export interface InternalWriteRoute {
-  method: 'POST' | 'PUT';
+  method: 'POST' | 'PUT' | 'PATCH';
   route: string;
 }
 
