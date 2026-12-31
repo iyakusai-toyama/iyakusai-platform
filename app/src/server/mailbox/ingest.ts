@@ -5,6 +5,7 @@ import type { CommitteeAddresses } from './addresses.js';
 import type { MailboxConfig, MailboxDefinition } from './config.js';
 import { answerReplyWaits } from './due.js';
 import { MAX_RAW_BYTES, MailParseError, parseRawMail, type ParsedMail } from './parse.js';
+import { privateSendOf, withoutTheMail } from './private-send.js';
 import type { MailboxStore, MailSource } from './store.js';
 
 // The only way mail enters the mailbox: the collector (Google Apps Script on the committee's own
@@ -139,6 +140,11 @@ export function attachMailIngest(app: FastifyInstance, rt: IngestRuntime): void 
       // A login code mail this app sent (2026-11-30): the account's own copy is never stored, so no member reads the
       // code in the sent box. Only from a mailbox's own address, so other mail cannot hide itself with the mark.
       if (parsed.loginCode && rt.addresses.ofAddress(parsed.from.address)) return { status: 'skipped', mailboxes: [] };
+      // A mail this app sent in 個人情報送信モード (2026-12-31): a copy that came back (a committee address among its
+      // recipients) is not stored either. The 送信箱 has the record that it was sent. As above, only from a mailbox's own
+      // address: its Message-ID is known to the people who got the mail.
+      if (parsed.messageId && rt.addresses.ofAddress(parsed.from.address) && privateSendOf(rt.store, parsed.messageId)) return { status: 'skipped', mailboxes: [] };
+      parsed = withoutTheMail(rt.store, body, parsed) ?? parsed;
       const mailboxes = routeMailboxes(rt.addresses, rt.config, source, parsed);
       if (mailboxes.length === 0) return { status: 'skipped', mailboxes: [] };
       const nowIso = new Date(now()).toISOString();

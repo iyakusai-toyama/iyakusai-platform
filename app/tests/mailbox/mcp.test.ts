@@ -166,10 +166,11 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; office?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
   const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND, ...options.mailbox }, key, 'abcdabcdabcdabcd');
+  if (options.mailPrivate) base.mailPrivate = { host: 'relay.example.invalid', port: 465, security: 'tls' };
   // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
   const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
   office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
@@ -210,7 +211,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: proxies },
     // proxied: the branch of production (the public origin, the proxy's socket, the canonical Host).
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: options.proxied ? world.origin : null, publicHost: options.proxied ? world.host : null, trustedProxies: proxies },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, lineFetch, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, privateTransport: recording, lineFetch, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(office ? { bulletin: office.board, decisions: office.decisions, calendar: { store: office.calendar, icalEnabled: false } } : {}),
     ...(options.mcp === false ? {} : { mcp: runtime }),
@@ -1836,8 +1837,8 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
   }
 
   /** The member of the connection reviews 協賛, where another member's mail waits for an approval. */
-  async function reviewing() {
-    await build({ mcp: { scopes: SCOPES } });
+  async function reviewing(options: { mailPrivate?: boolean } = {}) {
+    await build({ mcp: { scopes: SCOPES }, ...options });
     const { session, memberId } = await people();
     await register(ctx, OTHER, '21110003');
     const chair = await login('21110001');
@@ -1991,6 +1992,34 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
     expect(after.message).toMatchObject({ to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶' });
     // The same text again changes nothing.
     expect(jsonOf(await revise({ expectedVersion: after.version, body: after.message.body }))).toMatchObject({ changed: false, version: after.version });
+  });
+
+  it('keeps the text and the files\' names of a mail in 個人情報送信モード from the assistant, and lets it change nothing of it', async () => {
+    const { session, author } = await reviewing({ mailPrivate: true });
+    const id = await ask(author, { body: 'SYNTHETIC-PRIVATE-BODY', privateSend: { memo: '搬入の車の予約' } });
+    const client = await mcpClient((await connect(session, REVISE)).access_token);
+    const answers: string[] = [];
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({ name, arguments: args });
+      answers.push(JSON.stringify(answer));
+      return answer;
+    };
+
+    expect(jsonOf(await tool('mail_list_approvals', {})).toReview).toMatchObject([{ approvalId: id, subject: '新年のご挨拶', personalInformationMode: true }]);
+    const read = jsonOf(await tool('mail_get_approval', { approvalId: id }));
+    expect(read).toMatchObject({ approvalId: id, version: 1, personalInformationMode: true, bodyWithheld: expect.stringContaining('個人情報送信モード'), attachmentCount: 1, memo: '搬入の車の予約', to: [`取引先 ご担当者様 <${OUTSIDE}>`] });
+    expect(read).not.toHaveProperty('body');
+    expect(read).not.toHaveProperty('attachments');
+    expect((await tool('mail_revise_approval', { approvalId: id, expectedVersion: 1, body: '直した本文です。' })).isError).toBe(true);
+
+    // A reviewer changes the text on the screen: the assistant hears that it was changed, not what it said before.
+    const current = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
+    expect(current).toMatchObject({ version: 1, message: { body: 'SYNTHETIC-PRIVATE-BODY' }, attachments: [{ filename: 'a.pdf' }] });
+    const { to, cc, bcc, subject } = current.message;
+    const edited = await app.inject({ method: 'PATCH', url: `/api/mail/approvals/${id}`, headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': 'application/json', cookie: session }, payload: JSON.stringify({ expectedVersion: 1, to, cc, bcc, subject, body: 'SYNTHETIC-PRIVATE-BODY 2', replyTo: null, replyDue: null }) });
+    expect(edited.statusCode).toBe(200);
+    expect(jsonOf(await tool('mail_get_approval', { approvalId: id })).changedByReviewer).toEqual([{ field: '本文' }]);
+    expect(answers.join('\n')).not.toMatch(/SYNTHETIC-PRIVATE-BODY|a\.pdf/);
   });
 
   it('refuses the change where the screen does: the member\'s own mail, a mailbox they do not review, a grant taken back', async () => {

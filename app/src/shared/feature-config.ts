@@ -8,7 +8,7 @@ import type { FeatureSettingsStatus } from './feature-settings.js';
 import type { WatchLevel } from './watch.js';
 
 /** In the order of the screen. */
-export const FEATURE_CONFIG_KEYS = ['line', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager', 'siteStats', 'mcp'] as const;
+export const FEATURE_CONFIG_KEYS = ['line', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager', 'siteStats', 'mcp', 'mailPrivate'] as const;
 export type FeatureConfigKey = (typeof FEATURE_CONFIG_KEYS)[number];
 
 /** The feature's name on the screen and its file (the same names as the server's *_CONFIG_FILE, checked by a test). */
@@ -26,6 +26,7 @@ export const FEATURE_CONFIG_INFO: Record<FeatureConfigKey, { label: string; file
   tagManager: { label: 'アクセス解析（Google タグ マネージャー）', file: 'tag-manager.json' },
   siteStats: { label: 'Webサイトの閲覧数（Google アナリティクス）', file: 'site-stats.json' },
   mcp: { label: 'AI の接続（MCP）', file: 'mcp.json' },
+  mailPrivate: { label: 'メールの個人情報送信モード', file: 'mail-private.json' },
 };
 
 /**

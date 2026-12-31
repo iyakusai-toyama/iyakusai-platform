@@ -11,6 +11,7 @@ import { BOOKS_SHEETS_FILE } from '../../src/server/books/sheets-config.js';
 import { listedKeys } from '../../src/server/config-names.js';
 import { LINE_CONFIG_FILE } from '../../src/server/line/oa-config.js';
 import { parseMailboxConfig } from '../../src/server/mailbox/config.js';
+import { MAIL_PRIVATE_CONFIG_FILE } from '../../src/server/mailbox/private-config.js';
 import { MINUTES_CONFIG_FILE } from '../../src/server/minutes/config.js';
 import { FeatureStatusBoard, safeConfigReason, type FeatureConfigResult } from '../../src/server/ops/feature-status.js';
 import { PUSH_CONFIG_FILE } from '../../src/server/push/config.js';
@@ -149,6 +150,7 @@ describe('the optional features’ files at the start', () => {
       tagManager: 'read',
       siteStats: 'off',
       mcp: 'off',
+      mailPrivate: 'off',
     });
     const reason = (key: string) => features.find((f) => f.key === key)!.reason!;
     expect(reason('line')).toMatch(/^receiver\.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。$/);
@@ -223,6 +225,7 @@ describe('the screen’s words and the line at the top', () => {
       TAG_MANAGER_CONFIG_FILE,
       SITE_STATS_CONFIG_FILE,
       MCP_CONFIG_FILE,
+      MAIL_PRIVATE_CONFIG_FILE,
     ]);
   });
 

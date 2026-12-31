@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABELS, type Address, type ReceiptView, type ThreadDetailResponse } from '../../shared/api';
 import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay } from './decisions/decisionLinks';
@@ -9,6 +9,7 @@ import { LoadStatus } from './LoadStatus';
 import { MailAttachments } from './MailAttachments';
 import { MailBody } from './MailBody';
 import { MailIcon, SenderAvatar } from './MailIcons';
+import { PrivateSentRow } from './MailPrivate';
 import type { ContactAddressMatch } from '../../shared/contacts';
 import type { ContactPrefill } from './contacts/ContactsView';
 import { useComposeDock } from './ComposeDock';
@@ -234,6 +235,18 @@ export function ThreadDetail({
   // Newest message last and open; the earlier ones fold to a line each.
   const receipts = data ? [...data.receipts].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)) : [];
   const latest = receipts[receipts.length - 1];
+  // Replies sent in 個人情報送信モード (2026-12-31) are no messages here: a line each at its place in time.
+  const privateReplies = data?.privateReplies ?? [];
+  const privateBetween = (from: string | null, to: string | null) => {
+    const some = privateReplies.filter((p) => (from === null || p.at >= from) && (to === null || p.at < to));
+    return some.length > 0 ? (
+      <ul className="rows-list threads thread-private" aria-label="個人情報送信モードの返信の記録">
+        {some.map((p) => (
+          <PrivateSentRow key={p.id} item={p} />
+        ))}
+      </ul>
+    ) : null;
+  };
 
   // Which senders are already contacts (one request per thread; a failure only hides the links).
   const senders = contacts && data ? [...new Set(data.receipts.map((r) => r.from.address.toLowerCase()).filter(isMailAddress))].slice(0, 50).join(',') : '';
@@ -306,15 +319,18 @@ export function ThreadDetail({
           {receipts.length > 1 && (
             <p className="hint thread-fold-hint">前の {receipts.length - 1} 通はたたんでいます。行を押すと開きます。</p>
           )}
-          {receipts.map((r) =>
-            r === latest ? (
-              <ReceiptCard key={r.receiptId} receipt={r} onChanged={onChanged} caseTasks={caseTasks} threadStatus={threadStatus} threadSubject={data.subject} onReply={replyTo(r)} onAskBot={askBot(r)} contact={contactOf(r)} />
-            ) : (
-              <FoldedReceipt key={r.receiptId} receipt={r}>
+          {receipts.map((r, i) => (
+            <Fragment key={r.receiptId}>
+              {r === latest ? (
                 <ReceiptCard receipt={r} onChanged={onChanged} caseTasks={caseTasks} threadStatus={threadStatus} threadSubject={data.subject} onReply={replyTo(r)} onAskBot={askBot(r)} contact={contactOf(r)} />
-              </FoldedReceipt>
-            ),
-          )}
+              ) : (
+                <FoldedReceipt receipt={r}>
+                  <ReceiptCard receipt={r} onChanged={onChanged} caseTasks={caseTasks} threadStatus={threadStatus} threadSubject={data.subject} onReply={replyTo(r)} onAskBot={askBot(r)} contact={contactOf(r)} />
+                </FoldedReceipt>
+              )}
+              {privateBetween(i === 0 ? null : r.receivedAt, receipts[i + 1]?.receivedAt ?? null)}
+            </Fragment>
+          ))}
           {notice && (
             <p className="status ok" role="status" data-testid="compose-sent">
               {notice}

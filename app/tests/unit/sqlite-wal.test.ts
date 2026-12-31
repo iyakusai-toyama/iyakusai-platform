@@ -152,7 +152,8 @@ describe('openWal', () => {
 });
 
 describe('every store that writes an SQLite file', () => {
-  // [name, open, busy_timeout, foreign_keys, secure_delete]: the values each store had before 2026-12-18, unchanged.
+  // [name, open, busy_timeout, foreign_keys, secure_delete]: the values each store had before 2026-12-18, unchanged, but
+  // for the two mail stores, which write over what they delete since 個人情報送信モード (2026-12-31).
   type Opened = { db: DatabaseSync; close(): void };
   const stores: [string, (root: string) => Opened, number, number, number][] = [
     ['assignments', (r) => new AssignmentsStore(r), 5000, 1, 0],
@@ -164,8 +165,8 @@ describe('every store that writes an SQLite file', () => {
     ['dayof', (r) => new DayOfStore(r), 5000, 1, 0],
     ['decisions', (r) => new DecisionsStore(r), 5000, 1, 0],
     ['line reads', (r) => new LineReadStore(r, '2026-12-18T00:00:00.000Z'), 5000, 1, 0],
-    ['mail drafts', (r) => new MailDraftStore(r), 5000, 1, 0],
-    ['mailbox', (r) => new MailboxStore(r), 5000, 1, 0],
+    ['mail drafts', (r) => new MailDraftStore(r), 5000, 1, 1],
+    ['mailbox', (r) => new MailboxStore(r), 5000, 1, 1],
     ['minutes', (r) => new MinutesStore(r), 5000, 1, 0],
     ['organizations', (r) => new OrganizationsStore(r), 5000, 1, 0],
     ['payments', (r) => new PaymentsStore(r), 5000, 1, 0],
