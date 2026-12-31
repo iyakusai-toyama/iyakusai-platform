@@ -78,7 +78,7 @@ export function registerConfirmTools({ server, run, read, proposals, discordUser
     'mail_prepare_decision',
     {
       title: '承認待ちのメールの承認・差し戻しを用意する',
-      description: `承認待ちのメール 1 件の承認（送信か、日時を決めた予約）か差し戻しを用意して、委員の画面の確認待ちに入れます。承認も送信も差し戻しもしません。その受信箱を校閲する委員の接続だけが使えます。${PRESS}`,
+      description: `承認待ちのメール 1 件の承認（送信か、日時を決めた予約）か差し戻しを用意して、委員の画面の確認待ちに入れます。承認も送信も差し戻しもしません。その受信箱を校閲する委員の接続だけが使えます。personalInformationMode の付いたメール（個人情報送信モード）は用意できません（画面で行います）。${PRESS}`,
       inputSchema: z.object({
         approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/).describe('mail_list_approvals の approvalId'),
         expectedVersion: z.number().int().min(1).describe('mail_get_approval で読んだときの version'),
@@ -93,6 +93,8 @@ export function registerConfirmTools({ server, run, read, proposals, discordUser
         const now = new Date(clock());
         const d = approvals.of.get(approvals.reader, args.approvalId, now);
         if (d.state !== 'pending' || !d.canReview) throw new DomainError('forbidden', 'このメールは承認待ちでないか、このアカウントでは承認・差し戻しができません。');
+        // Its text is kept from assistants (outgoing-tools.ts), so what it would decide on is nothing it has read.
+        if (d.message.privateSend) throw new DomainError('forbidden', '個人情報送信モードのメールは、AI の接続からは用意できません。委員がメールの画面で確かめて、承認・差し戻しをします。');
         if (d.version !== args.expectedVersion) throw new DomainError('conflict', 'このメールは、読んだあとに変わっています。mail_get_approval で読み直してください。');
         const comment = (args.comment ?? '').trim();
         const mail = { subject: d.subject, to: d.to };

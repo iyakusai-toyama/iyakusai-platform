@@ -65,10 +65,12 @@ describe('the demo sending (full data)', () => {
       expect(options).toMatchObject({ enabled: true, mock: true, fromName: '学園祭実行委員会（デモ）', bcc: 'record@shared-mail.example', approvalMailboxIds: [] });
       expect(options.from.map((f) => f.mailboxId)).toEqual(['mbx-support', 'mbx-sales', 'mbx-billing']);
 
-      // The seed: two sent mails, one draft, one request waiting for u-full.
+      // The seed: three sent mails (one in 個人情報送信モード, of which only the record is kept), one draft, one request waiting for u-full.
       const before = await sent(runtime);
-      expect(before.total).toBe(2);
-      expect(before.items.map((i) => i.subject)).toEqual(['請求書の受領のご連絡', '当日の入場のご案内']);
+      expect(before.total).toBe(3);
+      expect(before.items.map((i) => i.subject)).toEqual(['車両の予約に必要な書類の送付', '請求書の受領のご連絡', '当日の入場のご案内']);
+      expect(before.items[0]).toMatchObject({ state: 'sent', threadId: null, attachments: 1, privateSend: { to: ['reserve@rentacar.example'], cc: [], bcc: [] } });
+      expect(options.privateSend).toBeDefined();
       expect((await drafts(runtime)).map((d) => d.subject)).toEqual(['出展ブースの配置について']);
       expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
 
@@ -76,7 +78,7 @@ describe('the demo sending (full data)', () => {
       expect(result.status, result.body).toBe(200);
       expect(result.json()).toMatchObject({ status: 'sent' });
       const after = await sent(runtime);
-      expect(after.total).toBe(3);
+      expect(after.total).toBe(4);
       expect(after.items[0]).toMatchObject({ subject: 'デモの模擬送信', state: 'sent', via: 'app', senderName: '全権限デモ', mailbox: { id: 'mbx-support' } });
       // The synthetic inbox is not changed: the mail is not one of its threads.
       const threads = (await call(runtime, FULL_USER_ID, 'GET', '/api/threads?q=デモの模擬送信')).json<{ total: number }>();
@@ -125,7 +127,7 @@ describe('the demo sending (full data)', () => {
       expect(approved.status, approved.body).toBe(200);
       expect(approved.json<MailApprovalDetail>().state).toBe('sent');
       const box = await sent(runtime);
-      expect(box.total).toBe(3);
+      expect(box.total).toBe(4);
       expect(box.items[0]).toMatchObject({ subject: '承認を依頼するメール', senderName: '編集担当A' });
 
       // The seeded request is returned with a comment: its author sees it returned.
@@ -176,7 +178,7 @@ describe('the demo sending (full data)', () => {
     runtime = await start('full');
     try {
       expect(existsSync(join(dir, DEMO_MAIL_DIR, 'mail.sqlite3'))).toBe(true);
-      expect((await sent(runtime)).total).toBe(2);
+      expect((await sent(runtime)).total).toBe(3);
       expect(await drafts(runtime)).toHaveLength(1);
       expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
 
@@ -188,7 +190,7 @@ describe('the demo sending (full data)', () => {
 
       const reset = await call(runtime, FULL_USER_ID, 'POST', '/api/demo/reset');
       expect(reset.status, reset.body).toBe(200);
-      expect((await sent(runtime)).items.map((i) => i.subject)).toEqual(['請求書の受領のご連絡', '当日の入場のご案内']);
+      expect((await sent(runtime)).items.map((i) => i.subject)).toEqual(['車両の予約に必要な書類の送付', '請求書の受領のご連絡', '当日の入場のご案内']);
       expect((await drafts(runtime)).map((d) => d.subject)).toEqual(['出展ブースの配置について']);
       expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
       expect((await call(runtime, EDITOR_A, 'GET', '/api/mail/send/options')).json<MailSendOptions>().approvalMailboxIds).toEqual(['mbx-support', 'mbx-sales', 'mbx-billing']);

@@ -17,6 +17,7 @@ import { loadTagManagerConfig, type TagManagerConfig } from '../tag-manager/conf
 import { loadMcpConfig, type McpConfig } from '../mcp/config.js';
 import { safeConfigReason, type FeatureConfigResult } from '../ops/feature-status.js';
 import type { FeatureConfigKey } from '../../shared/feature-config.js';
+import { loadMailPrivateConfig, type MailPrivateConfig } from './private-config.js';
 import type { SmtpSettings } from './smtp.js';
 
 // The committee mailbox (SMM_MAIL_DIR + SMM_MAIL_CONFIG, Discord login only). The configuration is an
@@ -88,6 +89,8 @@ export interface MailboxConfig {
   siteStats?: SiteStatsConfig | null;
   /** Connections from AI assistants (mcp.json next to this file, 2026-12-18); absent or null when off. */
   mcp?: McpConfig | null;
+  /** 個人情報送信モード (mail-private.json next to this file, 2026-12-31); absent or null when it is off. */
+  mailPrivate?: MailPrivateConfig | null;
   /** How each optional feature's file was read (2026-12-11, 設定 › 期限と見張り); absent when not read from files (tests). */
   features?: FeatureConfigResult[];
 }
@@ -305,7 +308,12 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const tagManager = optional('tagManager', 'アクセス解析（Google タグ マネージャー）', () => loadTagManagerConfig(file));
   const siteStats = optional('siteStats', 'Webサイトの閲覧数（Google アナリティクス）', () => loadSiteStatsConfig(file));
   const mcp = optional('mcp', 'AI の接続（MCP）', () => loadMcpConfig(file));
-  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, siteStats, mcp, features };
+  const mailPrivate = optional('mailPrivate', 'メールの個人情報送信モード', () => {
+    const config = loadMailPrivateConfig(file);
+    if (config && !mailbox.send) throw new ConfigError('個人情報送信モードには、メールの設定の send（アプリからの送信）が必要です。');
+    return config;
+  });
+  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, siteStats, mcp, mailPrivate, features };
 }
 
 /**
