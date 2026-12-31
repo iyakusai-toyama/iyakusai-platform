@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { columnNames, guessColumns, guessHeader, parsePastedTable, TABLE_ROWS_MAX, tablePeople, tableWidth, type BatchSkipped, type ConnectView, type SheetReadResponse, type TablePerson, type TableRow } from '../../../shared/connect';
 import { CsvError } from '../../../shared/organizations';
 import { api, toFailure } from '../../api';
@@ -69,6 +69,7 @@ export function useSheetPick(sheetAccount: string | null) {
 
   async function readSheet(address: string, tab?: number) {
     if (busy) return;
+    if (tab === undefined) setLoaded(null);
     if (!address.trim()) {
       setError('スプレッドシートの URL を貼り付けてください。');
       return;
@@ -86,6 +87,7 @@ export function useSheetPick(sheetAccount: string | null) {
   }
 
   function readPasted(text: string) {
+    setLoaded(null);
     try {
       const rows = parsePastedTable(text);
       if (rows.length === 0) setError('表を貼り付けてください。スプレッドシートで範囲を選んでコピーすると、そのまま貼り付けられます。');
@@ -127,6 +129,13 @@ export function SheetPicker({
   const { how, url, pasted, loaded, header, columns, filter, off, shown, busy, error } = pick;
   const [copied, setCopied] = useState(false);
   const id = useId();
+  // What was read is under what was pressed, often below the edge of the compose window: it is brought into view.
+  const loadedLine = useRef<HTMLParagraphElement>(null);
+  const before = useRef(loaded);
+  useEffect(() => {
+    if (loaded && loaded !== before.current) loadedLine.current?.scrollIntoView({ block: 'start' });
+    before.current = loaded;
+  }, [loaded]);
 
   const width = useMemo(() => (loaded ? tableWidth(loaded.rows) : 0), [loaded]);
   const names = useMemo(() => (loaded ? columnNames(header === null ? null : (loaded.rows[header]?.cells ?? []), width) : []), [loaded, header, width]);
@@ -167,6 +176,18 @@ export function SheetPicker({
     </option>
   ));
   const at = (value: string) => (value === '' ? null : Number(value));
+  const tabPicker = loaded?.url && loaded.tabs.length > 1 && (
+    <div>
+      <label htmlFor={`${id}-tab`}>シート（タブ）</label>
+      <select id={`${id}-tab`} value={loaded.tabId ?? ''} onChange={(e) => void pick.readSheet(loaded.url!, Number(e.target.value))} disabled={locked} data-testid="sheet-tab">
+        {loaded.tabs.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.title}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 
   return (
     <details className="line-to-list label-pick sheet-pick" data-testid={testId} open={pick.open} onToggle={(e) => pick.setOpen((e.currentTarget as HTMLDetailsElement).open)}>
@@ -275,29 +296,21 @@ export function SheetPicker({
         </p>
       )}
       {!loaded && <p className="field-hint">一度に {n(TABLE_ROWS_MAX)} 行まで読み込めます。読み込んだだけでは送信されません。</p>}
+      {loaded && (
+        <p className="sheet-pick-loaded" role="status" ref={loadedLine} data-testid="sheet-loaded">
+          <strong>「{loaded.title}」を読み込みました</strong>
+          {loaded.url && (
+            <button type="button" className="quiet" onClick={() => void pick.readSheet(loaded.url!, loaded.tabId ?? undefined)} disabled={locked}>
+              再読み込み
+            </button>
+          )}
+        </p>
+      )}
+      {loaded?.rows.length === 0 && tabPicker && <div className="sheet-pick-columns">{tabPicker}</div>}
       {loaded && loaded.rows.length > 0 && table && (
         <>
-          <p className="sheet-pick-loaded" role="status" data-testid="sheet-loaded">
-            <strong>「{loaded.title}」を読み込みました</strong>
-            {loaded.url && (
-              <button type="button" className="quiet" onClick={() => void pick.readSheet(loaded.url!, loaded.tabId ?? undefined)} disabled={locked}>
-                もう一度読み込む
-              </button>
-            )}
-          </p>
           <div className="sheet-pick-columns">
-            {loaded.tabs.length > 1 && (
-              <div>
-                <label htmlFor={`${id}-tab`}>シート（タブ）</label>
-                <select id={`${id}-tab`} value={loaded.tabId ?? ''} onChange={(e) => void pick.readSheet(loaded.url!, Number(e.target.value))} disabled={locked} data-testid="sheet-tab">
-                  {loaded.tabs.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {tabPicker}
             <div>
               <label htmlFor={`${id}-header`}>見出しの行</label>
               <select
@@ -418,7 +431,7 @@ export function SheetPicker({
               )}
             </ul>
           )}
-          {renderUse(table)}
+          {!busy && !error && renderUse(table)}
         </>
       )}
     </details>
