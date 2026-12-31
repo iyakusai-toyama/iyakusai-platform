@@ -356,6 +356,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       books: d.books(),
       tasks: d.tasks,
       clock: d.clock,
+      origin: rt.origin,
       serverVersion: d.serverVersion ?? '1',
       record: (entry) => rt.calls.record({ at: now(), account: m.user.id, connection: m.connectionId, client: m.clientName, ...entry }),
     });
