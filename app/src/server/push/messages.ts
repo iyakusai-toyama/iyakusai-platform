@@ -22,6 +22,9 @@ const APPROVAL_TITLE: Record<ApprovalNotice['kind'], string> = {
   send_failed: '予約したメールを送信できませんでした',
   send_unknown: '予約したメールが送信できたか確認できません',
   batch_trouble: '差し込み送信に、確認が必要なことがあります',
+  connect_waiting: '連携からの依頼が、送信を待っています',
+  connect_trouble: '連携からの送信に、確認が必要なことがあります',
+  connect_stopped: '連携が停止しています',
 };
 
 /** … of a whole batch (差し込み送信, 2026-12-31). */
@@ -33,8 +36,8 @@ const BATCH_TITLE: Partial<Record<ApprovalNotice['kind'], string>> = {
 
 export function approvalPush(notice: ApprovalNotice): PushMessage {
   return {
-    title: (notice.batch && BATCH_TITLE[notice.kind]) ?? APPROVAL_TITLE[notice.kind],
-    body: notice.batch ? `${pushSubject(notice.subject, 60)}（${notice.batch.count} 通）` : pushSubject(notice.subject),
+    title: (notice.batch && !notice.batch.asked && BATCH_TITLE[notice.kind]) || APPROVAL_TITLE[notice.kind],
+    body: notice.batch && !notice.batch.asked ? `${pushSubject(notice.subject, 60)}（${notice.batch.count} 通）` : pushSubject(notice.subject),
     url: approvalPath(notice),
     tag: `approval-${notice.requestId}`,
   };

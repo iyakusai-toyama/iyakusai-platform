@@ -10,7 +10,7 @@ import { AUTO_ACTOR, AUTO_ACTOR_NAME, dueEntries, loadDue, messageDueView, NO_DU
 import type { MailboxDefinition } from './config.js';
 import { contentIdOf, eachLimited, imageSources, MAIL_IMAGE_MAX_BYTES, MAIL_IMAGES_TOTAL_BYTES, MAIL_REMOTE_IMAGES_MAX, remoteImageUrl, sniffMailImage, type RemoteImageFetch } from './images.js';
 import { SIGN_IN_MAIL_SUBJECT, SIGN_IN_MAIL_TEXT } from './restricted.js';
-import { GROUP_REWRITE, listSentMail, privateReplies, type SentQuery } from './sent.js';
+import { GROUP_REWRITE, listSentMail, privateReplies, type SendRowDeps, type SentQuery } from './sent.js';
 import { approvalRequired, approvalRequiredMailboxesOf, departmentReviewGrants, departmentReviewMailboxes, reviewedMailboxes, reviewGrants, reviewMailboxesOf, setApprovalRequired, setApprovalRequiredMany, setDepartmentReviewGrant, setReviewGrant } from './approval-store.js';
 import { normalizeForSearch, type AttachmentRow, type ListFilter, type MailboxStore, type MessageRow } from './store.js';
 
@@ -214,8 +214,8 @@ export class MailboxService {
   }
 
   /** 送信箱 (2026-11-23): mail the committee sent (sent.ts); `ownerOf` names the member of an own address (設定 › 署名). */
-  listSent(user: User, query: SentQuery, ownerOf: (address: string) => string | null): MailSentResponse {
-    return listSentMail({ store: this.store, addresses: this.addresses, nameOf: (id) => this.name(id), ownerOf, hidden: (u, row) => this.hidden(u, row), now: new Date(this.clock()) }, user, query);
+  listSent(user: User, query: SentQuery, ownerOf: (address: string) => string | null, integrationLabel?: SendRowDeps['integrationLabel']): MailSentResponse {
+    return listSentMail({ store: this.store, addresses: this.addresses, nameOf: (id) => this.name(id), ownerOf, hidden: (u, row) => this.hidden(u, row), now: new Date(this.clock()), integrationLabel }, user, query);
   }
 
   private triageView(row: MessageRow): TriageView {

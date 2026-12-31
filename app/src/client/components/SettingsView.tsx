@@ -26,6 +26,7 @@ import { RolloverPanel } from './rollover/RolloverPanel';
 import { SignaturePanel } from './SignaturePanel';
 import { AvailabilityPanel } from './availability/AvailabilityPanel';
 import { CardSettingsPanel } from './CardSettingsPanel';
+import { GasSettingsPanel } from './connect/GasSettingsPanel';
 import { AccountingAccessPanel } from './payments/AccountingAccessPanel';
 import { BankPanel } from './bank/BankPanel';
 import { Facts } from './books/common';
@@ -146,6 +147,8 @@ export function SettingsView({
     ...(committeeMail || demoMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
     // Free/busy (2026-11-20): listed once the server says the feature is on (availability.json), so it never flashes.
     { key: 'availability', group: 'self', label: 'スケジュールの共有', body: <AvailabilityPanel onAvailable={report('availability')} />, listedWhenKnown: true },
+    // 外部との連携 (2027-01-01): those who may send from a mailbox or the official LINE, on a server with connect.json (others are answered 403 or 404, or with nothing to connect).
+    ...(committeeMail || demoMail ? [{ key: 'connect', group: 'self', label: '外部との連携', body: <GasSettingsPanel onAvailable={report('connect')} />, listedWhenKnown: true } as Part] : []),
     ...(admin
       ? ([
           ...(discord ? [{ key: 'managers', group: 'grants', label: '権限設定者', body: <AccessManagersPanel onChanged={onChanged} onAvailable={report('managers')} /> } as Part] : []),

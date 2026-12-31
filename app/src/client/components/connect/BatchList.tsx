@@ -58,8 +58,12 @@ export function BatchRow({ item, selected, onSelect, showAuthor }: { item: Batch
         </span>
         <span className="row-meta">
           <span className="mailbox-badge">{item.from.name}</span>
-          {showAuthor && <span>書いた人：{item.authorName}</span>}
-          <span>{batchProgress(item)}</span>
+          {showAuthor && (
+            <span>
+              {item.asked ? '依頼した人' : '書いた人'}：{item.authorName}
+            </span>
+          )}
+          <span>{item.asked ? item.source : batchProgress(item)}</span>
         </span>
         {item.reason && (
           <span className="row-meta">

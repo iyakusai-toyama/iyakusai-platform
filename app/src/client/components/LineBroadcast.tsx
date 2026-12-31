@@ -10,6 +10,7 @@ import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { BotReview } from './BotReview';
 import { BatchRow, MoreBatches, useBatches } from './connect/BatchList';
+import { GasQueue } from './connect/GasQueue';
 import { n } from './connect/count';
 import { insertAt } from './connect/insertAt';
 import { intoView } from './connect/intoView';
@@ -335,6 +336,11 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
       </div>
       <LoadStatus loader={options} what="公式LINE の宛先" />
       {o?.mock && <p className="status info">模擬モードです。実際の LINE には送信されません。</p>}
+      {connect && (
+        <div hidden={!!preview || !!mergeCheck}>
+          <GasQueue kind="line" refresh={refresh} onChanged={onSent} accountId={accountId} recipients={o!.recipients} mock={o!.mock} level="h4" />
+        </div>
+      )}
       {!preview && !mergeCheck && openBatches.length > 0 && (
         <section className="approval-section" aria-labelledby="line-batches-title" data-testid="line-batches">
           <h4 className="section-label" id="line-batches-title">
