@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write', 'confirm:prepare'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write', 'confirm:prepare', 'admin:read'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -11,8 +11,8 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  * service, and an assistant writes in them, only where the file says so ("books:read", "books:write" written out in
  * `scopes`). Nor is mail on its way out ("mail:outgoing" to read it, "mail:revise" to change the text of what waits for
  * an approval, 2026-12-31): a connection made before them does not start reading or changing what others wrote.
- * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read") and 公式LINE ("line:read")
- * (2027-01-01).
+ * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read"), 公式LINE ("line:read") and
+ * 組織と設定 ("admin:read") (2027-01-01).
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
 
@@ -36,6 +36,7 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません）',
   'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません）',
   'confirm:prepare': '確認待ちを作る（掲示板への投稿と、承認待ちのメールの承認・差し戻しを用意する。あなたがホームの「AI からの確認待ち」で押すまで、何も起きません。メールには「送る前のメールを読む」も要ります）',
+  'admin:read': '組織と設定を読む（システムの更新・サーバーの状態・期限と見張り・機能の設定・部署と役職・権限の棚卸し・年度の引き継ぎ・Web サイトの閲覧数。変更や更新の実行はできません）',
 };
 
 /** Why this member cannot connect an assistant. */
