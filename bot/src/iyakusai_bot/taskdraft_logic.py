@@ -19,21 +19,14 @@ import re
 from datetime import date, datetime, timedelta
 
 from . import org
-from .screening_logic import department_lines, extract_json_object, parse_tags, scrub
-from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, JST, TITLE_MAX
+from .screening_logic import DEADLINE_DAYS, department_lines, extract_json_object, parse_tags, scrub
+from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, JST, TEXT_MAX, TITLE_MAX
 
-MAX_ITEMS = 10            # 1 回の下書きで出す子タスクの上限
-MAX_TAGS = 3              # 1 件あたりの部局(タスク候補と同じ)
-MAX_HELPERS = 2           # 1 件あたりの副担当の案
-MAX_ALTERNATIVES = 3      # 「ほかの候補」
-MAX_QUESTIONS = 5
+MAX_ALTERNATIVES = 3      # 「ほかの候補」(画面ではほかの委員も選べる)
 RULE_SPREAD = 2           # 規則で担当を選ぶとき、1 人にこの件数までにする(近い人がほかにいれば)
-FIELD_MAX = 600           # 目的・成果物・完了条件・不明点(タスクの上限 2000 より短く。読む人のため)
-REASON_MAX = 200
-NOTES_MAX = 600
 CONTEXT_MAX = 6000        # 資料の抜粋を AI に渡す上限
 
-_REF = re.compile(r"P([0-9]{1,3})")
+_REF = re.compile(r"P([0-9]{1,4})")
 _WEEKDAYS = "月火水木金土日"
 
 
@@ -115,7 +108,7 @@ def build_prompt(inp: dict, *, now: datetime, actor_id: str, actor_name: str, co
     people_text = "\n".join(people) or "（名簿を取れませんでした。assignee と helpers は null と [] にしてください）"
     tasks = []
     for t in inp.get("openTasks") or []:
-        who = refs.get(t.get("assigneeId") or "", "担当あり" if t.get("assigneeId") else "未割当")
+        who = refs.get(t.get("assigneeId") or "", "担当あり" if t.get("assigneeId") else "主担当なし")
         due = f"・期限 {_short_date(t.get('deadline'))}" if t.get("deadline") else ""
         tasks.append(f"- [{_labels(t.get('tags') or ()) or '部局なし'}] {t['title']}（{who}{due}）")
     tasks_text = "\n".join(tasks) or "（なし）"
@@ -150,20 +143,20 @@ def build_prompt(inp: dict, *, now: datetime, actor_id: str, actor_name: str, co
 {tasks_text}
 {context_block}
 【分け方】
-- 1 件は 1 人が責任を持って終えられる大きさ(数時間〜1 週間ほど)。title は「〇〇を△△する」の形で 120 文字以内、改行なし。
-- 2〜8 件を目安に、多くても {MAX_ITEMS} 件。概略が小さい仕事なら 1 件でよい。細かい手順はタスクに分けず、deliverable や completion_criteria に書く。
+- 1 件は 1 人が責任を持って終えられる大きさ(数時間〜1 週間ほど)。title は「〇〇を△△する」の形で短く、改行なし。
+- 2〜8 件を目安に。仕事が多ければ必要なだけ分けてよい(件数の上限は無い)。概略が小さい仕事なら 1 件でよい。細かい手順はタスクに分けず、deliverable や completion_criteria に書く。
 - 先にやる仕事から順に並べる。
 - deadline は概略と全体の期限から決められるときだけ YYYY-MM-DD(今日より前にしない)。決められなければ null。順番のある仕事は期限もその順にし、全体の期限があればそれまでに収める。
-- tags はその仕事の部局のキー 1〜{MAX_TAGS} 個(主な部局を先頭に)。課で決まるなら課、部全体なら部。部局のヒントがあればそれを優先する。
+- tags はその仕事の部局のキー(1 つ以上。主な部局を先頭に。関係の薄い部局は付けない)。課で決まるなら課、部全体なら部。部局のヒントがあればそれを優先する。
 - purpose(目的)・deliverable(成果物)・completion_criteria(完了条件)・open_questions(不明点)は分かる範囲で簡潔に。分からなければ空文字。
 - 2 件以上に分けたときは、全体をまとめる親タスク(プロジェクト)を parent に 1 件書く。1 件だけなら parent は null。
-- 概略に無い事実(日時・数量・相手先・金額)を作らない。決める必要があることは questions に短く書く(最大 {MAX_QUESTIONS} 個)。
+- 概略に無い事実(日時・数量・相手先・金額)を作らない。決める必要があることは questions に短く書く。
 
 【担当の決め方】
 - 概略で担当が名指しされていれば、その人(候補にいれば)。「自分」「私」は依頼した本人。
 - そうでなければ、その仕事の部局に所属する人を優先し、持ち(主担当＋副担当)が少ない人を選ぶ。期限超過を抱えている人は避ける。
 - 同じ人に偏らないようにする(候補が少ないときを除き、1 人に 3 件以上まとめない)。
-- helpers(副担当)は手が要る仕事だけ 0〜{MAX_HELPERS} 人。主担当と同じ人は入れない。
+- helpers(副担当)は手が要る仕事だけに、必要な人数を書く(ふつうは 0〜2 人)。概略で名指しされた人は全員入れる。主担当と同じ人は入れない。
 - reason に選んだ理由を 1 文で書く(例「企画課で、いまの持ちが 1 件と少ないため」)。
 - 合う人がいなければ assignee は null にして、reason にその旨を書く。
 
@@ -198,7 +191,7 @@ def _deadline(value, today: date) -> str | None:
     except ValueError:
         return None
     # 過去・遠すぎる日付は誤読とみなして使わない(タスク候補と同じ規則。今日は可)
-    if d < today or d > today + timedelta(days=365):
+    if d < today or d > today + timedelta(days=DEADLINE_DAYS):
         return None
     return value
 
@@ -220,7 +213,7 @@ class Picker:
 
     def pick(self, raw: dict, tags, *, helpers_allowed: bool) -> dict:
         person = _ref(raw.get("assignee"), self.by_ref)
-        reason = _clip(raw.get("reason"), REASON_MAX)
+        reason = _clip(raw.get("reason"), TEXT_MAX)
         by = "ai" if person is not None else None
         ranked = rank_people(self.roster, tags, self.assigned)
         related = [p for p, score in ranked if score > 0]
@@ -234,13 +227,11 @@ class Picker:
             self.assigned[person["id"]] = self.assigned.get(person["id"], 0) + 1
         helpers: list[dict] = []
         raw_helpers = raw.get("helpers") if isinstance(raw.get("helpers"), list) else []
-        if helpers_allowed and person is not None:
+        if helpers_allowed:
             for value in raw_helpers:
                 helper = _ref(value, self.by_ref)
-                if helper is not None and helper["id"] != person["id"] and helper not in helpers:
+                if helper is not None and helper is not person and helper not in helpers:
                     helpers.append(helper)
-                if len(helpers) >= MAX_HELPERS:
-                    break
         # ほかの候補は部局に近い人から。近い人が 1 人もいなければ、持ちの少ない人から
         pool = [p for p, score in ranked if score > 0] or [p for p, _ in ranked]
         others = [p for p in pool if (person is None or p["id"] != person["id"]) and p not in helpers]
@@ -264,15 +255,15 @@ def _item(raw: dict, picker: Picker, today: date, fallback_tags: tuple[str, ...]
     title = _clip(raw.get("title"), TITLE_MAX).replace("\n", " ")
     if not title:
         return None
-    tags = parse_tags(raw)[:MAX_TAGS] or fallback_tags
+    tags = parse_tags(raw) or fallback_tags
     out = {
         "title": title,
         "tags": list(tags),
         "deadline": _deadline(raw.get("deadline"), today),
-        "purpose": _clip(raw.get("purpose"), FIELD_MAX),
-        "deliverable": _clip(raw.get("deliverable"), FIELD_MAX),
-        "completionCriteria": _clip(raw.get("completion_criteria"), FIELD_MAX),
-        "openQuestions": _clip(raw.get("open_questions"), FIELD_MAX),
+        "purpose": _clip(raw.get("purpose"), TEXT_MAX),
+        "deliverable": _clip(raw.get("deliverable"), TEXT_MAX),
+        "completionCriteria": _clip(raw.get("completion_criteria"), TEXT_MAX),
+        "openQuestions": _clip(raw.get("open_questions"), TEXT_MAX),
     }
     out.update(picker.pick(raw, tags, helpers_allowed=helpers_allowed))
     return out
@@ -282,12 +273,12 @@ def parse_result(text: str, inp: dict, *, now: datetime) -> dict:
     """AI の出力を確かめて draft にする。子タスクが 1 件も作れなければ ValueError。"""
     data = extract_json_object(text, "items")
     today = now.astimezone(JST).date()
-    hint_tags = tuple(t for t in inp.get("tags") or () if t in DEPARTMENTS)[:MAX_TAGS]
+    hint_tags = tuple(t for t in inp.get("tags") or () if t in DEPARTMENTS)
     picker = Picker(list(inp.get("roster") or []))
     raw_parent = data.get("parent") if isinstance(data.get("parent"), dict) else None
-    parent_tags = (parse_tags(raw_parent)[:MAX_TAGS] if raw_parent else ()) or hint_tags
+    parent_tags = (parse_tags(raw_parent) if raw_parent else ()) or hint_tags
     items = []
-    for raw in data.get("items", [])[:MAX_ITEMS]:
+    for raw in data.get("items", []):
         item = _item(raw, picker, today, parent_tags or ("yakuin",), helpers_allowed=True)
         if item is not None:
             items.append(item)
@@ -300,14 +291,14 @@ def parse_result(text: str, inp: dict, *, now: datetime) -> dict:
             merged: list[str] = []
             for item in items:
                 merged += [t for t in item["tags"] if t not in merged]
-            raw_parent = dict(raw_parent, tags=merged[:MAX_TAGS])
+            raw_parent = dict(raw_parent, tags=merged)
         parent = _item(raw_parent, picker, today, tuple(items[0]["tags"]), helpers_allowed=False)
     raw_questions = data.get("questions") if isinstance(data.get("questions"), list) else []
-    questions = [q for q in (_clip(v, 200) for v in raw_questions) if q][:MAX_QUESTIONS]
+    questions = [q for q in (_clip(v, TEXT_MAX) for v in raw_questions) if q]
     return {
         "parent": parent,
         "items": items,
-        "notes": _clip(data.get("notes"), NOTES_MAX),
+        "notes": _clip(data.get("notes"), TEXT_MAX),
         "questions": questions,
         "parentTask": dict(inp["parent"]) if inp.get("parent") else None,
         "sources": [],

@@ -17,8 +17,8 @@ Pi の連携口(gateway)が受けたジョブを、poll_sec ごとに claim し�
 - history_dir があれば、ask / doc / image の履歴を history_export でドライブへ書き出す(HISTORY_MIN 分ごと)。
   依頼の処理とは別の周期で、書き出しの失敗・遅れは依頼に影響しない。
 
-並行数: ask/doc/taskdraft は 2 本まで(Knowledge の同時実行枠と CLI の上限はそのまま効く)。image は 1 本
-(1 枚に数十秒〜数分かかり、AI の枠と Pi のメモリを /ask と分け合うため)。remind/screening は軽いので、
+並行数: ask/doc/taskdraft は 2 本まで(Knowledge の同時実行枠と CLI の上限はそのまま効く)。image は [image] の
+max_concurrent 本(既定 2)。どちらも 1 人が何件でも頼めて、超えた分は受けた順に待つ。remind/screening は軽いので、
 受けたら順に即実行する(使えないときの image の即失敗も同じ列)。
 ログには依頼の中身(質問・名前・内容)を出さない。ジョブ番号と種類、例外の型名だけ。
 """
@@ -57,13 +57,14 @@ from .web_interaction import WebInteraction
 log = logging.getLogger("iyakusai.assistant")
 
 ASK_DOC_LANES = 2
-IMAGE_LANES = 1
 SNAPSHOT_SEC = 30
 MEMBER_INDEX_SEC = 600
 HISTORY_MIN = 10   # ドライブへの履歴の書き出しの周期(分)
 # OpenCode Go の残り枠を読んで連携口(アプリの Bot タブ)向けに写す周期(2026-11-21)。公式に載っていない窓口なので
 # 30 秒ごとの写しには載せず、遅い周期で読む。
 AI_STATUS_MIN = 5
+MENTION_BATCH = 80   # 1 通でメンションする人数(Discord は 1 通 2,000 字・知らせられるのは 100 人まで)
+DOC_PREVIEW_CHARS = 20_000   # アプリの画面に出す本文。続きはファイルにある
 USER_FAILURE = "⚠ 処理中に想定外のエラーが発生しました。少し待ってから、もう一度依頼してください。"
 DOC_TYPE_LABELS = {
     "request": ("依頼文(対外)", "依頼文(学外の企業・団体宛)"),
@@ -74,6 +75,7 @@ DOC_TYPE_LABELS = {
     "free": ("自由", "自由形式"),
 }
 TASKDRAFT_SEARCH_SEC = 60   # 資料を探すのに使ってよい時間(超えたら資料なしで下書きする)
+TASKDRAFT_SEARCH_CHARS = 6000
 TASKDRAFT_UNAVAILABLE = "タスクの下書き(AI)はいま使えません。少し待ってから、もう一度依頼してください。"
 IMAGE_DISABLED_MESSAGE = "画像の作成はいま使えません(Bot の設定で止めているか、準備ができていません)。"
 
@@ -298,7 +300,7 @@ class Assistant(commands.Cog):
             if job is None:
                 break
             self._spawn(job, None)
-        while image_on and self._lanes["image"] < IMAGE_LANES:
+        while image_on and self._lanes["image"] < self.bot.get_cog("Images").settings.max_concurrent:
             job = await asyncio.to_thread(self.store.claim_next, ("image",))
             if job is None:
                 break
@@ -494,8 +496,8 @@ class Assistant(commands.Cog):
         if not self.image_enabled or images is None:
             raise JobError("IMAGE_DISABLED", IMAGE_DISABLED_MESSAGE)
         if not images.has_quota(_actor_int(job)):
-            # #bottest に見出しだけ残さないよう、投稿の前に確かめる(数えるのは本体の中)
-            raise JobError("LIMIT", f"画像は 1 人 1 日 {images.settings.daily_limit_per_user} 枚までです。"
+            # 1 日の上限を設定したときだけ。#bottest に見出しだけ残さないよう、投稿の前に確かめる(数えるのは本体の中)
+            raise JobError("LIMIT", f"画像は 1 人 1 日 {images.settings.daily_limit_per_user} 枚までの設定です。"
                                     "明日また使ってください。")
         channel = self._share_channel()
         user = await self._actor(channel.guild, job)
@@ -503,7 +505,7 @@ class Assistant(commands.Cog):
         adapter = self._adapter(job, user, channel, header)
         inp = job.input
         aspect = app_commands.Choice(name=inp["aspect"], value=inp["aspect"])
-        # 本体は Discord の /image と同じ関数(1 日の上限・書き直し・無害化も同じ)
+        # 本体は Discord の /image と同じ関数(書き直し・無害化も同じ)
         await images.image.callback(images, adapter, inp["prompt"], aspect)
         pngs = [f for f in adapter.files if f.name.lower().endswith(".png")]
         if not pngs:
@@ -553,12 +555,15 @@ class Assistant(commands.Cog):
                 closed.append(member)
         posted = 0
         channel = self._notice_channel() if closed else None
-        if channel is not None:
-            mentions = " ".join(f"<@{member.id}>" for member in closed)
+        for start in range(0, len(closed) if channel is not None else 0, MENTION_BATCH):
+            part = closed[start:start + MENTION_BATCH]
+            mentions = " ".join(f"<@{member.id}>" for member in part)
+            whole = f"{mentions}\n{text}"
             try:
-                await channel.send(f"{mentions}\n{text}",
-                                   allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=closed))
-                posted = len(closed)
+                for piece in ([whole] if len(whole) <= 2000 else [mentions, text]):
+                    await channel.send(piece, allowed_mentions=discord.AllowedMentions(
+                        everyone=False, roles=False, users=part))
+                posted += len(part)
             except discord.HTTPException as error:
                 log.warning("アプリからの知らせの投稿に失敗: %s", type(error).__name__)
         if sent + posted == 0:
@@ -620,18 +625,11 @@ class Assistant(commands.Cog):
         if rem is None:
             raise JobError("NOT_FOUND", f"#{rem_id} は見つかりません。")
         channel = self._channel(int(rem.get("channel_id") or 0))
-        guild = getattr(channel, "guild", None) or getattr(self._share_or_none(), "guild", None)
-        member = await self._guild_member(guild, _actor_int(job))
-        is_admin = bool(member is not None and member.guild_permissions.manage_guild)
-        actor = _actor_int(job)
+        # 完了・削除は委員なら誰でもできる(タスクと同じ)。誰がしたかは、通知先への投稿と監査の記録に残す
         if job.op == "done":
-            if not L.may_complete(actor, is_admin, rem):
-                raise JobError("FORBIDDEN", "完了にできるのは登録者・催促対象か役員だけです。")
             await asyncio.to_thread(self.reminders.update, rem_id, done=True)
             message = f"✅ 完了にしました: `#{rem_id}` {rem['text']}"
         else:
-            if not L.may_delete(actor, is_admin, rem):
-                raise JobError("FORBIDDEN", "削除できるのは登録者か役員だけです。")
             await asyncio.to_thread(self.reminders.delete, rem_id)
             message = f"🗑️ 削除しました: `#{rem_id}` {rem['text']}"
         if channel is not None:
@@ -739,8 +737,8 @@ class Assistant(commands.Cog):
             return "", []
         from .knowledge_search import render_context   # Bot の中だけで使う(純ロジックの試験で読み込まない)
 
-        def search():
-            return list(kb.search(overview, 6, use_fields=False).excerpts)
+        def search():   # 探すのに使うのは概略の頭だけ(AI には全文を渡す)
+            return list(kb.search(overview[:TASKDRAFT_SEARCH_CHARS], 6, use_fields=False).excerpts)
 
         try:
             excerpts = await asyncio.wait_for(asyncio.to_thread(search), timeout=TASKDRAFT_SEARCH_SEC)
@@ -892,7 +890,6 @@ class Assistant(commands.Cog):
             "screeningRaciPick": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             # 差し戻しの RACI(2026-12-28): 差し戻しに名簿を添えられて、案の副担当を起票で入れられる
             "screeningRaciReturn": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
-            "maxActivePerUser": self.settings.max_active_per_user,
             "reminderChannels": [{"id": str(cid), "name": getattr(self._channel(cid), "name", "不明")}
                                  for cid in self.settings.reminder_channel_ids],
             # 実際に投稿する先の id(上書き時は [notify] の app_share。無ければ従来の共有先と同じ)。
@@ -952,11 +949,13 @@ def _document_body(fmt: str, data: bytes) -> str:
             text = "\n".join(p.text for p in document.paragraphs)
     except Exception:  # noqa: BLE001  本文が取れなくてもファイルは届く
         return ""
-    return text[:20000]
+    if len(text) <= DOC_PREVIEW_CHARS:
+        return text
+    return text[:DOC_PREVIEW_CHARS] + f"\n\n（ここまで {DOC_PREVIEW_CHARS:,} 字。続きは文書のファイルで見られます）"
 
 
 def _reminder_json(rem: dict, creator_name: str, target_name: str, channel) -> dict:
-    """契約 §3-3 の Reminder の形。依頼者(登録者)本人の画面向けなので、完了・削除はできる。"""
+    """契約 §3-3 の Reminder の形。"""
     return {
         "id": rem["id"], "text": rem["text"], "due": rem["due"], "repeat": rem.get("repeat", "none"),
         "creator": {"id": f"discord-{rem['creator_id']}", "name": creator_name},

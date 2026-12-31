@@ -207,7 +207,7 @@ class OneShotPromptTests(unittest.TestCase):
         prompt = P.build_prompt("q", "ctx", now=TODAY)
         self.assertIn("現行(2026年度)の体制・方針・担当の根拠にしない", prompt)
         self.assertNotIn("{現行年度}", prompt)
-        old = org.fill(P.SYSTEM_INSTRUCTIONS).replace("{現行年度}", "2026")
+        old = org.fill(P.SYSTEM_INSTRUCTIONS).replace("{現行年度}", "2026").replace("{長さ}", P._LENGTH_DISCORD)
         self.assertTrue(prompt.startswith(old + "\n"))
 
     def test_switches_on_april_1(self):

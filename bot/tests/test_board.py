@@ -27,7 +27,8 @@ except ModuleNotFoundError:  # discord.py 未導入
 
 NOW = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)
 SEARCH = {"id": 1, "cursor": {}, "known": [], "departments": ["総務部", "会計課"]}
-LIMITS = {"items": 12, "title": 80, "body": 1500, "reason": 120}
+OLD_LIMITS = {"items": 12, "title": 80, "body": 1500, "reason": 120}   # 1 つ前の版のアプリが送ってくる形
+LIMITS = {"items": 1000, "title": 80, "body": 4000, "reason": 120, "sources": 100, "excerpt": 4000, "note": 4000}
 CHANNEL = "123456789012345678"
 DRAFT = {"title": "総会は1月14日です", "body": "総会は1月14日です。", "important": False, "departments": [], "endsOn": "2027-01-14", "reason": "全員に関わる",
          "sources": [{"kind": "discord", "label": "#全体連絡", "author": "合成の委員", "at": (NOW - timedelta(days=2)).isoformat(),
@@ -102,12 +103,19 @@ class BoardTests(unittest.TestCase):
     def test_a_later_round_replaces_what_an_earlier_round_found(self):
         def item(title, replaces=None):
             return {"title": title, "replaces": replaces}
-        items, known = B.add_found([], [], [item("一", "bc_1"), item("二")], 5)
-        items, known = B.add_found(items, known, [item("一の続き", known[0]["id"]), item("重ねて", known[0]["id"]), item("三")], 5)
+        items, known = B.add_found([], [], [item("一", "bc_1"), item("二")])
+        items, known = B.add_found(items, known, [item("一の続き", known[0]["id"]), item("重ねて", known[0]["id"]), item("三")])
         self.assertEqual([(x["title"], x["replaces"]) for x in items], [("二", None), ("一の続き", "bc_1"), ("三", None)])
         self.assertEqual([k["title"] for k in known], ["二", "一の続き", "三"])
         self.assertNotIn("_id", B.answer({"id": 1, "cursor": {}}, "done", items=items)["items"][0])
-        self.assertEqual(len(B.add_found(items, known, [item("四"), item("五"), item("六")], 5)[0]), 5)
+        self.assertEqual(len(B.add_found(items, known, [item(f"続き{n}") for n in range(40)])[0]), 43)
+
+    def test_what_came_in_the_same_moment_is_not_divided_between_searches(self):
+        base = {"from": "窓口 <a@example.com>", "date": (NOW - timedelta(days=1)).isoformat(), "attachments": [], "body": "い" * 200}
+        _write(self.root / "mail_2026-12.jsonl", [{**base, "id": f"m{n}", "subject": f"件名{n}"} for n in range(4)])
+        with mock.patch.multiple(B, ROUND_CHARS=300, MAX_ROUNDS=1):
+            batches, left = B.rounds(B.read_mail(self.root, {}, NOW))
+        self.assertEqual(([len(b) for b in batches], left), ([4], 0))
 
     def test_the_cursor_moves_to_the_newest_read(self):
         self.items()
@@ -178,6 +186,9 @@ class ReviseTests(unittest.TestCase):
     def test_may_divide_a_draft_or_leave_it(self):
         items, _ = self.revision({"items": [{"title": "一つ目"}, {"title": "二つ目", "reason": "別の用件"}, {"body": "件名なし"}], "note": "分けました。"})
         self.assertEqual([(x["title"], x["body"], x["reason"]) for x in items], [("一つ目", DRAFT["body"], "全員に関わる"), ("二つ目", "", "別の用件")])
+        with mock.patch.dict(LIMITS, items=1):
+            items, note = self.revision({"items": [{"title": "一つ目"}, {"title": "二つ目"}], "note": "分けました。"})
+        self.assertEqual((len(items), note), (1, "分けた下書きのうち、入りきらない 1 件は入れていません。分けました。"))
         self.assertEqual(self.revision({"items": [], "note": "記録に見つかりませんでした。"}), ([], "記録に見つかりませんでした。"))
         for bad in ({"note": "x"}, {"items": ["x"]}):
             with self.assertRaises(ValueError):
@@ -201,6 +212,9 @@ class ExchangeTests(unittest.TestCase):
     def test_reads_the_search_and_refuses_other_shapes(self):
         good = {"version": 1, "taken": None, "search": SEARCH, "limits": LIMITS}
         self.assertEqual(self.exchange(good), {"revise": None, "search": SEARCH, "limits": LIMITS, "taken": None})
+        # 前の版のアプリは、元の記録の数・抜粋・説明の長さを送ってこない。受け取れる大きさのまま渡す
+        self.assertEqual(self.exchange({**good, "limits": OLD_LIMITS})["limits"],
+                         {**OLD_LIMITS, "sources": 4, "excerpt": 600, "note": 400})
         self.assertEqual(self.exchange({**good, "search": None, "revise": REVISE})["revise"], REVISE)
         self.assertIsNone(self.exchange(None))
         self.assertIsNone(self.exchange({**good, "search": None})["search"])
@@ -224,7 +238,7 @@ class CogTests(unittest.TestCase):
         ts = (self.now - timedelta(hours=hours)).isoformat()
         _write(self.root / "discord" / "raw" / f"合成__{cid}.jsonl", [{"id": "5", "ts": ts, "author": "合成の委員", "author_id": "1", "content": text}])
 
-    def run_once(self, results, *, search=SEARCH, revise=None, ai=True):
+    def run_once(self, results, *, search=SEARCH, revise=None, ai=True, limits=LIMITS):
         """results: AI の答え(文字列か例外)を呼ばれた順に。"""
         self.answers, self.prompts, self.records = [], [], []
         queue = list(results)
@@ -235,7 +249,7 @@ class CogTests(unittest.TestCase):
                 raise search
             if search == "old":
                 return None
-            return {"revise": revise if answer is None else None, "search": search if answer is None else None, "limits": LIMITS,
+            return {"revise": revise if answer is None else None, "search": search if answer is None else None, "limits": limits,
                     "taken": None if answer is None else {"ok": True, "problem": None}}
 
         async def complete(prompt, model):
@@ -292,6 +306,31 @@ class CogTests(unittest.TestCase):
             outcome, _ = self.run_once(results, revise=REVISE, ai=ai)
             self.assertEqual((outcome, self.answers[1]["outcome"], self.answers[1]["items"]), ("revised", "failed", []))
             self.assertIn(words, self.answers[1]["reason"])
+
+    def test_what_the_app_cannot_take_at_once_is_left_for_the_next_search(self):
+        self.post("一つ目", CHANNEL, 2)
+        self.post("二つ目", "223456789012345678", 1)
+        answers = [json.dumps({"items": [{"title": f"{name}の{n}", "refs": ["D1"]} for n in range(8)]}, ensure_ascii=False)
+                   for name in ("一つ目", "二つ目")]
+        with mock.patch.object(B, "ROUND_CHARS", 10):
+            outcome, _ = self.run_once(answers, limits={**LIMITS, "items": 12})
+        self.assertEqual((outcome, self.answers[1]["messages"], self.answers[1]["backlog"]), ("done", 1, 1))
+        self.assertEqual(len(self.answers[1]["items"]), 8)
+        self.assertEqual(list(self.answers[1]["cursor"]), [CHANNEL])
+        with mock.patch.object(B, "ROUND_CHARS", 10):
+            self.run_once(answers)
+        self.assertEqual((len(self.answers[1]["items"]), self.answers[1]["backlog"]), (16, 0))
+
+    def test_a_first_round_too_big_for_the_app_hands_in_what_fits_and_is_read_again(self):
+        self.post("用件がたくさん")
+        answer = json.dumps({"items": [{"title": f"用件{n}", "refs": ["D1"]} for n in range(15)]}, ensure_ascii=False)
+        outcome, _ = self.run_once([answer], limits={**LIMITS, "items": 12})
+        got = self.answers[1]
+        self.assertEqual((outcome, len(got["items"]), got["messages"], got["backlog"], got["cursor"]), ("done", 12, 0, 1, {}))
+        known = [{"id": f"bc_{n}", "title": x["title"], "state": "候補"} for n, x in enumerate(got["items"])]
+        self.run_once([answer], search={**SEARCH, "known": known}, limits={**LIMITS, "items": 12})
+        got = self.answers[1]
+        self.assertEqual(([x["title"] for x in got["items"]], got["backlog"], list(got["cursor"])), (["用件12", "用件13", "用件14"], 0, [CHANNEL]))
 
     def test_keeps_the_rounds_before_a_failure(self):
         self.post("一つ目", CHANNEL, 2)

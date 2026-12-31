@@ -166,7 +166,9 @@ def _task_line(view: TaskView, *, with_person: bool) -> str:
     t = view.task
     overdue = "・期限超過" if view.overdue else ""
     if with_person:
-        where = f"担当: {_person(t.assignee_id)}・期限: {_due(view)}{overdue}"
+        who = _person(t.assignee_id) if t.assignee_id is not None or not t.helpers \
+            else "主担当なし（副 " + "、".join(_person(u) for u in t.helpers) + "）"
+        where = f"担当: {who}・期限: {_due(view)}{overdue}"
     else:
         where = f"部局: {_depts(t.tags)}・期限: {_due(view)}{overdue}"
     return f"・#{t.number} [{STATUS_LABELS[t.status]}] {md_inline(t.title)}（{where}）"
@@ -233,7 +235,7 @@ def build_weekly(views: Sequence[TaskView], now: datetime, *, candidate_limit: i
     today_s = today.isoformat()
     end_s = (today + timedelta(days=6)).isoformat()
     open_views = sorted((v for v in views if v.task.status != "done"), key=_order)
-    unassigned = [v for v in open_views if v.task.assignee_id is None]
+    unassigned = [v for v in open_views if v.task.is_unassigned]
     overdue_total = sum(1 for v in open_views if v.overdue)
 
     def due_soon(v: TaskView) -> bool:
@@ -267,7 +269,7 @@ def build_weekly(views: Sequence[TaskView], now: datetime, *, candidate_limit: i
         lines += [_task_line(v, with_person=False) for v in top]
         blocks.append(Outgoing("\n".join(lines), assign_numbers=tuple(v.task.number for v in top)))
     else:
-        blocks.append(Outgoing("🙋 **未割当**: 未完了で主担当の決まっていないタスクはありません。"))
+        blocks.append(Outgoing("🙋 **未割当**: 未完了で担当の決まっていないタスクはありません。"))
 
     if decisions is not None:
         recent = changed_within(decisions, now)

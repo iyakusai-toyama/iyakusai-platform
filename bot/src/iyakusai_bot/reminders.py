@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from datetime import datetime
 
@@ -12,6 +13,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from . import remind_logic as rl
+from .assistant_logic import REMIND_TEXT_MAX
 from .notify import routed_channel_id
 from . import access_check
 from .storage import ReminderStore
@@ -26,14 +28,7 @@ REPEAT_CHOICES = [
 ]
 
 
-def _is_owner_or_admin(itx: discord.Interaction, rem: dict) -> bool:
-    """登録者本人か役員(manage_guild)か。/remind done と /remind delete で共有する。
-
-    2026-08-12: done 側に権限チェックが無く、**誰でも他人の督促を完了扱いにして黙らせ
-    られた**(レビュー#13)。delete にだけあった判定をここに1本化して両方から呼ぶ。
-    """
-    is_admin = isinstance(itx.user, discord.Member) and itx.user.guild_permissions.manage_guild
-    return itx.user.id == rem.get("creator_id") or is_admin
+MESSAGE_LIMIT = 2000   # Discord の 1 通の上限
 
 
 def _fmt_item(r: dict) -> str:
@@ -71,7 +66,7 @@ class Reminders(commands.Cog):
         self,
         itx: discord.Interaction,
         期限: str,
-        内容: str,
+        内容: app_commands.Range[str, 1, REMIND_TEXT_MAX],
         対象: discord.Member | None = None,
         繰り返し: app_commands.Choice[str] | None = None,
     ):
@@ -107,11 +102,22 @@ class Reminders(commands.Cog):
         if not items:
             await itx.response.send_message("未完了のリマインドはありません。", ephemeral=True)
             return
-        lines = [_fmt_item(r) for r in items[:25]]
-        more = f"\n…ほか {len(items) - 25} 件" if len(items) > 25 else ""
-        await itx.response.send_message("\n".join(lines) + more, ephemeral=True)
+        lines = [_fmt_item(r) for r in items]
+        text = "\n".join(lines)
+        if len(text) <= MESSAGE_LIMIT:
+            await itx.response.send_message(text, ephemeral=True)
+            return
+        # 1 通に入らない: 入る件数だけ見せて、全件は添付にする
+        shown = 0
+        note = f"\n…全部で {len(items)} 件です。残りは添付ファイルにあります"
+        while sum(len(line) + 1 for line in lines[: shown + 1]) + len(note) <= MESSAGE_LIMIT:
+            shown += 1
+        await itx.response.send_message("\n".join(lines[:shown]) + note, ephemeral=True,
+                                        file=discord.File(io.BytesIO(text.encode("utf-8")), filename="reminders.txt"))
 
-    @remind.command(name="done", description="リマインドを完了にする(登録者・催促対象または役員)")
+    # 完了と削除は委員なら誰でもできる。誰がしたかは、チャンネルに出る応答(コマンドの実行者)と操作の記録に残る
+
+    @remind.command(name="done", description="リマインドを完了にする")
     @access_check.require("remind.done")
     @app_commands.describe(id="対象のリマインドID(/remind list で確認)")
     async def done(self, itx: discord.Interaction, id: int):
@@ -121,19 +127,10 @@ class Reminders(commands.Cog):
                 rec.fail("NOT_FOUND")
                 await itx.response.send_message(f"⚠️ #{id} は見つかりません。", ephemeral=True)
                 return
-            # 催促された本人(target_id)も完了にできる。超過催促の本文(_notify の "overdue")が
-            # **催促対象に向けて**「完了したら `/remind done id:N`」と案内しているので、ここを
-            # 登録者・役員だけに絞ると Bot 自身の案内どおりに操作した委員が弾かれる(2026-08-12)。
-            # target_id は .get で読む(古いレコードに欠けていても落とさないため)。
-            if not (_is_owner_or_admin(itx, rem) or itx.user.id == rem.get("target_id")):
-                rec.fail("FORBIDDEN")
-                await itx.response.send_message(
-                    "⚠️ 完了にできるのは登録者・催促対象か役員だけです。", ephemeral=True)
-                return
             self.store.update(id, done=True)
             await itx.response.send_message(f"✅ 完了にしました: `#{id}` {rem['text']}")
 
-    @remind.command(name="delete", description="リマインドを削除する(登録者または役員)")
+    @remind.command(name="delete", description="リマインドを削除する")
     @access_check.require("remind.delete")
     @app_commands.describe(id="対象のリマインドID")
     async def delete(self, itx: discord.Interaction, id: int):
@@ -142,11 +139,6 @@ class Reminders(commands.Cog):
             if not rem:
                 rec.fail("NOT_FOUND")
                 await itx.response.send_message(f"⚠️ #{id} は見つかりません。", ephemeral=True)
-                return
-            # delete は done と違い催促対象を含めない(記録ごと消える操作なので狭いまま)。
-            if not _is_owner_or_admin(itx, rem):
-                rec.fail("FORBIDDEN")
-                await itx.response.send_message("⚠️ 削除できるのは登録者か役員だけです。", ephemeral=True)
                 return
             self.store.delete(id)
             await itx.response.send_message(f"🗑️ 削除しました: `#{id}` {rem['text']}")

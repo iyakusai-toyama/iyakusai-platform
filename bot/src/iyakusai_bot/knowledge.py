@@ -42,6 +42,7 @@ from .mirror import _transform_doc_text
 from .neta import load_lines
 from .persona import ondo_wants_neta, resolve_ondo
 from .progress import ProgressReporter
+from .web_interaction import WebInteraction
 
 log = logging.getLogger("iyakusai.knowledge")
 
@@ -315,6 +316,21 @@ async def safe_send(itx, content=None, **kw):
         log.exception("Discord への送信で想定外の例外")
 
 
+_TITLE_CHARS = 300   # 回答の見出しに出す質問の長さ
+
+
+def _question_title(question: str) -> str:
+    """回答の先頭に出す質問。長い質問は頭だけにする(質問の全文が、回答より先に何通も並ばないように)。"""
+    if len(question) <= _TITLE_CHARS:
+        return f"**Q: {question}**"
+    return f"**Q: {question[:_TITLE_CHARS].rstrip()}…**(質問は全部で {len(question):,} 字)"
+
+
+def _asked_from_app(itx) -> bool:
+    """統合アプリの Bot タブからの質問か(回答の長さの目安を付けない)。"""
+    return isinstance(itx, WebInteraction)
+
+
 def _chunks(text: str, size: int = 1900):
     """Discord の2000字制限に収まるよう分割。なるべく改行で切る(コードブロック・
     見出し・表の途中で機械分割されると読みにくいため)。改行が無い長文は size で分割。"""
@@ -483,7 +499,7 @@ class Knowledge(commands.Cog):
         # **注意書きは回答の先頭に置く**。フッターに置くと長い回答では2通目に押し出され、
         # 1通目だけ読んだ人には劣化が見えない=権威ある回答に見えてしまう(2026-08-01 検証)。
         notes = "\n".join(x for x in (notice, cond, cover) if x)
-        title = f"**Q: {質問}**" + (f"\n{notes}" if notes else "")
+        title = _question_title(質問) + (f"\n{notes}" if notes else "")
         if not result.excerpts and not (about_bot and self.provider is not None):
             await self._safe_send(
                 itx,
@@ -529,7 +545,7 @@ class Knowledge(commands.Cog):
                     # one-shot はここに result.fields がそのまま在るので直接見る。
                     subject_guard=(is_personal_scope(質問)
                                    and not result.fields.authors),
-                    timeout=ai_budget, effort=effort)
+                    timeout=ai_budget, effort=effort, short=not _asked_from_app(itx))
                 answer = res.text
                 # 後処理はすべて「失敗しても回答は送る」側に倒す(agent 経路と同じ)。
                 # 従来は usage_log.record の OSError が except AIError を素通りして
@@ -710,7 +726,7 @@ class Knowledge(commands.Cog):
                 質問, cfg.mirror_dir, model=model, persona_style=persona_style,
                 neta_lines=neta_lines, fields_note=fields_note, seed_note=seed_note,
                 subject_guard=subject_guard, inventory_guard=inventory_guard,
-                coverage_note=coverage_note, deadline=deadline, effort=effort,
+                coverage_note=coverage_note, deadline=deadline, effort=effort, short=not _asked_from_app(itx),
                 # 進捗の受け口。None(=[ai] progress=false)なら CLI は従来の json 出力。
                 on_progress=(reporter.feed if reporter is not None else None))
         except AIError as e:
@@ -733,7 +749,7 @@ class Knowledge(commands.Cog):
         log.info("/ask agent完了: model=%s effort=%s %.1f秒 by %s : %.40s",
                  model, _effort_label(res), time.time() - t0, itx.user, 質問)
         cond = f"-# 条件: {fields_note}(質問文から機械抽出)" if fields_note else ""
-        title = f"**Q: {質問}**" + (f"\n{cond}" if cond else "")
+        title = _question_title(質問) + (f"\n{cond}" if cond else "")
         footer = (f"{FOOTER}\n-# mode: agent(ミラー横断検索) / model: {res.model} / 深さ: {_effort_label(res)}"
                   f" / {res.tokens_note()} / {res.cost_note(self.usd_jpy)} / {elapsed_note(t0)}")
         await self._deliver(itx, 形式, 質問, title, footer,

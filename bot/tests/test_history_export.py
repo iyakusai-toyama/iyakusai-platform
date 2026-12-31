@@ -46,7 +46,7 @@ class HistoryExportTests(unittest.TestCase):
 
     def job(self, kind, input_obj, *, name="テスト委員", op=None):
         self.counter += 1
-        job, _ = self.store.enqueue(ACTOR, name, f"op-{self.counter}", kind, op, input_obj, max_active=50)
+        job, _ = self.store.enqueue(ACTOR, name, f"op-{self.counter}", kind, op, input_obj)
         return job
 
     def done(self, kind, input_obj, text="答えです。", *, files=(), name="テスト委員"):

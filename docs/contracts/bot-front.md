@@ -45,7 +45,6 @@ share_channel_id = 1000000000000000001        # アプリから出した ask・d
 reminder_channel_ids = [1000000000000000001, 1000000000000000002]   # アプリのリマインドの通知先の候補（先頭が既定）
 poll_sec = 2
 image_enabled = false
-max_active_per_user = 3                        # 受付中と実行中の ask・doc の上限（1 人あたり）
 post_to_discord = true                         # false: ask・doc・image を share_channel_id に投稿しない（2026-11-21）
 history_dir = "/home/<user>/iyakusai/<ドライブ>/_目録/Bot履歴"   # 省略可。ask・doc・image の履歴の書き出し先
 ```
@@ -53,6 +52,7 @@ history_dir = "/home/<user>/iyakusai/<ドライブ>/_目録/Bot履歴"   # 省�
 - `post_to_discord`：既定は `true`（今までどおり投稿する）。真偽値でない値は起動で止める。`false` でも `share_channel_id` は必須（依頼者のメンバー情報と権限を、このチャンネルで確かめるため。見えなければ今までどおり `UNAVAILABLE`）。`false` のとき、`/assistant/meta` の `shareChannel` は `null`（アプリは「#… にも投稿されます」を出さない）、ジョブの `discordUrl` も `null`。画像の SVG はどこにも残らない（PNG だけがジョブ表に残る）。
 - `history_dir`：Bot が 10 分ごとに、完了・失敗した ask・doc・image を `YYYY-MM.md`（人が読む）・`YYYY-MM.jsonl`（1 行 1 依頼）・`files/<ジョブ>/`（生成物の写し）に書き出す。新しく終わった依頼がある月だけを作り直す。taskdraft（本人だけが読む）・remind・screening・取り消しは入れない。依頼者は表示名だけ（Discord の ID は書かない）。親フォルダが無いか空のとき（ドライブのマウントが外れて、空のマウント先だけが残ったとき）は書かない。カーソルはジョブ表の隣（`<store_path>.history-export.json`）。手で流すときは `python -m iyakusai_bot.history_export --store … --files … --out … [--full]`。置き場は Bot の既定の検索範囲（ミラーの `PLAIN_GLOBS`・`MSG_GLOBS`、`DEFAULT_DIGEST_ROOTS`、意味検索の `DIGEST_ROOTS`）に入らないので、`[knowledge] digest_roots` に足さない限り、Bot が自分の過去の答えを資料として読むことはない（#bottest の収集分は今も読む）。裏を返すと、投稿しない設定にしたあとのアプリ発の質問と答えは、Bot の検索には載らない。前の回の書き出しが終わらないうち（ドライブが固まったとき）は、周期ごとに warning を 1 行残して飛ばす。
 
+- 1 人が同時に頼める件数に上限は無い（2026-12-31 まで `max_active_per_user` で 3 件。書いてあっても読み捨てる）。同時に動くのは ask・doc・taskdraft が 2 本、image が `[image] max_concurrent` 本で、残りは受けた順に待つ。
 - `[assistant] enabled = false` か節が無ければ、Cog を読み込まない（従来どおりの Bot）。連携口は 404 を返す。
 - タスク API の設定（JSON）に `assistant_enabled: true` を足すと、連携口が有効になる（無ければ 404）。
 - 統合アプリの側は `SMM_ASSISTANT_MODE=on`（タスク API の URL と鍵を共用する）。
@@ -112,10 +112,10 @@ interface JobResult {
 |---|---|
 | GET `/assistant/meta` | `{ features:{ask,doc,image,remind,screening:boolean}, models:[{id,label,ask:boolean,doc:boolean}], docTypes:[{id,label}], reminderChannels:[{id,name}], shareChannel:{id,name}\|null, isAdmin:boolean, bot:{alive:boolean, lastSeenAt:string\|null} }`。`bot.alive` は Cog の生存の記録（30 秒以内） |
 | GET `/assistant/summary` | ホーム用。`{ pendingCandidates:number, reminders:{overdue:number, today:number, upcoming7d:number} }`。`pendingCandidates` は承認待ち（posted）の候補の件数、`reminders` は自分が登録者か対象の未完了 |
-| POST `/assistant/jobs` | `{clientOperationId, kind:'ask'\|'doc'\|'image'\|'taskdraft', input}` → 202 `{job}`。同じ actor・同じ clientOperationId なら同じジョブを返す。上限を超えたら 429 `TOO_MANY_JOBS` |
+| POST `/assistant/jobs` | `{clientOperationId, kind:'ask'\|'doc'\|'image'\|'taskdraft', input}` → 202 `{job}`。同じ actor・同じ clientOperationId なら同じジョブを返す |
 | GET `/assistant/jobs/<id>` | `{job}`。ask・doc は委員なら誰でも読める（共有用のチャンネルに出ているため）。remind・screening・taskdraft は本人だけ |
 | GET `/assistant/jobs?kind=ask&mine=1&limit=20&before=<id>` | `{jobs:[Job], next:string\|null}`。新しい順。`mine` を省くと全員の ask・doc |
-| GET `/assistant/similar?q=<質問>` | `{jobs:[{job, score}]}`。完了した ask から、文字の 2-gram の類似度 0.35 以上の上位 5 件 |
+| GET `/assistant/similar?q=<質問>` | `q` は 1000 字まで（長い質問は、アプリが頭の 1000 字だけを渡す）。`{jobs:[{job, score}]}`。完了した ask から、文字の 2-gram の類似度 0.35 以上の上位 5 件 |
 | POST `/assistant/jobs/<id>/cancel` | 本人の `queued` だけ取り消せる。`{job}` |
 | GET `/assistant/files/<jobId>/<name>` | 生成物の本体（`Content-Type` と `Content-Disposition: attachment`）。最大 20 MB |
 | GET `/assistant/members` | `{members:[{id:"discord-<ID>", name}]}`。リマインドの対象を選ぶため（委員だけ） |
@@ -123,9 +123,9 @@ interface JobResult {
 | POST `/assistant/reminders` | `{clientOperationId, text, due, targetId?, repeat?, channelId?}` → ジョブを作り、最大 8 秒待つ。終われば 200 `{job}`（`job.result.reminder`）、終わらなければ 202 `{job}` |
 | POST `/assistant/reminders/<id>/done` | `{clientOperationId}`。同上 |
 | POST `/assistant/reminders/<id>/delete` | `{clientOperationId}`。同上 |
-| POST `/assistant/notices` | 個人あての知らせ（2026-11-11）。`{clientOperationId, targetIds:["discord-<ID>", …], text}` → Bot が `text` を各対象に DM で送る。対象は 1〜30 人で、委員でない人は外して残りに送る（全員が委員でなければ 400）。`text` は 1〜500 字（改行可）。ジョブは `remind` の `op:"notice"`（リマインドは作らない）。最大 8 秒待つ（同上）。Bot が知らせを扱えない版なら 400 `FEATURE_UNAVAILABLE` |
+| POST `/assistant/notices` | 個人あての知らせ（2026-11-11）。`{clientOperationId, targetIds:["discord-<ID>", …], text}` → Bot が `text` を各対象に DM で送る。対象は 1〜200 人（旧版は 30 人）で、委員でない人は外して残りに送る（全員が委員でなければ 400）。アプリは旧版にも届くよう 30 人ずつに分けて呼ぶ（`clientOperationId` は組ごとに別。2 組目からは後ろに `:2`・`:3` …が付く）。`text` は 1〜1900 字（旧版は 500 字、改行可）。ジョブは `remind` の `op:"notice"`（リマインドは作らない）。最大 8 秒待つ（同上）。Bot が知らせを扱えない版なら 400 `FEATURE_UNAVAILABLE` |
 | GET `/assistant/candidates?state=open\|recent` | `{candidates:[Candidate], screening:ScreeningStatus\|null}`。open は承認待ち（posted）と、自動で起票したもの（created・auto）のうち差し戻せるもの。2026-12-12 から、自動で起票したもののうちタスクがもう完了しているものは open に出さない（差し戻す・誤起票として閉じるを押してもタスクは変わらず、候補の記録だけが事実と違ってしまうため。タスクの状態を読めない・タスクが見つからないときは出す）。`/assistant/summary` の `pendingCandidates` は、このうち承認待ち（posted）だけの件数（2026-12-24。それまでは open の件数で、自動で起票したものがタスクの完了まで残り続けた）。recent は直近 7 日のすべての状態。`screening` は抽出の今の状態と前回の結果（2026-12-07・§11）。古い Bot・台帳のその部分を読めないときは null |
-| POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`done`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・1000 字まで）。最大 8 秒待つ（同上）。`done`（2026-12-12）は承認待ちの候補を「完了済み」として閉じる。台帳では `ng` と同じ閉じ方（posted → rejected・判定 ng）で、判定の記録の related に目印 `done` を付けるだけ（状態と判定の種類は増やさない）。判定記録.tsv と抽出の AI に渡す一覧では「完了済み」と出る。権限は `ng` と同じ種類。Discord のボタンには無い |
+| POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`done`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・10000 字まで。Discord の入力欄は 4000 字まで）。最大 8 秒待つ（同上）。`done`（2026-12-12）は承認待ちの候補を「完了済み」として閉じる。台帳では `ng` と同じ閉じ方（posted → rejected・判定 ng）で、判定の記録の related に目印 `done` を付けるだけ（状態と判定の種類は増やさない）。判定記録.tsv と抽出の AI に渡す一覧では「完了済み」と出る。権限は `ng` と同じ種類。Discord のボタンには無い |
 | POST `/assistant/screening/run` | タスク候補の抽出を手で始める（2026-12-07・§11）。`{clientOperationId, roster?}`（`roster` は RACI の案の名簿・2026-12-19・§12。`screeningRaci` の Bot だけ。ほかは 400）。ジョブは `screening` の `op:"run"`（input は `{}`。名簿を添えたときは `{roster}`）。最大 8 秒待つ（同上）。手で始められない Bot なら 400 `FEATURE_UNAVAILABLE` |
 | POST `/assistant/ai-model` | AI のモデルの切り替え（2026-11-21・§10）。`{clientOperationId, model}` → 200 `{change:{id, state:'done', model, previous}}`、Bot がまだなら 202 `{change:{id, state:'pending', model}}`。役員だけ |
 
@@ -135,7 +135,7 @@ interface Reminder {
   repeat: 'none' | 'daily' | 'weekly' | 'monthly';
   creator: { id: string; name: string }; target: { id: string; name: string };
   channel: { id: string; name: string } | null;
-  canComplete: boolean; canDelete: boolean;   // Discord と同じ規則：完了は登録者・対象・役員（manage_guild）、削除は登録者・役員
+  canComplete: boolean; canDelete: boolean;   // いつも true。完了・削除は委員なら誰でもできる（2026-12-31）。前の版のアプリが読むので残している
 }
 
 interface Candidate {
@@ -156,16 +156,16 @@ interface Candidate {
 
 ```ts
 // ask
-{ question: string /* 1..1000 */, model?: string, effort?: string, tone?: string /* ..100 */, format?: string | null }
+{ question: string /* 1..10000 */, model?: string, effort?: string, tone?: string /* ..1000 */, format?: string | null }
 // doc
-{ docType: string, content: string /* 1..2000 */, format: 'docx' | 'md' | 'txt', useSources: boolean, model?: string }
+{ docType: string, content: string /* 1..50000 */, format: 'docx' | 'md' | 'txt', useSources: boolean, model?: string }
 // image
-{ prompt: string /* 1..1000 */, aspect?: string }
+{ prompt: string /* 1..10000 */, aspect?: string }
 // remind（POST /assistant/reminders が作る）
-{ text: string /* 1..500 */, due: string /* Discord の /remind と同じ書き方か ISO */, targetId?: string, repeat?: string, channelId?: string }
+{ text: string /* 1..1500（Discord の 1 通に収まる大きさ） */, due: string /* Discord の /remind と同じ書き方か ISO */, targetId?: string, repeat?: string, channelId?: string }
 ```
 
-文字数・選択肢の外は 400 `VALIDATION`。前後の空白は削る。制御文字は、改行とタブ以外を削る。
+文字数・選択肢の外は 400 `VALIDATION`。前後の空白は削る。制御文字は、改行とタブ以外を削る。文字数は、普段は当たらない大きさにしてある（2026-12-31。それまでは質問・画像 1000 字、内容 2000 字、リマインド 500 字など）。要求の本文は 1 MB まで（前の版の連携口は 64 KB）。上限を上げただけなので、前の版のアプリの要求はそのまま受ける。新しいアプリが前の版の連携口に長い入力を送ると 400・413 になるので、Bot と連携口を先に出す。
 
 個人あての知らせ（`POST /assistant/notices`）の決まり：
 
@@ -224,7 +224,7 @@ interface Candidate {
 
 ## 8. 試験
 
-- Bot ホストの側：ジョブ表（受け付け・取り合い・やり直し・上限・冪等）、連携口（署名・委員の確認・各ルートの入力の検査・ファイル）、Cog（偽の Discord で ask・doc・remind・screening が Discord に投稿し、結果を書き戻す）。試験は `bot/tests/` と `bot/gateway/`。
+- Bot ホストの側：ジョブ表（受け付け・取り合い・やり直し・冪等）、連携口（署名・委員の確認・各ルートの入力の検査・ファイル）、Cog（偽の Discord で ask・doc・remind・screening が Discord に投稿し、結果を書き戻す）。試験は `bot/tests/` と `bot/gateway/`。
 - アプリの側：署名付きの呼び出し（合成の Bot ホスト）、入力の検査、権限、ファイルの中継、画面（Playwright：質問 → 進み具合 → 回答、リマインドの追加・完了、候補の承認、375px で横のスクロールがないこと）。試験は `app/tests/api/assistant.test.ts` と `app/tests/e2e/`。
 
 ## 9. タスクの起票支援（taskdraft・2026-11-09）
@@ -243,23 +243,23 @@ interface Candidate {
 
 ```ts
 {
-  overview: string;            // 1..2000（改行可）
+  overview: string;            // 1..20000（改行可）
   deadline: string | null;     // 全体の期限の目安（YYYY-MM-DD）
-  tags: string[];              // 部局のヒント（キー、0..5）。親タスクの下に作るときは、指定が無ければ親の部局
+  tags: string[];              // 部局のヒント（キー）。親タスクの下に作るときは、指定が無ければ親の部局
   parent: { id: string; title: string } | null;   // 既存の親の下に作るとき（新しい親は提案しない）
   useSources: boolean;
-  roster: {                    // 担当の案に使ってよい人（0..80）。在籍中で、閲覧だけでない委員
+  roster: {                    // 担当の案に使ってよい人（0..1000）。在籍中で、閲覧だけでない委員
     id: string;                // タスク API のユーザー ID（discord-<ID>）
-    name: string;              // ..40
+    name: string;              // ..100
     departments: string[];     // 所属（Discord のロール × ロールと部署の対応表を部局キーにしたもの。対応表は設定 › ロールと部署、保存前は discord-auth.json の departmentRoleIds）
     lead: number; helper: number; overdue: number;   // 未完了の主担当・副担当・期限超過の件数
     history: string[];         // 担当したことのあるタスクの部局キー（完了も含む）
   }[];
-  openTasks: { title: string; tags: string[]; assigneeId: string | null; deadline: string | null }[];   // 0..40。重ねて作らないため
+  openTasks: { title: string; tags: string[]; assigneeId: string | null; deadline: string | null }[];   // 0..1000。重ねて作らないため。title は ..300
 }
 ```
 
-- 連携口（`assistant_logic.taskdraft_input`）でも同じ規則で確かめる。名簿の外の担当は `openTasks` でも `null` にして送る。本文は連携口の上限（64 KB）に収まる。
+- 連携口（`assistant_logic.taskdraft_input`）でも同じ規則で確かめる。名簿の外の担当は `openTasks` でも `null` にして送る。本文は連携口の上限（1 MB）に収める。
 - 指示文には ID を出さず、名簿の人を P1・P2… の番号で示す。AI の答えの番号を名簿で ID に戻す（名簿の外の番号・名前は使わない）。
 
 ### 9-3. 結果（`result.draft`）
@@ -267,27 +267,28 @@ interface Candidate {
 ```ts
 interface TaskDraft {
   parent: TaskDraftItem | null;   // 2 件以上に分けたときの新しい親。既存の親の下・1 件だけのときは null
-  items: TaskDraftItem[];         // 1..10
+  items: TaskDraftItem[];         // 1 件以上
   notes: string;                  // Bot からの前提の一言
-  questions: string[];            // 決めておくこと（..5）
+  questions: string[];            // 決めておくこと
   parentTask: { id: string; title: string } | null;
   sources: { label: string; excerpt: string }[];   // 参考にした資料（..4）
   model?: string;
 }
 interface TaskDraftItem {
-  title: string; tags: string[]; deadline: string | null;   // 期限は今日〜1 年以内だけ（外れたら null）
+  title: string; tags: string[]; deadline: string | null;   // 期限は今日〜約 5 年先だけ（外れたら null）
   purpose: string; deliverable: string; completionCriteria: string; openQuestions: string;
   assigneeId: string | null; assigneeName: string | null;
   assigneeBy: 'ai' | 'rule' | null;   // AI が選んだ／AI が選ばず規則で選んだ／案なし
   assigneeFacts: string;              // コードが数えた事実「企画課｜主担当 2・副担当 1・期限超過 1」
   reason: string;
-  helperIds: string[]; helperNames: string[];   // 副担当の案（..2、主担当と別の人）
+  helperIds: string[]; helperNames: string[];   // 副担当の案（主担当と別の人）
   alternatives: { id: string; name: string; facts: string }[];   // ほかの候補（..3）
 }
 ```
 
 - 規則（`taskdraft_logic.rank_people`）：タスクの部局に所属する人（3）→ 部と課の関係（内務部の人と企画課のタスクなど、2）→ その部局の担当をしたことがある（1）の順。同じ近さなら持ち（主担当＋副担当、この下書きで割り当てた分を足す）の少ない順、期限超過の少ない順。同じ部の別の課（会計課とシステム課など）は近いとみなさない。近い人がいなければ担当の案は出さない。規則で選ぶときは、近い人がほかにいれば 1 人に 3 件以上まとめない。
 - 電話番号・メールアドレス・口座番号は伏せ字にする（タスク候補と同じ）。
+- 版の混在（2026-12-31）：前の版のアプリは、`items` が 10 件・`tags` が 5 つ・`questions` が 10 件を超える下書きや、2000 字を超える欄を「知らない形」として出さない。Bot を先に出してからアプリを出すまでの間だけのこと。
 - アプリのサーバーは `taskdraft` のジョブにだけ `draft` を通し、形が違えば落とす（`browserDraft`）。画面は担当の案を、いまの委員の一覧にいる人のときだけ選んだ状態にする。
 
 ### 9-4. 機能の有無と古い版
@@ -437,16 +438,16 @@ interface CandidateRaciEntry {
 }
 interface CandidateRaci {
   responsible: CandidateRaciEntry | null;   // R（主担当になる）
-  helpers?: CandidateRaciEntry[];           // 副担当（R補・5 人まで・2026-12-28・§12-8）
+  helpers?: CandidateRaciEntry[];           // 副担当（R補・2026-12-28・§12-8）
   accountable: CandidateRaciEntry[];        // A（1 つまで）
-  consulted: CandidateRaciEntry[];          // C（3 つまで）
-  informed: CandidateRaciEntry[];           // I（5 つまで）
+  consulted: CandidateRaciEntry[];          // C
+  informed: CandidateRaciEntry[];           // I
   alternatives?: {                          // ほかの候補（2026-12-27・画面ではチェックを付けない）
-    responsible: CandidateRaciEntry[];      // 2 人まで
-    accountable: CandidateRaciEntry[];      // 2 つまで
-    consulted: CandidateRaciEntry[];        // 3 つまで
-    informed: CandidateRaciEntry[];         // 3 つまで
-    helpers?: CandidateRaciEntry[];         // 3 人まで（2026-12-28）
+    responsible: CandidateRaciEntry[];
+    accountable: CandidateRaciEntry[];
+    consulted: CandidateRaciEntry[];
+    informed: CandidateRaciEntry[];
+    helpers?: CandidateRaciEntry[];         // 2026-12-28
   };
   missed?: { role: 'R' | 'H' | 'A' | 'C' | 'I'; name: string; why: 'many' | 'none' }[];   // 当てはめられなかった差し戻しの指定（2026-12-28）
 }
@@ -458,11 +459,12 @@ interface CandidateRaci {
 - 2026-12-27 に足した印：post＝役職（その部局・その部・その課の長。部局を持たない委員長などは、役員会の仕事か部をまたぐ仕事のときだけ）／task＝似たタスクに主担当・副担当・承認・相談・報告で入っていた（AI がタスクの番号を書き、コードがその人が入っていることと、部局かタイトルが近いことを確かめる）。
 - AI に人物評の文は書かせない。コードが印を事実と照らし、AI の選んだ印が 1 つも裏の取れない人は案から外す。残った人には、コードが確かめた印を（AI が書かなかったものも）全部付ける。名簿の外の番号・知らない印は捨てる。
 - 同じ人・部局は 1 つの役にだけ。R の人と原文で明示された担当は、A・C・I に入れない。
+- 承認（A）が 1 つなのはタスクの決まり。ほかの役と「ほかの候補」に数の上限は無い（2026-12-31。それまでは副担当 5・相談 3・報告 5、ほかの候補 2〜3）。前の版のアプリは、1 つの役が 10 を超える案（「ほかの候補」と `missed` は 5）を「知らない形」として出さない。
 - アプリのサーバーは形を確かめ、知らない形なら `raci` を出さない（半分だけ出さない）。知らない印はその印だけ外す。
 
 ### 12-3. 起票のとき
 
-- `raci` を送るのは案のある候補の［起票する］だけ（ほかの操作に付けると 400）。送るのは外した項目の鍵（`skip`・20 まで）と、「ほかの候補」から選んだ項目の鍵（`pick`・20 まで。選んだときだけ付く）で、案に無い人を足す道は無い。
+- `raci` を送るのは案のある候補の［起票する］だけ（ほかの操作に付けると 400）。送るのは外した項目の鍵（`skip`）と、「ほかの候補」から選んだ項目の鍵（`pick`。選んだときだけ付く）で、案に無い人を足す道は無い。
 - 主担当と承認は 1 つ、同じ人・部局は 1 つの役。画面は、1 つを選ぶと同じ役のほかの人と、同じ人のほかの役のチェックを外す（チェックの付いたものがそのまま入る）。Bot も同じ決まりで受ける（`pick` の主担当・承認を先に取る）。
 - Bot は台帳の案から外したものを除き、サーバーにいない人を除いて、主担当（原文で明示された担当がいないときだけ）と承認・相談・報告をタスクの作成と一緒に入れる。答えの文に「RACI の案から入れたもの」と、チェックしたままサーバーにいないため入れなかった人を書く。人の確認（Discord への問い合わせ）は、候補を起票中に変える前に済ませる。
 - Discord のボタン・`raci` を送らない古いアプリの［起票する］では、今までどおり何も足さない（案を人が見ていないため）。
@@ -475,7 +477,7 @@ interface CandidateRaci {
 
 ### 12-5. AI が決めたこと（委員長の決定ではない）
 
-- 上限（A 1・C 3・I 5）、「よく発言」の基準（直近 30 日に 3 回）、名簿を使う期限（押してから 6 時間）、根拠の印の種類と画面の言葉。
+- 「よく発言」の基準（直近 30 日に 3 回）、名簿を使う期限（押してから 6 時間）、根拠の印の種類と画面の言葉。
 - 部局を R に置かない（R はタスクの主担当で、人だけ）。
 - 名簿を取れなかったとき（タスク API が答えない等）は、案なしで抽出を始める（画面には出さない）。
 - 初回の全タスク棚卸しの候補には案を付けない。差し戻しの修正版には、2026-12-27 から付ける（§12-7）。
@@ -490,7 +492,7 @@ interface CandidateRaci {
 
 ### 12-7. 第 2 版：人の名前・役職・似たタスク・ほかの候補（2026-12-27）
 
-- **材料を足した。** ①役職：アプリの「部署の割り振り」から、名簿に `posts: [{name, department}]`（department は部局のキー。委員長などは null。1 人 6 つまで）を足す。使っていない役職と、タスク API の知らない部局の役職は送らない。②すでにあるタスクに入っている人：抽出がタスクの DB を読み取り専用で開き、主担当・副担当・承認・相談・報告を、指示文の「すでにあるタスク」に P 番号で添える（`T12 [会計課] …（タスク・完了・主担当 P3・承認 P1）`）。名簿の外の人は出さない。
+- **材料を足した。** ①役職：アプリの「部署の割り振り」から、名簿に `posts: [{name, department}]`（department は部局のキー。委員長などは null）を足す。使っていない役職と、タスク API の知らない部局の役職は送らない。②すでにあるタスクに入っている人：抽出がタスクの DB を読み取り専用で開き、主担当・副担当・承認・相談・報告を、指示文の「すでにあるタスク」に P 番号で添える（`T12 [会計課] …（タスク・完了・主担当 P3・承認 P1）`）。名簿の外の人は出さない。
 - **案と「ほかの候補」を分けた。** 主担当・承認は合う順の 1 人目が案、2 人目からがほかの候補。相談・報告は、AI が「入れたほうがよい」（`sure`）とし、仕事に結び付いた根拠（post・named・talk と、task のうち主担当・副担当だったもの。部局なら担当範囲・発言）のある人だけが案で、所属・歴・最近の発言だけの人はほかの候補に回す（相談・報告に入った人には DM が届くため、弱い根拠の人は人が選んだときだけ入れる）。
 - **根拠の中身を出す。** 印の言葉（「所属」「担当歴」）の代わりに、`details` の「会計課長」「似たタスク #12「…」の主担当」「根拠で発言（#会計課 12/24 19:20）」「担当したタスク 会計課 5」を画面に出す。文はコードが事実から作る。`details` の無い前の案は、今までどおり印の言葉で出す。
 - **すでにあるタスクの承認・相談・報告は弱い手がかりとして扱う。** 本番の値の多くは 2026-12-14 に AI がまとめて割り振ったもので、これを強い根拠にすると、AI の割り振りを AI がなぞって強める。画面には根拠として出すが、それだけの人は相談・報告の案に入れず「ほかの候補」に置く。
@@ -498,7 +500,7 @@ interface CandidateRaci {
 - **差し戻しの修正版にも案を付ける。** 名簿が新しければ（6 時間以内）作り直し、無ければ元の候補の案を引き継ぐ（部局が替わったら引き継がない。修正で担当が明示されたら主担当の案を外す）。台帳の根拠（sources）に発言者の ID（`author_id`）を足し、作り直すときに誰の発言かを確かめる。
 - **版の混在。** 一覧の `screening.acceptsPosts` が true のときだけ、アプリは `withPosts` を付けて名簿に役職を足す（前の連携口は知らない項目の名簿を断るため）。能力の写しの `screeningRaciPick: true` の Bot のときだけ、連携口は `alternatives` を出し、`pick` を受ける。前のアプリは `details`・`alternatives` を読み捨て、今までどおり動く。台帳の案の形は `v: 2`（R・A・C・I は前と同じで `alt`・`details` が増えただけ）なので、Bot を前の版に戻しても読める。
 - **確かめ方と結果（本番の写しを手元で・2026-12-27）。** 主担当が原文の名指しか人の操作で決まったタスク 28 件から名前を伏せ、主担当の案が実際の人と一致した数を比べた：第 1 版 4 件、第 2 版 15 件（ほかの候補まで含めて 21 件）、いつも一番多い人を答えた場合 9 件。各版 1 回ずつの測定。承認・相談・報告は、本番の値のほとんどが AI の一括の割り振りで正解に使えないため、当たっているかは測っていない（人が起票のときに直した記録が溜まれば測れる）。
-- AI が決めたこと（委員長の決定ではない）：ほかの候補の数（主担当 2・承認 2・相談 3・報告 3）、根拠の中身を 3 つまで出すこと、相談・報告で案と「ほかの候補」を分ける基準、差し戻しの修正版への引き継ぎ方。
+- AI が決めたこと（委員長の決定ではない）：根拠の中身を 3 つまで出すこと、相談・報告で案と「ほかの候補」を分ける基準、差し戻しの修正版への引き継ぎ方。
 - 試験：`bot/tests/test_screening_raci.py`（役職・似たタスク・ほかの候補・引き継ぎ・入れ替え）、`bot/reference-tests/test_screening_raci_cog.py` の `RaciOnScreening`（抽出と差し戻しの修正を通す）、`bot/tests/test_assistant_gateway.py`、`app/tests/api/assistant-taskdraft.test.ts`（役職）、`app/tests/e2e/bot.spec.ts`（入れ替え・スマホの幅）。
 
 ### 12-8. 差し戻しで役を直す・副担当（2026-12-28）
@@ -512,7 +514,7 @@ interface CandidateRaci {
 
 直したこと：
 
-- **役 H（副担当・R補）。** 鍵は `H:user:discord-…`。原文に副担当として名前のある人か、差し戻しで挙がった人だけで、推測では入れない。起票でタスクの副担当（`helpers`）に入る。主担当のいないタスクには付けられないので（タスクの決まり）、そのときは入れずに答えの文に書き、画面でも［起票する］の前に知らせる。
+- **役 H（副担当・R補）。** 鍵は `H:user:discord-…`。原文に副担当として名前のある人か、差し戻しで挙がった人だけで、推測では入れない。起票でタスクの副担当（`helpers`）に入る。主担当がいなくても入る（2026-12-31 まではタスクの決まりで入らなかった）。
 - **根拠の印 `comment`（差し戻しで指定）。** コメントに名前（姓・名・呼び名）・役職・部局のある相手は、ほかの裏付けが無くても受ける。「自分」「私」は差し戻した人。確かめるのはコードで、AI が書いただけの相手（コメントに無い人）は受けない。
 - **直すのはコメントが触れた役だけ。** AI は `raci.touched` に触れた役を並べ、その役に残る相手を全部書く。触れていない役は、コードが元の案のまま残す。コメントで役の決まった人は、触れていない役からは外す（同じ人は 1 つの役）。元の案が無いか、部局が替わって使えないときだけ、触れていない役も作り直す。
 - **主担当の読み違いを戻す。** 副担当・承認などに入れた人を、`touched` に R が無いまま主担当にもした答えは、主担当を元に戻す。
@@ -526,6 +528,6 @@ interface CandidateRaci {
 - 候補の行に `assigneeKnown: boolean`（担当候補の名前から委員を 1 人に決められたか）。false のとき、起票しても主担当は未割当。
 - 版の混在：Bot を先に出す。前のアプリは `helpers`・`missed` を読み捨てるので、副担当は画面に出ないまま［起票する］で入る（差し戻しで人が指定したもの。答えの文には「副担当 ◯◯」と出る）。前の Bot に新しいアプリを合わせても、名簿を付けず今までどおり動く。台帳の形は `v: 2` のまま `H`・`missed` が増えただけなので、Bot を前の版に戻しても読める（副担当は入らない）。
 
-AI が決めたこと（委員長の決定ではない）：副担当の上限（案 5・ほかの候補 3）、前の抽出の名簿を使う期間（60 日）、区切りの無い氏名は頭の 2 文字を姓とみなすこと、当てはめられなかったときに元の案を残すこと。
+AI が決めたこと（委員長の決定ではない）：前の抽出の名簿を使う期間（60 日）、区切りの無い氏名は頭の 2 文字を姓とみなすこと、当てはめられなかったときに元の案を残すこと。
 
 試験：`bot/tests/test_screening_raci.py`（`HelperTests`・`ReviseTests`・`ReturnRosterTests`）、`bot/reference-tests/test_screening_raci_cog.py`（翌日の差し戻し・名簿の無い差し戻し・副担当の起票）、`bot/tests/test_assistant_gateway.py`、`app/tests/api/assistant.test.ts`・`assistant-taskdraft.test.ts`、`app/tests/e2e/bot.spec.ts`。

@@ -29,12 +29,11 @@ REQUIREMENT_LABELS = {
 }
 TEXT_FIELDS = ("description",) + REQUIREMENT_FIELDS
 # RACI(2026-12-14 委員長決定)。実行(R)は今までの主担当・副担当のまま。承認(A)・相談(C)・報告(I)に
-# 人と部署を付ける。A は 1 つ(人か部署)、C・I は人と部署を混ぜて複数。A は表示と絞り込みだけで、状態の
+# 人と部署を付ける。A は 1 つ(人か部署)、C・I は人と部署を混ぜて何人でも。A は表示と絞り込みだけで、状態の
 # 変え方は変えない。定義は委員会の 2027 年度の RACI チャートの凡例(R=実行・A=最終承認・C=事前の相談・I=報告)。
 RACI_FIELDS = ("accountable", "consulted", "informed")
 RACI_LABELS = {"accountable": "承認", "consulted": "相談", "informed": "報告"}
 RACI_LETTERS = {"accountable": "A", "consulted": "C", "informed": "I"}
-RACI_MAX = {"accountable": 1, "consulted": 10, "informed": 10}
 TASK_FIELDS = ("title", "description", "assignee_id", "helpers", "deadline", "status", "tags", "parent") \
     + REQUIREMENT_FIELDS + RACI_FIELDS
 FIELD_LABELS = {
@@ -59,16 +58,14 @@ FIELD_LABELS = {
 # 選択肢には出さないが、古いタスクに付いたタグの表示・編集のために受ける。ALL_DEPARTMENTS は両方(この順)。
 DEPARTMENTS, RETIRED_DEPARTMENTS, DEPARTMENTS_SOURCE = load_departments()
 ALL_DEPARTMENTS = {**DEPARTMENTS, **RETIRED_DEPARTMENTS}
-MAX_TAGS = 5
-# 副担当(2026-10-28)。主担当 1 人(assignee_id)に、補助の委員を何人か付ける。
-MAX_HELPERS = 10
 # 名前からキーを引く表は使っている部署だけ(廃止した部署はキーでだけ受ける)
 _LABEL_TO_KEY = {label: key for key, (label, _) in DEPARTMENTS.items()}
 _TAG_CHOICES_TEXT = "・".join(label for label, _ in DEPARTMENTS.values())
 DEADLINE_FILTERS = ("overdue", "set", "none")
 
-TITLE_MAX = 120
-TEXT_MAX = 2000
+# 普段は当たらない大きさ(要らない上限は付けない。無限に大きい入力で一覧が読めなくなるのだけを防ぐ)
+TITLE_MAX = 300
+TEXT_MAX = 20_000
 
 # 期限の「今日」は運用地域に合わせて日本時間で判定する(日本は夏時間なし)。
 JST = timezone(timedelta(hours=9), "Asia/Tokyo")
@@ -193,8 +190,6 @@ def clean_tags(value: object) -> tuple[str, ...]:
         if key is None:
             raise _invalid(f"部局は {_TAG_CHOICES_TEXT} から選んでください")
         keys.add(key)
-    if len(keys) > MAX_TAGS:
-        raise _invalid(f"部局は {MAX_TAGS} つまでです")
     return tuple(k for k in ALL_DEPARTMENTS if k in keys)
 
 
@@ -223,8 +218,6 @@ def clean_helpers(value: object) -> tuple[int, ...]:
             raise _invalid("副担当の指定が正しくありません")
         if item not in out:
             out.append(item)
-    if len(out) > MAX_HELPERS:
-        raise _invalid(f"副担当は {MAX_HELPERS} 人までです")
     return tuple(out)
 
 
@@ -255,10 +248,8 @@ def clean_raci(field: str, value: object) -> tuple[tuple[str, int | str], ...]:
             raise _invalid(f"{label}の指定が正しくありません")
         if entry not in out:
             out.append(entry)
-    if len(out) > RACI_MAX[field]:
-        if RACI_MAX[field] == 1:
-            raise _invalid(f"{label}は 1 つ（人か部署）だけです")
-        raise _invalid(f"{label}は {RACI_MAX[field]} つまでです")
+    if field == "accountable" and len(out) > 1:
+        raise _invalid(f"{label}は 1 つ（人か部署）だけです")
     return tuple(out)
 
 
@@ -284,10 +275,7 @@ def raci_user_ids(entries) -> tuple[int, ...]:
 
 
 def check_assignees(assignee_id: int | None, helpers: tuple[int, ...]) -> None:
-    """主担当と副担当の組み合わせの規則。副担当は主担当のいるタスクにだけ付き、主担当とは別の人。"""
-    if helpers and assignee_id is None:
-        raise TaskError("INVALID_ASSIGNEES", "副担当がいるタスクは、主担当を未割当にできません。"
-                                             "先に副担当を外すか、主担当をほかの人に替えてください。")
+    """主担当と副担当の組み合わせの規則。同じ人を両方にはしない(主担当のいないタスクにも副担当は付けられる)。"""
     if assignee_id is not None and assignee_id in helpers:
         raise TaskError("INVALID_ASSIGNEES", "主担当の人は副担当にできません。")
 
@@ -390,6 +378,11 @@ class Task:
     def is_assigned_to(self, user_id: int) -> bool:
         """主担当か副担当か。「自分の担当」の絞り込みに使う(承認・相談・報告は含めない)。"""
         return self.assignee_id == user_id or user_id in self.helpers
+
+    @property
+    def is_unassigned(self) -> bool:
+        """担当がだれもいないか。主担当がいなくても副担当がいれば、未割当とは言わない。"""
+        return self.assignee_id is None and not self.helpers
 
 
 @dataclass

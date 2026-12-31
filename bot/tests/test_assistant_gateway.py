@@ -122,7 +122,6 @@ def caps(**overrides) -> dict:
         "features": {"ask": True, "doc": True, "image": True, "remind": True, "screening": True,
                      "taskdraft": True},
         "gemini": False,
-        "maxActivePerUser": 3,
         "reminderChannels": [{"id": CHANNEL_A, "name": "総務連絡"}],
         "shareChannel": {"id": CHANNEL_B, "name": "bottest"},
         "updatedAt": "2026-10-14T09:00:00+09:00",
@@ -543,8 +542,11 @@ class JobInputTests(Harness):
     def test_empty_question_is_400(self):
         self.assertEqual(self.post_job(self.ask_body(question="   ")).status, 400)
 
-    def test_question_over_1000_is_400(self):
-        self.assertEqual(self.post_job(self.ask_body(question="あ" * 1001)).status, 400)
+    def test_a_long_question_is_taken_whole_and_one_too_long_is_400(self):
+        reply = self.post_job(self.ask_body(question="あ" * 10_000))
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(len(reply.json()["job"]["input"]["question"]), 10_000)
+        self.assertEqual(self.post_job(self.ask_body(question="あ" * 10_001)).status, 400)
 
     def test_control_characters_are_stripped(self):
         reply = self.post_job(self.ask_body(question="質問\x00\x07テスト\n二行目"))
@@ -648,14 +650,14 @@ class TaskDraftTests(Harness):
     def test_invalid_inputs_are_400(self):
         cases = {
             "empty overview": taskdraft_body(overview="   "),
-            "long overview": taskdraft_body(overview="あ" * 2001),
+            "long overview": taskdraft_body(overview="あ" * 20_001),
             "bad deadline": taskdraft_body(deadline="2026-02-30"),
             "unknown tag": taskdraft_body(tags=["nope"]),
             "roster dup": taskdraft_body(roster=[{"id": "discord-1", "name": "a"}, {"id": "discord-1", "name": "b"}]),
             "roster bad id": taskdraft_body(roster=[{"id": "Discord 1", "name": "a"}]),
             "roster extra key": taskdraft_body(roster=[{"id": "discord-1", "name": "a", "mail": "x"}]),
-            "roster too many": taskdraft_body(roster=[{"id": f"discord-{i}", "name": "a"} for i in range(81)]),
-            "open tasks too many": taskdraft_body(openTasks=[{"title": "x"}] * 41),
+            "roster too many": taskdraft_body(roster=[{"id": f"discord-{i}", "name": "a"} for i in range(1001)]),
+            "open tasks too many": taskdraft_body(openTasks=[{"title": "x"}] * 1001),
             "count negative": taskdraft_body(roster=[{"id": "discord-1", "name": "a", "lead": -1}]),
             "use sources not bool": taskdraft_body(useSources="yes"),
             "unknown key": taskdraft_body(model="opus"),
@@ -663,9 +665,20 @@ class TaskDraftTests(Harness):
         }
         for name, body in cases.items():
             with self.subTest(name):
-                reply = self.post(body)
+                reply = self.post({**body, "clientOperationId": "ui-" + secrets.token_hex(4)})
                 self.assertEqual(reply.status, 400)
                 self.assertEqual(reply.error_code(), "VALIDATION")
+
+    def test_a_large_committee_and_all_its_open_tasks_fit(self):
+        keys = ["kaijo", "kikaku", "koho", "shogai", "kaikei", "naimu"]
+        reply = self.post(taskdraft_body(
+            overview="あ" * 20_000, tags=keys,
+            roster=[{"id": f"discord-{i}", "name": f"合成{i}", "departments": keys} for i in range(200)],
+            openTasks=[{"title": "題" * 100, "tags": keys} for _ in range(400)]))
+        self.assertEqual(reply.status, 202)
+        got = reply.json()["job"]["input"]
+        self.assertEqual((len(got["overview"]), len(got["tags"]), len(got["roster"]), len(got["openTasks"])),
+                         (20_000, 6, 200, 400))
 
     def test_feature_off_is_400(self):
         self.store.set_meta("capabilities", json.dumps(caps(features={"taskdraft": False})))
@@ -680,21 +693,12 @@ class QuotaAndIdempotencyTests(Harness):
         self.make_gateway(capabilities=caps())
         self.start(self.gateway)
 
-    def test_fourth_active_ask_is_429_and_other_actor_is_unaffected(self):
-        for _ in range(3):
-            self.assertEqual(self.request("POST", self.jobs_path("jobs"), body=self.ask_body()).status, 202)
-        reply = self.request("POST", self.jobs_path("jobs"), body=self.ask_body())
-        self.assertEqual(reply.status, 429)
-        self.assertEqual(reply.error_code(), "TOO_MANY_JOBS")
-        self.assertEqual(reply.json()["error"]["message"],
-                         "同時に依頼できる件数の上限です。完了を待ってから、もう一度依頼してください。")
-        other = self.request("POST", self.jobs_path("jobs"), actor=OTHER, body=self.ask_body())
-        self.assertEqual(other.status, 202)
-
-    def test_quota_uses_bot_value_when_given(self):
+    def test_one_person_may_queue_any_number_of_jobs(self):
+        # 1 つ前の版の Bot が書いた上限(maxActivePerUser)が残っていても、使わない
         self.store.set_meta("capabilities", json.dumps(caps(maxActivePerUser=1)))
-        self.assertEqual(self.request("POST", self.jobs_path("jobs"), body=self.ask_body()).status, 202)
-        self.assertEqual(self.request("POST", self.jobs_path("jobs"), body=self.ask_body()).status, 429)
+        for _ in range(12):
+            self.assertEqual(self.request("POST", self.jobs_path("jobs"), body=self.ask_body()).status, 202)
+        self.assertEqual(self.store.count_active(uid(EDITOR)), 12)
 
     def test_same_client_operation_id_returns_same_job(self):
         body = self.ask_body()
@@ -874,15 +878,23 @@ class RemindWriteTests(Harness):
         self.store.set_meta("capabilities", json.dumps(caps(notice=True)))
         for body in (
             self.notice_body(targetIds=[]),
-            self.notice_body(targetIds=[uid(OTHER)] * 31),
+            self.notice_body(targetIds=[uid(OTHER)] * 201),
             self.notice_body(targetIds=[OTHER]),              # "discord-" が無い
             self.notice_body(targetIds=uid(OTHER)),
             self.notice_body(text=""),
-            self.notice_body(text="あ" * 501),
+            self.notice_body(text="あ" * 1901),
             self.notice_body(channelId=CHANNEL_A),             # 知らない項目
         ):
             reply = self.post(("notices",), body)
             self.assertEqual(reply.status, 400, body)
+
+    def test_a_long_notice_to_many_people_is_taken(self):
+        self.store.set_meta("capabilities", json.dumps(caps(notice=True)))
+        many = [str(2_000_000_000_000_000_000 + n) for n in range(100)]
+        reply = self.post(("notices",), self.notice_body(targetIds=[uid(OTHER), *map(uid, many)], text="あ" * 1900))
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"]["targetIds"], [OTHER])   # 委員でない人は外れる
+        self.assertEqual(len(reply.json()["job"]["input"]["text"]), 1900)
 
     def test_returns_202_quickly_when_no_bot_finishes(self):
         started = time.monotonic()
@@ -959,7 +971,7 @@ class SnapshotTests(Harness):
                 "creator": {"id": uid(creator), "name": "登録者"}, "target": {"id": uid(target), "name": "対象"},
                 "channel": {"id": CHANNEL_A, "name": "総務連絡"}}
 
-    def test_mine_and_all_with_permissions(self):
+    def test_mine_and_all(self):
         self.write_snapshot([
             self.reminder(1, EDITOR, OTHER, FIXED_NOW + timedelta(days=1)),
             self.reminder(2, OTHER, OTHER, FIXED_NOW - timedelta(days=1)),
@@ -970,12 +982,8 @@ class SnapshotTests(Harness):
         self.assertIsNotNone(mine["snapshotAt"])
         everyone = self.request("GET", self.jobs_path("reminders") + "?scope=all", actor=EDITOR).json()
         self.assertEqual([r["id"] for r in everyone["reminders"]], [2, 1])
-        self.assertEqual((everyone["reminders"][0]["canComplete"], everyone["reminders"][0]["canDelete"]), (False, False))
-        target_view = self.request("GET", self.jobs_path("reminders") + "?scope=all", actor=OTHER).json()
-        flags = {r["id"]: (r["canComplete"], r["canDelete"]) for r in target_view["reminders"]}
-        self.assertEqual(flags, {1: (True, False), 2: (True, True)})
-        officer = self.request("GET", self.jobs_path("reminders") + "?scope=all", actor=OFFICER).json()
-        self.assertTrue(all(r["canComplete"] and r["canDelete"] for r in officer["reminders"]))
+        # 完了と削除は委員なら誰でもできる
+        self.assertTrue(all(r["canComplete"] and r["canDelete"] for r in everyone["reminders"]))
 
     def test_default_scope_is_mine_and_bad_scope_is_400(self):
         self.write_snapshot([self.reminder(1, EDITOR, OTHER, FIXED_NOW + timedelta(days=1)),
@@ -1282,9 +1290,10 @@ class CandidateRaciTests(Harness):
         self.assertEqual(reply.status, 202)
         self.assertEqual(reply.json()["job"]["input"], {"candidateId": self.posted, "comment": None,
                                                         "raci": {"skip": ["I:user:discord-1000000000000000002"]}})
-        for bad in ({"skip": ["X:user:discord-1"]}, {"skip": "A:dept:kaikei"}, {"add": ["A:dept:kaikei"]},
-                    {"skip": [f"C:user:discord-{n}" for n in range(21)]}):
+        for bad in ({"skip": ["X:user:discord-1"]}, {"skip": "A:dept:kaikei"}, {"add": ["A:dept:kaikei"]}):
             self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-4", "raci": bad}).status, 400)
+        many = {"skip": [f"C:user:discord-{n}" for n in range(60)]}
+        self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-7", "raci": many}).status, 202)
         ng = self.jobs_path("candidates", str(self.posted), "ng")
         self.assertEqual(self.request("POST", ng, body={"clientOperationId": "ui-r-5", "raci": {"skip": []}}).status,
                          400)
@@ -1362,14 +1371,14 @@ class CandidateRaciTests(Harness):
         self.open_gateway(screeningRaci=True)
         person = {"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 0,
                   "helper": 0, "overdue": 0, "history": [],
-                  "posts": [{"name": "会計課長", "department": "kaikei"}, {"name": "委員長", "department": None}]}
+                  "posts": [{"name": "会計課長", "department": "kaikei"}, {"name": "委員長", "department": None},
+                            *({"name": f"役{n}", "department": None} for n in range(10))]}
         reply = self.request("POST", self.jobs_path("screening", "run"),
                              body={"clientOperationId": "ui-r-10", "roster": [person]})
         self.assertEqual(reply.status, 202)
         self.assertEqual(reply.json()["job"]["input"], {"roster": [person]})
         for n, bad in enumerate(([{"name": "会計課長", "department": "nowhere"}], [{"name": ""}], "会計課長",
-                                 [{"name": "会計課長", "department": "kaikei", "note": "x"}],
-                                 [{"name": "役", "department": None}] * 7)):
+                                 [{"name": "会計課長", "department": "kaikei", "note": "x"}])):
             self.assertEqual(self.request("POST", self.jobs_path("screening", "run"), body={
                 "clientOperationId": f"ui-r-11-{n}", "roster": [dict(person, posts=bad)]}).status, 400, bad)
 

@@ -15,6 +15,8 @@ _TOP_KEYS = frozenset({"kind", "deliveryId", "template", "purpose", "audience",
                        "recipient", "code", "expiresAt", "context"})
 _RECIPIENT_KEYS = frozenset({"discordUserId", "linkId", "linkVersion"})
 _CONTEXT_KEYS = frozenset({"serviceLabel", "requestedAt", "initialLoginId", "registrationUrl"})
+# アプリが発行するコードの期限（app/src/server/discord-auth/service.ts の REGISTER_CODE_MS）と同じ。延ばすときはこちらを先に反映する。
+CODE_SECONDS = 30 * 60
 
 
 def _registration_url(origin):
@@ -89,7 +91,7 @@ def validate_registration(envelope, origin, now):
         raise ValueError("invalid registration context")
     requested = _timestamp(context["requestedAt"])
     expires = _timestamp(envelope["expiresAt"])
-    if abs(now - requested) > 30 or not now < expires <= now + 300:
+    if abs(now - requested) > 30 or not now < expires <= now + CODE_SECONDS:
         raise ValueError("invalid time")
     encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     if len(encoded) > 4096:

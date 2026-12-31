@@ -79,15 +79,24 @@ class HelperTests(_StoreCase):
         con.close()
         self.assertEqual(stored, D.fingerprint("create-task", None, payload, self.scope))
 
-    def test_helpers_need_a_main_assignee_who_is_not_one_of_them(self):
-        self.assert_code("INVALID_ASSIGNEES", lambda: self.create("主なし", helpers=[B]))
+    def test_the_main_assignee_is_not_one_of_the_helpers(self):
         self.assert_code("INVALID_ASSIGNEES", lambda: self.create("同じ人", assignee=A, helpers=[A]))
         task = self.create("仕事", assignee=A, helpers=[B])
-        self.assert_code("INVALID_ASSIGNEES", lambda: self.update(1, 1, {"assignee_id": None}))
         self.assert_code("INVALID_ASSIGNEES", lambda: self.update(1, 1, {"helpers": [A]}))
         self.assert_code("VALIDATION", lambda: self.update(1, 1, {"helpers": [B, "x"]}))
-        self.assert_code("VALIDATION", lambda: self.update(1, 1, {"helpers": list(range(1, 12))}))
         self.assertEqual(self.store.get_task(self.scope, 1).task.version, task.version)  # どれも保存していない
+
+    def test_helpers_may_be_there_without_a_main_assignee(self):
+        from iyakusai_bot import task_cog as Cog
+        task = self.create("主担当を決める前", helpers=[B, *range(1, 40)])
+        self.assertEqual((task.assignee_id, len(task.helpers)), (None, 40))
+        self.assertFalse(task.is_unassigned)
+        self.assertEqual(self.store.list_tasks(D.Scope(G), assignee=None), [])            # 未割当には数えない
+        self.assertEqual([v.task.number for v in self.store.list_tasks(D.Scope(G), assignee=B)], [1])
+        self.assertIn("担当: 主担当なし（副 ", Cog.summary_line(self.store.get_task(self.scope, 1)))
+        self.create("仕事", assignee=A, helpers=[B])
+        left = self.update(2, 1, {"assignee_id": None})                                   # 主担当だけを外す
+        self.assertEqual((left.assignee_id, left.helpers), (None, (B,)))
 
     def test_main_and_helpers_can_be_cleared_together(self):
         self.create("仕事", assignee=A, helpers=[B])
