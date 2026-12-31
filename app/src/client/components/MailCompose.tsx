@@ -315,10 +315,10 @@ export function MailCompose({
     });
   }, [table, preview, mergeRowList, addressesOfRow, draft.subject, rowChoice, options.maxRecipients]);
   const mergedCount = sentOf(merged);
-  const fromAddress = from?.address ?? '';
   const rowChecks = useMemo(() => {
     const out = new Map<string, ScreenFinding[]>();
     if (!table || !preview) return out;
+    const fromAddress = options.from.find((f) => f.mailboxId === draft.mailboxId)?.address ?? '';
     const cc = preview.cc.flatMap((v) => parseRecipient(v) ?? []);
     const replyTo = preview.replyTo ? parseRecipient(preview.replyTo) : null;
     const signatures = signatureTexts(options, draft.mailboxId);
@@ -328,7 +328,7 @@ export function MailCompose({
       out.set(r.key, screenMail({ subject, body, to: addressesOfRow.get(r.key) ?? [], cc, replyTo, fromAddress, fromName: options.fromName, attachments: fileCount, signatures }));
     }
     return out;
-  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, fromAddress, fileCount]);
+  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, fileCount]);
   const mergedFindings = rowsFindings(merged.filter((r) => r.send), (r) => rowChecks.get(r.key) ?? []);
   const warnings = (table ? mergedFindings : findings).filter((f) => f.level === 'warning').length;
   // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
@@ -488,7 +488,7 @@ export function MailCompose({
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
     if (table) {
       const unknown = (text: string) => mergeText(text, table.columns, []).unknown;
-      const say = (names: string[]) => `${names.join('、')} という列は、読み込んだ表にありません。列の名前を直してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
+      const say = (names: string[]) => `${names.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
       const inSubject = unknown(draft.subject);
       const inBody = unknown(body);
       if (inSubject.length > 0 && !next.subject) next.subject = say(inSubject);

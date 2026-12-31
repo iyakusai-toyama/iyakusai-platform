@@ -34,7 +34,7 @@ const TABS = [
 ];
 
 export class DemoSheetSource implements SheetSource {
-  readonly account = 'iyakusai-demo-sheets@demo-project.iam.gserviceaccount.com';
+  readonly account = 'demo-sheets@sheets.example';
 
   async read(request: SheetReadRequest): Promise<SheetReadResponse> {
     if (!spreadsheetIdOf(request.url)) throw new DomainError('validation', 'Google スプレッドシートの URL を貼り付けてください（https://docs.google.com/spreadsheets/d/ で始まるもの）。', { field: 'url' });

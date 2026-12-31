@@ -59,5 +59,8 @@ export function openConnect(dataDir: string, config: ConnectConfig, options: { s
 }
 
 /** The counts beside 「承認待ち・予約」 with the batches' own. */
-export const withBatches = (counts: MailApprovalCounts, batches: { toReview: number; returned: number; failed: number } | undefined): MailApprovalCounts =>
-  batches ? { ...counts, toReview: counts.toReview + batches.toReview, returned: counts.returned + batches.returned, failed: (counts.failed ?? 0) + batches.failed } : counts;
+export function withBatches(counts: MailApprovalCounts, batches: { toReview: number; returned: number; failed: number } | undefined): MailApprovalCounts {
+  if (!batches) return counts;
+  const failed = (counts.failed ?? 0) + batches.failed;
+  return { ...counts, toReview: counts.toReview + batches.toReview, returned: counts.returned + batches.returned, ...(failed > 0 ? { failed } : {}) };
+}

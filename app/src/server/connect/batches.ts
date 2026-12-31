@@ -218,12 +218,12 @@ export class Batches {
   /** Every row's subject and text, or why the batch cannot be made (a {…} that is no column of the table). */
   private merged<R extends { line: number; title: string; cells: string[] }>(request: { columns: string[]; subject?: string; body: string }, rows: readonly R[]): (R & PreparedMessage)[] {
     if (rows.length === 0) throw validation('送信する行を 1 行以上選んでください。', 'rows');
-    if (rows.some((r) => r.cells.length !== request.columns.length)) throw validation('表の列の数が合いません。シートを読み込み直してください。', 'rows');
+    if (rows.some((r) => r.cells.length !== request.columns.length)) throw validation('表の列の数が合いません。シートをもう一度選んでください。', 'rows');
     return rows.map((r) => {
       const subject = mergeText(request.subject ?? '', request.columns, r.cells, true);
       const body = mergeText(request.body, request.columns, r.cells);
       const unknown = [...new Set([...subject.unknown, ...body.unknown])];
-      if (unknown.length > 0) throw validation(`${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を直してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`, subject.unknown.length > 0 ? 'subject' : 'body');
+      if (unknown.length > 0) throw validation(`${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`, subject.unknown.length > 0 ? 'subject' : 'body');
       return { ...r, subject: subject.text, body: body.text };
     });
   }
@@ -295,7 +295,7 @@ export class Batches {
     if (row.author_id !== user.id) throw new DomainError('forbidden', '出し直せるのは、書いた本人だけです。');
     if (row.submit_token === request.clientToken) return this.detail(user, row);
     if (row.state !== 'returned' || request.expectedVersion !== row.version) throw conflict();
-    if (request.mailboxId !== row.box_id) throw validation('出し直すときは、差出人の受信箱を変えられません。変えるときは取り下げて、新しく書いてください。', 'mailboxId');
+    if (request.mailboxId !== row.box_id) throw validation('出し直すときは、差出人の受信箱を変更できません。変更するときは取り下げて、新しく作成してください。', 'mailboxId');
     const approval = port.mode(user, row.box_id) === 'approval';
     const keep = new Set(request.keepAttachments ?? []);
     const files: NewFile[] = [...this.store.fileContents(row.id).filter((f) => keep.has(f.idx)), ...attachments.map(newFile)];

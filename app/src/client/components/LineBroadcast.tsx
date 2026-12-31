@@ -135,7 +135,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     const unknown = table ? mergeText(body, table.columns, []).unknown : [];
     if (!table && count === 0) next.to = '宛先を選んでください。';
     if (own.length === 0) next.body = '本文を入力してください。';
-    else if (unknown.length > 0) next.body = `${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を直してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
+    else if (unknown.length > 0) next.body = `${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(next);
     return Object.keys(next).length === 0;

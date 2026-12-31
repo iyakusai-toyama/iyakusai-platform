@@ -103,6 +103,7 @@ describe('the optional features at the start', () => {
       line: 'config_error',
       minutes: 'on',
       booksSheets: 'off',
+      connect: 'off',
       booksRefund: 'on',
       booksFileboxIngest: 'off',
       bank: 'off',

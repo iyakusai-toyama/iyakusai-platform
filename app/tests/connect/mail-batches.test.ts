@@ -43,6 +43,17 @@ describe('sending one mail for each row', () => {
     expect((await h.call('GET', `/api/connect/batches/${done.id}/files/0`, { cookie: member.cookie })).status).toBe(404);
   });
 
+  it('takes the draft of its form with it; a draft keeps which table was used, not its rows', async () => {
+    const { member } = await h.people('direct');
+    const request = mailBatch();
+    const content = { mailboxId: 'sponsorship', to: '', cc: '', bcc: '', replyTo: '', subject: request.subject, body: request.body, replyDue: '', dueSentence: true, note: '', clientToken: request.clientToken, attachments: [], table: { source: request.source, rows: 2 } };
+    const draft = await h.call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content } });
+    expect(draft.json).toMatchObject({ content: { table: { source: '合成の一覧 › シート1', rows: 2 } } });
+    expect((await h.call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content: { ...content, table: { ...content.table, cells: ['合成商店'] } } } })).status).toBe(400);
+    expect((await h.create(member, request)).status).toBe(201);
+    expect((await h.call('GET', '/api/mail/drafts', { cookie: member.cookie })).json.drafts).toEqual([]);
+  });
+
   it('answers the same form a second time with the batch it made', async () => {
     const { chair, member } = await h.people('direct');
     const request = mailBatch();
@@ -269,6 +280,29 @@ describe('mail that needs an approval', () => {
     expect(done.decidedByName).toBe('合成 委員長');
     expect(h.sent).toHaveLength(2);
     expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: chair.cookie })).json.done.map((b: { id: string }) => b.id)).toEqual([made.json.id]);
+  });
+
+  it('gives the reviewer the checks of every row, and the author the words that came with the approval', async () => {
+    const { chair, member } = await h.people('approval');
+    const outsider = await h.signIn(OTHER, '21000003');
+    // 2027-01-15 is a Friday: only the second row's date has the wrong weekday. No row has a signature.
+    const made = await h.create(member, { body: '{団体名} ご担当者様\n\n搬入は {搬入時刻} です。', rows: [row(2, '合成商店', undefined, ['合成商店', '2027年1月15日（金）']), row(3, '合成薬局', undefined, ['合成薬局', '2027年1月15日（月）'])] });
+    const checks = (who: Person) => h.call('GET', `/api/connect/batches/${made.json.id}/checks`, { cookie: who.cookie });
+    const seen = await checks(chair);
+    expect(seen.status, seen.body).toBe(200);
+    const found = seen.json.findings as { text: string; rows: { count: number; all: boolean; first: { line: number } } }[];
+    expect(found.find((f) => f.text.includes('曜日が違います'))?.rows).toMatchObject({ count: 1, all: false, first: { line: 3 } });
+    expect(found.find((f) => f.text.includes('署名が見当たりません'))?.rows).toMatchObject({ count: 2, all: true });
+    expect((await checks(member)).json).toEqual({ findings: [] });
+    expect((await checks(outsider)).status).toBe(404);
+
+    expect((await h.step(chair, made.json.id, 'approve', { expectedVersion: 1, comment: '次からは曜日も確認してください' })).json).toMatchObject({ approvalComment: '次からは曜日も確認してください', returnComment: null });
+    const done = await h.until(member, made.json.id, 'done');
+    expect(done).toMatchObject({ approvalComment: '次からは曜日も確認してください', returnComment: null });
+    expect(done.history.find((x) => x.action === 'approved')?.detail).toBe('次からは曜日も確認してください');
+    // The notice says that there are words, and not what they are.
+    await eventually(() => expect(h.notices.some((n) => n.text.includes('承認') && n.text.includes('申し送り'))).toBe(true));
+    expect(h.notices.every((n) => !n.text.includes('曜日も確認'))).toBe(true);
   });
 
   it('comes back with the reviewer\'s words, opens in the form again, and waits once more', async () => {
