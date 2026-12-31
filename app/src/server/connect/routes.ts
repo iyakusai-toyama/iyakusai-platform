@@ -10,6 +10,7 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { readSendForm, sendFormBytes, sendFormParser, type SendFormLimits } from '../mailbox/send-form.js';
 import { BATCH_ROUND_MS, type Batches } from './batches.js';
+import { isGasToken } from './gas.js';
 import type { LinePort } from './port.js';
 import type { SheetSource } from './sheet-source.js';
 
@@ -58,7 +59,7 @@ const title = z.string().max(TABLE_CELL_MAX);
 const cells = z.array(z.string().max(TABLE_CELL_MAX)).max(TABLE_COLUMNS_MAX);
 const recipientList = z.array(z.string().max(400)).max(100);
 const table = {
-  clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
+  clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).refine((token) => !isGasToken(token)),
   source: z.string().max(400),
   // A repeated name has its number after it (columnNames).
   columns: z.array(z.string().min(1).max(COLUMN_NAME_MAX + 10)).max(TABLE_COLUMNS_MAX),

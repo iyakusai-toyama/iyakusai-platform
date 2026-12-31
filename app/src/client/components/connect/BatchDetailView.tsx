@@ -13,6 +13,8 @@ import { MergeChecks } from './MergeParts';
 
 // One 差し込み送信 (2026-12-31): how far it is, what can be done with it now, and every row with what it got. It goes out
 // on the server; this screen looks again while it does. A reviewer approves or returns it here, as a whole.
+// The one mail a connection asked for (2027-01-01, `asked`) is approved here too: it has no rows, and what is sent back
+// or taken back waits in 「連携からの送信待ち」 again.
 
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 const LOOK_AGAIN_MS = 3_000;
@@ -24,7 +26,7 @@ const SHOWN = 200;
 /** What needs a look first. */
 const ORDER: Record<BatchItemStatus, number> = { failed: 0, unknown: 1, sending: 2, waiting: 2, sent: 2, canceled: 2 };
 
-function Item({ batchId, item, onOpenThread, onOpenConversation }: { batchId: string; item: BatchItemView; onOpenThread?: ((threadId: string) => void) | undefined; onOpenConversation?: ((conversationId: string) => void) | undefined }) {
+function Item({ batchId, item, single, onOpenThread, onOpenConversation }: { batchId: string; item: BatchItemView; /** Of no table: its row has no number. */ single: boolean; onOpenThread?: ((threadId: string) => void) | undefined; onOpenConversation?: ((conversationId: string) => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<BatchMessage | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -46,11 +48,11 @@ function Item({ batchId, item, onOpenThread, onOpenConversation }: { batchId: st
         <span className="batch-item-name">
           <strong>{item.title}</strong>
           <span className="hint">
-            {n(item.line)} 行目{item.to && item.to !== item.title ? `・${item.to}` : ''}
+            {[...(single ? [] : [`${n(item.line)} 行目`]), ...(item.to && item.to !== item.title ? [item.to] : [])].join('・')}
           </span>
         </span>
         <span className={`chip batch-item-${item.status}`}>{BATCH_ITEM_LABELS[item.status]}</span>
-        <button type="button" className="quiet" aria-expanded={open} onClick={() => void toggle()} aria-label={`${n(item.line)} 行目「${item.title}」の内容を${open ? '閉じる' : '表示'}`} data-testid="batch-item-show">
+        <button type="button" className="quiet" aria-expanded={open} onClick={() => void toggle()} aria-label={`${single ? '' : `${n(item.line)} 行目`}「${item.title}」の内容を${open ? '閉じる' : '表示'}`} data-testid="batch-item-show">
           {open ? '閉じる' : '内容'}
         </button>
       </div>
@@ -122,7 +124,7 @@ function Items({ detail, onOpenThread, onOpenConversation }: { detail: BatchDeta
       )}
       <ul className="batch-item-list">
         {rows.slice(0, shown).map((i) => (
-          <Item key={i.idx} batchId={detail.id} item={i} onOpenThread={onOpenThread} onOpenConversation={onOpenConversation} />
+          <Item key={i.idx} batchId={detail.id} item={i} single={detail.asked} onOpenThread={onOpenThread} onOpenConversation={onOpenConversation} />
         ))}
         {rows.length > shown && (
           <li>
@@ -265,7 +267,7 @@ export function BatchDetailView({
     return (
       <div className="thread-detail approval-detail">
         <p className="status error" role="alert" data-testid="batch-not-found">
-          この差し込み送信は見つからないか、閲覧する権限がありません。
+          この送信は見つからないか、閲覧する権限がありません。
         </p>
         {onClose && (
           <button type="button" className="secondary" onClick={onClose}>
@@ -278,7 +280,7 @@ export function BatchDetailView({
   if (!detail) return <LoadStatus loader={loader} what="差し込み送信" />;
 
   const unit = unitOf(kind);
-  const { counts, count, state } = detail;
+  const { counts, count, state, asked } = detail;
   const verb = mock ? '模擬送信' : '送信';
   const tried = counts.sent + counts.failed + counts.unknown;
   const left = batchLeft(counts) + counts.canceled;
@@ -293,8 +295,8 @@ export function BatchDetailView({
   const withdraw =
     mode === 'withdraw' ? (
       <div className="actions">
-        <span className="approval-ask">取り下げると、添付ファイルごと消えて元に戻せません。取り下げますか？</span>
-        <button type="button" className="danger" disabled={busy} onClick={() => void step('withdraw', '取り下げました。このメールは送信されません。')} data-testid="batch-withdraw-yes">
+        <span className="approval-ask">{asked ? '取り下げると、この内容は「連携からの送信待ち」に戻ります。取り下げますか？' : '取り下げると、添付ファイルごと消えて元に戻せません。取り下げますか？'}</span>
+        <button type="button" className="danger" disabled={busy} onClick={() => void step('withdraw', asked ? '取り下げました。「連携からの送信待ち」に戻りました。' : '取り下げました。このメールは送信されません。')} data-testid="batch-withdraw-yes">
           {busy ? '取り下げています…' : '取り下げる'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
@@ -322,8 +324,10 @@ export function BatchDetailView({
         <p className="facts-line">
           <BatchStateChip state={state} />
           <span className="mailbox-badge">{detail.from.name}</span>
-          <span>差し込み送信・{n(count)} {unit}</span>
-          <span>書いた人：{detail.authorName}</span>
+          <span>{asked ? detail.source : `差し込み送信・${n(count)} ${unit}`}</span>
+          <span>
+            {asked ? '依頼した人' : '書いた人'}：{detail.authorName}
+          </span>
           <span>{fmtDate(detail.createdAt)}</span>
         </p>
         {onClose && (
@@ -345,8 +349,8 @@ export function BatchDetailView({
           <span className="approval-comment">{detail.returnComment}</span>
         </p>
       )}
-      {state === 'pending' && detail.mine && <p className="status info">校閲者の承認を待っています。承認されると、1 通ずつ{verb}されます。</p>}
-      {state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
+      {state === 'pending' && detail.mine && <p className="status info">校閲者の承認を待っています。承認されると、{asked ? '' : '1 通ずつ'}{verb}されます。</p>}
+      {state === 'withdrawn' && <p className="status info">{asked ? '送信されていません。内容は「連携からの送信待ち」に戻りました。' : '書いた人が取り下げました。送信されていません。'}</p>}
 
       {!['pending', 'returned', 'withdrawn'].includes(state) && (
         <section className="batch-progress" aria-label="進み具合" data-testid="batch-progress">
@@ -363,7 +367,7 @@ export function BatchDetailView({
                 {detail.retryAt ? ` ${fmtDate(detail.retryAt)} ごろ、自動で続きを${verb}します。` : ''}
               </p>
             ) : (
-              <p className="hint">1 {unit}ずつ{verb}しています。この画面を閉じても続きます。</p>
+              <p className="hint">{asked ? '' : `1 ${unit}ずつ`}{verb}しています。この画面を閉じても続きます。</p>
             ))}
           {state === 'paused' && (
             <p className="status warning" role="alert" data-testid="batch-reason">
@@ -428,7 +432,7 @@ export function BatchDetailView({
           <dd>{detail.from.address ? `${detail.from.name} <${detail.from.address}>` : detail.from.name}</dd>
           <dt>宛先</dt>
           <dd data-testid="batch-source">
-            「{detail.source}」の {n(count)} {unit}
+            {asked ? detail.items[0]?.to : `「${detail.source}」の ${n(count)} ${unit}`}
           </dd>
           {detail.cc.length > 0 && (
             <>
@@ -518,7 +522,7 @@ export function BatchDetailView({
             >
               <label htmlFor="batch-return-comment">差し戻す理由（書いた人に見えます）</label>
               <textarea id="batch-return-comment" rows={3} value={comment} maxLength={MAIL_APPROVAL_COMMENT_MAX} onChange={(e) => setComment(e.target.value)} data-testid="batch-return-text" />
-              <p className="field-hint">どこをどう修正してほしいかを書きます。送信しないでほしい行があるときは、その行の名前も書いてください。</p>
+              <p className="field-hint">どこをどう修正してほしいかを書きます。{!asked && '送信しないでほしい行があるときは、その行の名前も書いてください。'}</p>
               <div className="actions">
                 <button type="submit" disabled={busy || !comment.trim()} data-testid="batch-return-send">
                   {busy ? '差し戻し中…' : '差し戻す'}
@@ -539,11 +543,11 @@ export function BatchDetailView({
               </div>
               <label className="confirm-check">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || !checked} data-testid="batch-confirm" />
-                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この内容の {n(count)} 通を、1 通ずつ{mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}
+                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この内容{asked ? 'を、' : `の ${n(count)} 通を、1 通ずつ`}{mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}
               </label>
               <div className="actions">
-                <button type="button" disabled={!confirmed || busy} onClick={() => void step('approve', `承認しました。${n(count)} 通の${verb}を始めました。`, { comment: handover })} data-testid="batch-approve">
-                  {busy ? '承認中…' : `承認して ${n(count)} 通を${verb}`}
+                <button type="button" disabled={!confirmed || busy} onClick={() => void step('approve', asked ? `承認しました。${verb}を始めました。` : `承認しました。${n(count)} 通の${verb}を始めました。`, { comment: handover })} data-testid="batch-approve">
+                  {busy ? '承認中…' : asked ? `承認して${verb}` : `承認して ${n(count)} 通を${verb}`}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('return')} data-testid="batch-return-open">
                   差し戻す…

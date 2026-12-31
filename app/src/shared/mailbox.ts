@@ -244,6 +244,10 @@ export interface MailApprovalCounts {
   returned: number;
   /** This person's own scheduled mail that could not be sent at its time (2026-12-31); absent: none. */
   failed?: number;
+  /** Mail a connection asked for that needs this person: it waits to be sent, or nobody can tell whether it went out (設定 › 外部との連携, 2027-01-01); absent: none. */
+  asked?: number;
+  /** The same of the official LINE. */
+  askedLine?: number;
 }
 
 /** What a request would send; the same fields as MailSendRequest without the token. */

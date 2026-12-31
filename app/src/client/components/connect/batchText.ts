@@ -16,6 +16,7 @@ export const BATCH_ACTION_LABELS: Record<BatchAction, string> = {
   stopped: '残りを送信しないで終了',
   retried: '送信できなかった分をもう一度送信',
   finished: '送信を終了',
+  given_back: '送信待ちに戻す',
 };
 
 export const unitOf = (kind: BatchKind) => (kind === 'line' ? '人' : '通');

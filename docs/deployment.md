@@ -130,7 +130,7 @@ services:
 | `print-forms/` | 事務 › 印刷 の「申請・報告の用紙を印刷」に出す用紙の PDF と一覧 `forms.json`（`mailbox.json` と同じフォルダの中。任意）。置く・差し替えるときに再起動は要らない。説明は [print.md](../app/docs/print.md) |
 | `site-stats.json` | Webサイトの閲覧数（Google アナリティクス。`mailbox.json` と同じフォルダ。任意）。あれば「事務」に「Webサイトの閲覧数」が出る。下の「Webサイトの閲覧数」 |
 | `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
-| `connect.json` | メールと公式LINE の「シートから選ぶ」と差し込み送信（`mailbox.json` と同じフォルダ。任意）。あれば、送信できる委員の作成欄に出る。説明は [app/docs/connect.md](../app/docs/connect.md) |
+| `connect.json` | メールと公式LINE の「シートから選ぶ」と差し込み送信、GAS から送信を頼む連携（`mailbox.json` と同じフォルダ。任意）。あれば、送信できる委員の作成欄と 設定 ›「外部との連携」に出る。説明は [app/docs/connect.md](../app/docs/connect.md) |
 | `connect-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。読み取り専用。**この機能だけのアカウントにする**。会計のマスターシートと同じ鍵は受け付けない。権限 600） |
 | `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿・物品・当日の連絡板・組織と設定を読ませる、届いたメールを整理させる、予定と決定事項に書かせる、掲示板への投稿とメールの承認を用意させることもできる。投稿・承認・送信を押すのは画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
@@ -295,13 +295,17 @@ docker exec <コンテナ名> node dist/server/ops/backup.js
 
 ## 6. GAS の設置
 
-GAS は 3 つあります。どれも Gmail・ドライブに対して読むか作るだけで、上書き・削除はしません。鍵は「プロジェクトの設定 → スクリプト プロパティ」に置き、コードやシートに書きません。
+GAS は 4 つあります。どれも Gmail・ドライブに対して読むか作るだけで、上書き・削除はしません。鍵は「プロジェクトの設定 → スクリプト プロパティ」に置き、コードやシートに書きません。
 
 | スクリプト | 置くアカウント | スクリプト プロパティ | 役目 |
 |---|---|---|---|
 | [`app/deploy/unified/gas/send_mail_to_app.gs`](../app/deploy/unified/gas/send_mail_to_app.gs) | 委員会の共用アカウント（新着）。過去の分は別のアカウントで 1 回だけ | `INGEST_KEY`（`mailbox.json` の `ingestKeyFile` と同じ値） | Gmail のメールを 1 通ずつ統合アプリの `/v1/mail/ingest` へ送る |
 | [`app/deploy/unified/gas/sync_rental_to_drive.gs`](../app/deploy/unified/gas/sync_rental_to_drive.gs) | ドライブに書けるアカウント。**1 つのプロジェクトにだけ**置く | `RENTAL_SYNC_KEY`（`SMM_RENTAL_DRIVE_SYNC_KEY_FILE` と同じ値） | 物品の写真・記録・状況の一覧を、統合アプリから署名付きで取ってドライブに作る |
 | [`gas/mail/collect_mail.gs`](../gas/mail/collect_mail.gs) | 委員会の共用アカウント | `RAW_FOLDER_ID`・`ATT_FOLDER_ID` | メールを月ごとの JSONL としてドライブに保存する（Bot の資料の検索用） |
+
+| [`app/deploy/unified/gas/iyakusai_connect.gs`](../app/deploy/unified/gas/iyakusai_connect.gs) | 送信を頼みたい GAS のプロジェクト（いくつでも） | `IYAKUSAI_MAIL_KEY`・`IYAKUSAI_LINE_KEY`（アプリの 設定 ›「外部との連携」で発行） | メールと公式LINE の送信を統合アプリの `/v1/connect/*` に頼む |
+
+`iyakusai_connect.gs` は、設定の画面からアプリの URL の入ったものをコピーして貼ります。使い方は [app/docs/connect.md](../app/docs/connect.md) の「GAS から送信を頼む」で、下の手順（鍵の環境変数・トリガー）は要りません。
 
 手順：
 

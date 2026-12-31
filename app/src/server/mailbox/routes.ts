@@ -656,7 +656,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const { canOpen, reauthRequired } = accessOf(session);
     const open = canOpen && !reauthRequired;
     // The approval counts exist only with sending (absent otherwise, as on a server before 2026-11-11).
-    return { enabled: true, canOpen, reauthRequired, idleHours: rt.config.idleHours, unhandledTotal: open ? service.unhandledTotal() : null, ...(approvals ? { approvals: open ? withBatches(approvals.counts(deps.requireUser(request)), connect?.batches?.counts(deps.requireUser(request))) : null } : {}), ...(open ? { sentBox: true as const } : {}) };
+    return { enabled: true, canOpen, reauthRequired, idleHours: rt.config.idleHours, unhandledTotal: open ? service.unhandledTotal() : null, ...(approvals ? { approvals: open ? withBatches(approvals.counts(deps.requireUser(request)), connect, deps.requireUser(request)) : null } : {}), ...(open ? { sentBox: true as const } : {}) };
   });
 
   // Mailbox names and counts (home screen and side bar): needs the idle limit, but is not mail use.
@@ -819,7 +819,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // without it the compose window keeps the text in memory.
   const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
   if (drafts) app.addHook('onClose', async () => drafts.close());
-  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, connect: connect?.view ?? null, ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
+  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, connect: connect?.view ?? null, ...(connect ? { integrationLabel: connect.integrationLabel } : {}), ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
   if (connect) {
     const lineStore = line?.store ?? null;
     connect.register(app, {
@@ -919,6 +919,7 @@ export interface MailSendRouteContext {
   sendDueIntervalMs?: number;
   /** Recipients from a spreadsheet and 差し込み送信 (2026-12-31, connect/); null or absent: off. */
   connect?: ConnectView | null;
+  integrationLabel?: ConnectRuntime['integrationLabel'];
 }
 
 /** The routes of sending: the send options, 送信箱, the drafts, the approvals and the send. */
@@ -928,7 +929,7 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
   // 送信箱 (2026-11-23): mail sent from the committee mailboxes, read like the thread list.
   app.get('/api/mail/sent', async (request): Promise<MailSentResponse> => {
     const user = reader(request, true);
-    return service.listSent(user, ctx.parse(sentQuery, request.query), (address) => signatures?.ownerOf(address) ?? null);
+    return service.listSent(user, ctx.parse(sentQuery, request.query), (address) => signatures?.ownerOf(address) ?? null, ctx.integrationLabel);
   });
 
   // The mailboxes this person writes from: the ones they send from at once and, in mailbox order with them, the ones

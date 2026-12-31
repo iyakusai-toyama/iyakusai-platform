@@ -90,6 +90,7 @@ import type { MailFiles } from '../books/filebox/from-mail.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { canReplyLine } from '../line/access.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
+import { GAS_SEND_PATHS } from '../connect/gas-routes.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
 import { registerPassUseRoutes } from '../pass-uses/routes.js';
@@ -558,6 +559,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // AI assistants (MCP, 2026-12-18): the endpoint and its token routes, from a program; each checks its own token
       // (and refuses a foreign Origin itself); 404 while off.
       ...MCP_SERVER_PATHS,
+      ...Object.values(GAS_SEND_PATHS),
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.

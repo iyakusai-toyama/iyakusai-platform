@@ -238,6 +238,8 @@ export interface OutboxIntent {
   via?: SendChannel;
   /** One of the intents of a broadcast: one per recipient. A push with its own retry key since 2026-12-03; before, one multicast's intents shared a key. */
   broadcastId?: string;
+  /** It did not go out and waits for a person in 「連携からの送信待ち」 (2027-01-01, connect/gas.ts): sent from there, never tried again from here. */
+  handedBack?: true;
 }
 
 export interface OutboxImage {

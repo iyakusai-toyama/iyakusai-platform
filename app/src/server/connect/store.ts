@@ -81,9 +81,12 @@ CREATE INDEX IF NOT EXISTS batch_history_batch ON batch_history(batch_id, id);
 /** The history's actor for a step the app took by itself. */
 export const APP_ACTOR = '';
 
+/** The submit tokens of the connections' requests (gas.ts, isGasToken). */
+const GAS_TOKENS = `gr_${'[0-9a-f]'.repeat(32)}_[0-9]*`;
+
 /** What goes with every message of a batch; `mail` or `line` by its kind. */
 export interface BatchOptions {
-  mail?: { cc: string[]; bcc: string[]; replyTo: string | null; replyDue: string | null };
+  mail?: { cc: string[]; bcc: string[]; replyTo: string | null; replyDue: string | null; automated?: true };
   line?: { imageIds: string[]; fileIds: string[]; publicDays: LinePublicDays; until: string | null };
 }
 
@@ -206,6 +209,11 @@ export class ConnectStore {
     return (this.db.prepare('SELECT * FROM batches WHERE submit_token=?').get(submitToken) as unknown as BatchRow | undefined) ?? null;
   }
 
+  /** The token of the form (or the connection's request) that made the batch of this message. */
+  submitTokenOf(itemToken: string): string | null {
+    return (this.db.prepare('SELECT b.submit_token AS t FROM batch_items i JOIN batches b ON b.id=i.batch_id WHERE i.token=?').get(itemToken) as { t: string } | undefined)?.t ?? null;
+  }
+
   counts(id: string): BatchCounts {
     const out = emptyCounts();
     for (const r of this.db.prepare(COUNTS).all(id) as { status: BatchItemStatus; n: number }[]) out[r.status] = Number(r.n);
@@ -240,10 +248,11 @@ export class ConnectStore {
   }
 
   /** This person's batches in these states (theirs, or approved by them), the last changed first. */
+  /** Without the one-message batches of the connections (gas.ts), except while they wait for an approval. */
   ofPerson(kind: BatchKind, userId: string, states: readonly BatchState[], limit: number): BatchRow[] {
     return this.db
-      .prepare(`SELECT * FROM batches WHERE kind=? AND (author_id=? OR decided_by=?) AND state IN (${states.map(() => '?').join(',')}) ORDER BY updated_at DESC, id LIMIT ?`)
-      .all(kind, userId, userId, ...states, limit) as unknown as BatchRow[];
+      .prepare(`SELECT * FROM batches WHERE kind=? AND (author_id=? OR decided_by=?) AND state IN (${states.map(() => '?').join(',')}) AND (state='pending' OR submit_token NOT GLOB ?) ORDER BY updated_at DESC, id LIMIT ?`)
+      .all(kind, userId, userId, ...states, GAS_TOKENS, limit) as unknown as BatchRow[];
   }
 
   // ---- a person's steps

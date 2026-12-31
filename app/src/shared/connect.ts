@@ -349,6 +349,8 @@ export interface BatchSummary {
   counts: BatchCounts;
   authorName: string;
   mine: boolean;
+  /** The one message of a connection's request (設定 › 外部との連携, 2027-01-01). */
+  asked: boolean;
   /** This person may approve or return it. */
   canReview: boolean;
   createdAt: string;
@@ -373,7 +375,7 @@ export interface BatchItemView {
   conversationId: string | null;
 }
 
-export type BatchAction = 'submitted' | 'resubmitted' | 'approved' | 'returned' | 'withdrawn' | 'started' | 'paused' | 'paused_by_app' | 'resumed' | 'stopped' | 'retried' | 'finished';
+export type BatchAction = 'submitted' | 'resubmitted' | 'approved' | 'returned' | 'withdrawn' | 'started' | 'paused' | 'paused_by_app' | 'resumed' | 'stopped' | 'retried' | 'finished' | 'given_back';
 
 export interface BatchDetail extends BatchSummary {
   subject: string;

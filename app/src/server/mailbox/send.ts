@@ -215,11 +215,11 @@ export class MailSender {
    * One mail of a batch (差し込み送信, connect/, 2026-12-31) that needed no approval: by the author's own right, looked
    * at again for each.
    */
-  async sendOfBatch(author: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date): Promise<MailSendResponse> {
+  async sendOfBatch(author: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date, automated = false): Promise<MailSendResponse> {
     if (author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できません。');
     const known = this.known(author, request.clientToken, now);
     if (known) return known;
-    return this.deliver(author, [author], this.directMailbox(author, request.mailboxId), request, attachments, now, dueFrom);
+    return this.deliver(author, [author], this.directMailbox(author, request.mailboxId), request, attachments, now, dueFrom, automated);
   }
 
   /**
@@ -282,7 +282,7 @@ export class MailSender {
   }
 
   /** Sends one checked mail with `user` as the sender of record. */
-  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date): Promise<MailSendResponse> {
+  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date, automated = false): Promise<MailSendResponse> {
     const privately = this.privately(request);
     const replyDue = request.replyDue ?? null;
     this.checkDue(dueHolders, from, replyDue, dueFrom);
@@ -305,6 +305,7 @@ export class MailSender {
         references: reply?.references ?? [],
         date: now,
         attachments,
+        automated,
       });
     } catch (err) {
       if (err instanceof ComposeError) throw validation(err.message, 'body');

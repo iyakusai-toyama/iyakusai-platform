@@ -32,6 +32,8 @@ export interface OutgoingMail {
   references: string[];
   date: Date;
   attachments: OutgoingAttachment[];
+  /** No person wrote it for this recipient (RFC 3834): the automatic replies of the other side leave it alone. */
+  automated?: boolean;
   /** Extra `X-` headers in plain ASCII (the login code mail's mark, 2026-11-30). */
   extraHeaders?: { name: string; value: string }[];
 }
@@ -139,6 +141,7 @@ export function buildRawMail(m: OutgoingMail): Buffer {
     `Message-ID: ${ids([m.messageId])}`,
     ...(m.inReplyTo ? [`In-Reply-To: ${ids([m.inReplyTo])}`] : []),
     ...(m.references.length > 0 ? [`References: ${ids(m.references)}`] : []),
+    ...(m.automated ? ['Auto-Submitted: auto-generated'] : []),
     ...(m.extraHeaders ?? []).map((h) => {
       if (!EXTRA_HEADER_NAME.test(h.name) || !EXTRA_HEADER_VALUE.test(h.value)) throw new ComposeError('追加のヘッダーが正しくありません。');
       return `${h.name}: ${h.value}`;

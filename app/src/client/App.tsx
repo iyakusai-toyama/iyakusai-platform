@@ -1219,13 +1219,19 @@ function AppScreens() {
   // Approval before sending (2026-11-11): the waiting mail has its own list in the mail tab, when the server has it.
   // The demo's sending (2026-12-16) reads its counts from /api/demo/mail.
   const approvalCounts = committeeMail?.approvals ?? demoStatus?.approvals ?? null;
-  const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0) + (approvalCounts?.failed ?? 0);
+  const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0) + (approvalCounts?.failed ?? 0) + (approvalCounts?.asked ?? 0);
   const approvalView = !lineTab && !isAdminView && !!approvalCounts && !!route.approval;
   const approvalId = approvalView && route.approval !== 'list' ? route.approval : null;
   const approvalEntry = !!approvalCounts && (canSendMail || approvalTotal > 0 || approvalView);
   const approvalBadge = approvalTotal > 0 && (
-    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : '', approvalCounts?.failed ? `送信できなかった予約・止まった差し込み送信 ${approvalCounts.failed} 件` : ''].filter(Boolean).join('・')}>
+    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : '', approvalCounts?.failed ? `送信できなかった予約・止まった差し込み送信 ${approvalCounts.failed} 件` : '', approvalCounts?.asked ? `連携からの送信で確認が必要 ${approvalCounts.asked} 件` : ''].filter(Boolean).join('・')}>
       {approvalTotal}
+    </span>
+  );
+  // The same of the official LINE (2027-01-01): on the button of its send screen, where they are.
+  const lineAskedBadge = !!approvalCounts?.askedLine && (
+    <span className="count-badge" aria-label={`連携からの送信で確認が必要 ${approvalCounts.askedLine} 件`}>
+      {approvalCounts.askedLine}
     </span>
   );
   // 送信箱 (2026-11-23): mail sent from the committee mailboxes, for everyone who reads the mail (sending or not).
@@ -1370,7 +1376,7 @@ function AppScreens() {
                   onClick={openSend}
                   data-testid="line-broadcast-side"
                 >
-                  公式LINEを送信
+                  公式LINEを送信{lineAskedBadge}
                 </button>
                 <p className="hint">選んだ相手に送信します。</p>
               </section>
@@ -1442,7 +1448,7 @@ function AppScreens() {
                       送信
                     </h2>
                     <button type="button" className="secondary" onClick={openSend} data-testid="line-broadcast-open">
-                      公式LINEを送信
+                      公式LINEを送信{lineAskedBadge}
                     </button>
                   </section>
                 )}
@@ -1660,7 +1666,7 @@ function AppScreens() {
                 </section>
               )}
               {approvalView ? (
-                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} mock={demoMail} batches={!!sendOptions?.connect} />
+                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} onChanged={bump} mock={demoMail} batches={!!sendOptions?.connect} />
               ) : sentView ? (
                 <MailSentList
                   mailboxId={route.mailboxId}

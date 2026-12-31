@@ -1,7 +1,8 @@
-import type { LineBatchRequest } from '../../shared/connect.js';
+import { matchLinePeople, type LineBatchRequest } from '../../shared/connect.js';
+import type { GasAccount } from '../../shared/gasConnect.js';
 import type { OutboxView } from '../../shared/line.js';
 import { DomainError, type User } from '../domain/types.js';
-import { sendingAccount } from '../line/broadcast.js';
+import { broadcastOptions, sendingAccount } from '../line/broadcast.js';
 import { beginDirect, directIntents, mayHaveArrived, maySend, nextTry, prepareDirect, PUBLIC_ENDED, publicEnded, retryWindowOpen } from '../line/direct.js';
 import { shownTitle } from '../line/names.js';
 import { beginRetry, isQuotaError, type PreviewQuota, type SendContext } from '../line/reply.js';
@@ -85,7 +86,19 @@ export class OfficialLinePort implements LinePort {
     return conv ? shownTitle(this.state, conv) : '（見つからない会話）';
   }
 
-  async prepare(user: User, request: Omit<LineBatchRequest, 'clientToken' | 'rows' | 'source' | 'columns' | 'skipped'>, messages: (PreparedMessage & { conversationId: string })[]): Promise<{ bodies: string[]; until: string | null }> {
+  integrationAccounts(user: User): GasAccount[] {
+    return this.state.accounts.filter((a) => a.kind === 'official_account' && (a.outbound === 'push' || a.outbound === 'push_mock') && maySend(this.state, user, a.id))
+      .map((a) => ({ kind: 'line', id: a.id, name: a.name, automatic: true }));
+  }
+
+  integrationRecipient(user: User, accountId: string, name: string): string {
+    const { recipients } = broadcastOptions(this.state, user, accountId, this.nowMs(), this.deps.sendContext());
+    const { exact } = matchLinePeople(name, recipients);
+    if (exact.length !== 1) throw new DomainError('validation', exact.length > 1 ? '同じ名前・ラベルの会話が複数あるため、相手が 1 人に決まりません。' : 'この名前・ラベルの、送信できる会話がありません。', { field: 'name' });
+    return exact[0]!;
+  }
+
+  async prepare(user: User, request: Omit<LineBatchRequest, 'clientToken' | 'rows' | 'source' | 'columns' | 'skipped'>, messages: (Omit<PreparedMessage, 'line'> & { line: number | null; conversationId: string })[]): Promise<{ bodies: string[]; until: string | null }> {
     // Permission first (nothing is asked of LINE for someone who may not send), then LINE's count.
     const account = sendingAccount(this.state, user, request.accountId);
     const quota = await this.deps.quota(account.id);
@@ -106,6 +119,13 @@ export class OfficialLinePort implements LinePort {
     const intent = this.latest(token);
     if (intent?.status === 'accepted') return { kind: 'sent', ref: intent.conversationId };
     return intent && mayHaveArrived(intent) ? UNSURE : null;
+  }
+
+  handBack(token: string): void {
+    if (!this.latest(token)) return;
+    this.deps.store.transact((s) => {
+      directIntents(s, token).at(-1)!.handedBack = true;
+    });
   }
 
   async send(job: LineJob): Promise<SendOutcome> {

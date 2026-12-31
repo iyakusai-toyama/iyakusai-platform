@@ -1,4 +1,5 @@
 import { SEND_DUPLICATE, SEND_UNKNOWN } from '../../shared/mailbox.js';
+import type { GasAccount } from '../../shared/gasConnect.js';
 import { DomainError, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { CommitteeAddresses } from '../mailbox/addresses.js';
@@ -55,6 +56,16 @@ export class CommitteeMailPort implements MailPort {
     return recipient.join('、');
   }
 
+  integrationAccounts(user: User): GasAccount[] {
+    const direct = new Set(this.sender.options(user).from.map((choice) => choice.mailboxId));
+    const approval = this.service.writeMailboxes(user).approval;
+    return this.addresses.mailboxes.flatMap((box) =>
+      this.sender.sendableMailbox(box.id) && (direct.has(box.id) || approval.has(box.id))
+        ? [{ kind: 'mail' as const, id: box.id, name: box.name, automatic: direct.has(box.id) && !approval.has(box.id) }]
+        : [],
+    );
+  }
+
   mode(user: User, mailboxId: string): 'direct' | 'approval' {
     if (!user.disabled && this.service.writeMailboxes(user).approval.has(mailboxId) && this.sender.sendableMailbox(mailboxId)) return 'approval';
     this.sender.directMailbox(user, mailboxId);
@@ -85,12 +96,15 @@ export class CommitteeMailPort implements MailPort {
   async send(job: MailJob): Promise<SendOutcome> {
     const request = { clientToken: job.token, mailboxId: job.mailboxId, to: job.to, cc: job.cc, bcc: job.bcc, subject: job.subject, body: job.body, replyToReceiptId: null, markThreadDone: false, replyTo: job.replyTo, replyDue: job.replyDue };
     try {
-      const result = job.approver === undefined ? await this.sender.sendOfBatch(job.author, request, job.files, job.now, job.dueFrom) : await this.sender.sendApproved(job.author, job.approver, request, job.files, job.now, job.dueFrom);
+      const result = job.approver === undefined ? await this.sender.sendOfBatch(job.author, request, job.files, job.now, job.dueFrom, job.automated) : await this.sender.sendApproved(job.author, job.approver, request, job.files, job.now, job.dueFrom);
       return { kind: 'sent', ref: result.threadId };
     } catch (err) {
       return mailOutcome(err);
     }
   }
+
+  /** A mail is sent by its batch alone. */
+  handBack(): void {}
 
   known(token: string): KnownOutcome | null {
     const known = this.store.outgoingByToken(token);

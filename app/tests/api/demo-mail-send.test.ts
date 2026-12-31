@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DemoMailStatusResponse, MailApprovalDetail, MailApprovalsResponse, MailSendOptions, MailSentResponse } from '../../src/shared/mailbox.js';
 import { APPROVAL_NEEDED } from '../../src/shared/mailbox.js';
+import type { GasQueueResponse } from '../../src/shared/gasConnect.js';
 import type { MailDraftsResponse } from '../../src/shared/mailDrafts.js';
 import { loadConfig } from '../../src/server/config.js';
 import { DEMO_MAIL_DIR, FULL_USER_ID } from '../../src/server/demo-extras/context.js';
@@ -72,7 +73,7 @@ describe('the demo sending (full data)', () => {
       expect(before.items[0]).toMatchObject({ state: 'sent', threadId: null, attachments: 1, privateSend: { to: ['reserve@rentacar.example'], cc: [], bcc: [] } });
       expect(options.privateSend).toBeDefined();
       expect((await drafts(runtime)).map((d) => d.subject)).toEqual(['出展ブースの配置について']);
-      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
+      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0, asked: 2 });
 
       const result = await post(runtime, FULL_USER_ID, '/api/mail/send', mail('mbx-support', 'デモの模擬送信'));
       expect(result.status, result.body).toBe(200);
@@ -121,7 +122,7 @@ describe('the demo sending (full data)', () => {
       expect(asked.status, asked.body).toBe(201);
       const request = asked.json<MailApprovalDetail>();
       expect(request.state).toBe('pending');
-      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 2, returned: 0 });
+      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 2, returned: 0, asked: 2 });
 
       const approved = await call(runtime, FULL_USER_ID, 'POST', `/api/mail/approvals/${request.id}/approve`, { expectedVersion: request.version });
       expect(approved.status, approved.body).toBe(200);
@@ -138,7 +139,7 @@ describe('the demo sending (full data)', () => {
       expect(returned.status, returned.body).toBe(200);
       expect(returned.json<MailApprovalDetail>().state).toBe('returned');
       expect(await counts(runtime, EDITOR_A)).toEqual({ toReview: 0, returned: 1 });
-      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 0, returned: 0 });
+      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 0, returned: 0, asked: 2 });
 
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
@@ -172,6 +173,22 @@ describe('the demo sending (full data)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('has mail a program asked for waiting for u-full, and takes more with the key of a connection', async () => {
+    const runtime = await start('full');
+    try {
+      const waiting = async () => (await call(runtime, FULL_USER_ID, 'GET', '/api/connect/waiting?kind=mail')).json<GasQueueResponse>().waiting;
+      expect((await waiting()).map((w) => ('to' in w.message ? w.message.to : null))).toEqual([['出展団体サンプル4 <booth4@exhibitor.example>'], ['出展団体サンプル5 <booth5@exhibitor.example>']]);
+      const made = await call(runtime, FULL_USER_ID, 'POST', '/api/connect/integrations', { name: '見本の連携', kind: 'mail', accountId: 'mbx-billing', mode: 'confirm' });
+      expect(made.status).toBe(201);
+      const { key } = made.json<{ key: string }>();
+      const asked = await runtime.app.inject({ method: 'POST', url: '/v1/connect/mail', headers: { host: TEST_HOST, authorization: `Bearer ${key}`, 'content-type': 'application/json' }, payload: JSON.stringify({ requestId: '1', to: 'a@partner.example', subject: '合成', body: '合成' }) });
+      expect(asked.statusCode, asked.body).toBe(202);
+      expect(await waiting()).toHaveLength(3);
+    } finally {
+      await runtime.app.close();
+    }
+  });
+
   it('adds the seed once across starts, and the sample reset puts it back while the signature stays', async () => {
     let runtime = await start('full');
     await runtime.app.close();
@@ -180,7 +197,7 @@ describe('the demo sending (full data)', () => {
       expect(existsSync(join(dir, DEMO_MAIL_DIR, 'mail.sqlite3'))).toBe(true);
       expect((await sent(runtime)).total).toBe(3);
       expect(await drafts(runtime)).toHaveLength(1);
-      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
+      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0, asked: 2 });
 
       expect((await post(runtime, FULL_USER_ID, '/api/mail/send', mail('mbx-sales', 'リセットで消えるメール'))).status).toBe(200);
       expect((await post(runtime, EDITOR_A, '/api/mail/approvals', { ...mail('mbx-sales', 'リセットで消える依頼'), note: '' })).status).toBe(201);
@@ -192,7 +209,7 @@ describe('the demo sending (full data)', () => {
       expect(reset.status, reset.body).toBe(200);
       expect((await sent(runtime)).items.map((i) => i.subject)).toEqual(['車両の予約に必要な書類の送付', '請求書の受領のご連絡', '当日の入場のご案内']);
       expect((await drafts(runtime)).map((d) => d.subject)).toEqual(['出展ブースの配置について']);
-      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0 });
+      expect(await counts(runtime, FULL_USER_ID)).toEqual({ toReview: 1, returned: 0, asked: 2 });
       expect((await call(runtime, EDITOR_A, 'GET', '/api/mail/send/options')).json<MailSendOptions>().approvalMailboxIds).toEqual(['mbx-support', 'mbx-sales', 'mbx-billing']);
       expect((await call(runtime, FULL_USER_ID, 'GET', '/api/signature')).json<{ title: string }>().title).toBe('残る肩書き');
       expect(fetchSpy).not.toHaveBeenCalled();
