@@ -11,6 +11,7 @@ import {
   splitRecipients,
   type MailApprovalDetail,
   type MailApprovalSubmitRequest,
+  type MailPrivateSend,
   type MailSendOptions,
   type MailScheduledResponse,
   type MailSendRequest,
@@ -18,7 +19,7 @@ import {
 } from '../../shared/mailbox';
 import { isDueDate, japaneseDay, jstDay, replyDueSentence } from '../../shared/mailDue';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
-import { screenMail, type ScreenFinding } from '../../shared/mailScreen';
+import { screenMail, screenPrivateMail, type ScreenFinding } from '../../shared/mailScreen';
 import { appendRecipients, removeRecipients } from '../../shared/recipientLabels';
 import { apiForm, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -27,6 +28,7 @@ import { MailDraftAsk } from './MailDraftAsk';
 import { MailReview } from './MailReview';
 import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
+import { PrivateModeField } from './MailPrivate';
 import { RecipientInput } from './RecipientInput';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
@@ -39,6 +41,8 @@ import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from '
 // A time to send it at (2026-12-31): the mail is kept until then; for mail that needs an approval it is a wish, which the
 // reviewer sees and may change. A scheduled mail that was cancelled opens here again as a returned one does.
 // The Bot's mail draft is asked for here (2026-12-03; before, on the Bot tab): MailDraftAsk, above the form.
+// 個人情報送信モード (2026-12-31, docs/mail-private.md): a switch at the top of the form. While it is on, everything that would
+// keep the text or the files somewhere (the Bot, a time to send at, a reply deadline, the saved draft) is not offered.
 
 function fmtSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -75,7 +79,7 @@ export interface ComposeResubmit {
 export const resubmitTitle = (resubmit: Pick<ComposeResubmit, 'returnComment'>) => (resubmit.returnComment !== null ? '差し戻されたメールを修正' : '未送信のメールを修正');
 
 /** The form of a mail that is back with its author, to change and ask or send again. */
-export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDraft; resubmit: ComposeResubmit; mode: ComposeMode; replyDue: string; markDone: boolean; sendAt: string } {
+export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDraft; resubmit: ComposeResubmit; mode: ComposeMode; replyDue: string; markDone: boolean; sendAt: string; privateSend: MailPrivateSend | null } {
   const m = detail.message;
   return {
     initial: { mailboxId: detail.mailbox.id, to: m.to.join(', '), cc: m.cc.join(', '), bcc: m.bcc.join(', '), subject: m.subject, body: m.body, replyToReceiptId: m.replyToReceiptId, replyTo: m.replyTo ?? '' },
@@ -84,6 +88,7 @@ export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDra
     replyDue: m.replyDue ?? '',
     markDone: m.markThreadDone,
     sendAt: m.sendAt ? sendAtToLocal(m.sendAt) : '',
+    privateSend: m.privateSend ?? null,
   };
 }
 
@@ -100,14 +105,18 @@ export const scheduledNoteText = (sendAt: string, mock = false) => `送信を予
 /** The line shown after a request was made or a returned mail went out again: what it is now. */
 export function submittedNoteText(detail: MailApprovalDetail, mock = false): string {
   if (detail.state === 'scheduled' && detail.sendAt) return scheduledNoteText(detail.sendAt, mock);
-  if (detail.state === 'sent') return mock ? MOCK_SENT_NOTE : '送信しました。';
+  if (detail.state === 'sent') return mock ? MOCK_SENT_NOTE : detail.privateSend ? PRIVATE_SENT_NOTE : '送信しました。';
   if (detail.sendAt) return `承認を依頼しました。校閲者が承認すると、${sendAtLabel(detail.sendAt)} に${mock ? '模擬送信されます（相手には届きません）' : '送信されます'}。`;
   return mock ? MOCK_SUBMITTED_NOTE : SUBMITTED_NOTE;
 }
 
+/** The line shown after a send in 個人情報送信モード (2026-12-31): what is left of it, and where. */
+export const PRIVATE_SENT_NOTE = '個人情報送信モードで送信しました。本文と添付は残していません。記録は送信箱で見られます。';
+
 /** The line shown after a send: that it went, and whether its reply deadline was kept (the thread and the app use it). */
 export function sentNoteText(result: MailSendResponse): string {
-  const base = result.threadDone ? '送信しました。スレッドを「完了」にしました。' : '送信しました。';
+  const sent = result.privateSend ? PRIVATE_SENT_NOTE : '送信しました。';
+  const base = result.threadDone ? `${sent}スレッドを「完了」にしました。` : sent;
   const waitNote = result.replyWait === 'set' ? ' 返事待ちとして記録しました。' : result.replyWait === 'failed' ? ' ただし回答期限は保存できませんでした。下の「期限」から入力し直してください。' : '';
   const manyNote = result.recentSends ? ` この 1 時間に ${result.recentSends} 通送信しています。心当たりがないときは、システム課に知らせてください。` : '';
   return base + waitNote + manyNote;
@@ -126,6 +135,10 @@ export interface ComposeSnapshot {
   markDone: boolean;
   /** The time to send it at, as typed (Japan time); empty: at once (2026-12-31). */
   sendAt: string;
+  /** 個人情報送信モード is on (2026-12-31): the window saves no draft of it. */
+  privately: boolean;
+  /** Its memo, kept in the form also while the mode is off. */
+  memo: string;
 }
 
 export function MailCompose({
@@ -145,6 +158,7 @@ export function MailCompose({
   initialDueSentence,
   initialNote,
   initialSendAt = '',
+  initialPrivate = null,
   onSnapshot,
   inWindow = false,
   cancelLabel = 'キャンセル',
@@ -171,6 +185,8 @@ export function MailCompose({
   initialDueSentence?: boolean;
   initialNote?: string;
   initialSendAt?: string;
+  /** 個人情報送信モード from the start (a returned request of it, or one opened again after 破棄). */
+  initialPrivate?: MailPrivateSend | null;
   /** Called with what the form holds whenever it changes (the compose window saves it as a draft). */
   onSnapshot?: (snapshot: ComposeSnapshot) => void;
   /** In the compose window: the window's bar has the title and the close button. */
@@ -202,6 +218,10 @@ export function MailCompose({
   // The time to send it at (2026-12-31), as the field holds it; empty: at once.
   const [sendAt, setSendAt] = useState(initialSendAt);
   const sendAtField = useRef<HTMLInputElement>(null);
+  // 個人情報送信モード (2026-12-31): offered when this server can send without a copy.
+  const [privately, setPrivately] = useState(initialPrivate !== null);
+  const [memo, setMemo] = useState(initialPrivate?.memo ?? '');
+  const canPrivate = !!options.privateSend || initialPrivate !== null;
   const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
   const [locked, setLocked] = useState(false);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
@@ -218,8 +238,8 @@ export function MailCompose({
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
   useEffect(() => {
-    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone, sendAt });
-  }, [draft, replyDue, dueSentence, note, files, markDone, sendAt, onSnapshot]);
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone, sendAt, privately, memo });
+  }, [draft, replyDue, dueSentence, note, files, markDone, sendAt, privately, memo, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
@@ -231,7 +251,9 @@ export function MailCompose({
   const fileCount = kept.length + files.length;
   const size = kept.reduce((n, f) => n + f.size, 0) + files.reduce((n, f) => n + f.size, 0);
   const parsed = (values: string[]) => values.flatMap((v) => parseRecipient(v) ?? []);
-  const dueHere = options.dueMailboxIds?.includes(draft.mailboxId) ?? false;
+  const dueHere = !privately && (options.dueMailboxIds?.includes(draft.mailboxId) ?? false);
+  // The archive's copy (BCC) of every mail but one in 個人情報送信モード.
+  const recordBcc = privately ? null : options.bcc;
   const today = jstDay(new Date());
   // Checks before sending (fixed rules): shown with what will be sent.
   // A reply to mail a group passed on that goes back to the group itself (2026-11-27).
@@ -250,6 +272,7 @@ export function MailCompose({
           attachments: fileCount,
           signatures: signatureTexts(options, draft.mailboxId),
         }),
+        ...(privately ? screenPrivateMail([...parsed(preview.to), ...parsed(preview.cc), ...parsed(preview.bcc)], options.privateSend?.committeeDomains ?? []) : []),
       ]
     : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
@@ -331,6 +354,14 @@ export function MailCompose({
     setConfirmed(false);
   }
 
+  /** 個人情報送信モード on or off: what it cannot have is not offered while it is on, and comes back when it is off again. */
+  function changePrivate(on: boolean) {
+    setPrivately(on);
+    setErrors((e) => ({ ...e, replyDue: undefined, sendAt: undefined }));
+    setPreview(null);
+    setConfirmed(false);
+  }
+
   function addFiles(list: FileList | null) {
     if (!list) return;
     // Copied first: clearing the input below empties the live FileList.
@@ -374,10 +405,12 @@ export function MailCompose({
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
     if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
-    const timeProblem = isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
+    // 個人情報送信モード is sent at once: the field is not shown, and a time typed before counts again only when it is off.
+    const time = privately ? '' : sendAt;
+    const timeProblem = !privately && isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : time ? sendTimeProblem(time) : null;
     if (timeProblem) next.sendAt = `${timeProblem}${needsApproval ? '決めないときは、日時を消してください。' : 'すぐ送信するときは、日時を消してください。'}`;
     setErrors(next);
-    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: sendAt ? sendAtFromLocal(sendAt) : null } : null;
+    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: time ? sendAtFromLocal(time) : null } : null;
   }
 
   async function send() {
@@ -398,6 +431,7 @@ export function MailCompose({
       replyTo: preview.replyTo,
       replyDue: preview.replyDue,
       ...(preview.sendAt ? { sendAt: preview.sendAt } : {}),
+      ...(privately ? { privateSend: { memo: memo.trim() } } : {}),
     };
     const form = new FormData();
     const asked: MailApprovalSubmitRequest = { ...body, note: note.trim(), ...(resubmit ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx) } : {}) };
@@ -452,7 +486,9 @@ export function MailCompose({
                 : '委員会のアドレスから模擬送信します。'
               : needsApproval
                 ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます。'
-                : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
+                : privately
+                  ? '委員会のアドレスから送信します。送信したあと、送信箱に記録だけが残ります。'
+                  : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
         </div>
         {!inWindow && (
@@ -474,7 +510,7 @@ export function MailCompose({
       )}
       {botDraft && !resubmit && (
         // Above the form and kept while what will be sent is checked, so a draft being made is not lost.
-        <div hidden={!!preview}>
+        <div hidden={!!preview || privately}>
           <MailDraftAsk
             meta={meta}
             metaLoading={metaLoader.loading}
@@ -501,6 +537,7 @@ export function MailCompose({
             }
           }}
         >
+          {canPrivate && <PrivateModeField id={`${p}-private`} on={privately} memo={memo} onToggle={changePrivate} onMemo={setMemo} needsApproval={needsApproval} disabled={busy} />}
           <label htmlFor={`${p}-from`}>差出人</label>
           <select id={`${p}-from`} value={draft.mailboxId} onChange={(e) => changeFrom(e.target.value)} disabled={busy || !!resubmit} data-testid="compose-from">
             {options.from.map((f) => (
@@ -525,9 +562,9 @@ export function MailCompose({
               <label htmlFor={`${p}-bcc`}>BCC</label>
               <RecipientInput id={`${p}-bcc`} rows={1} value={draft.bcc} onValueChange={(v) => edit('bcc', v)} aria-describedby={`${p}-bcc-hint`} {...field('bcc')} data-testid="compose-bcc" />
               {errorOf('bcc')}
-              {options.bcc && (
+              {recordBcc && (
                 <p className="field-hint" id={`${p}-bcc-hint`}>
-                  {mock ? `実際の運用では、委員会の記録用に ${options.bcc} にも BCC で届きます（デモでは送られません）。` : `委員会の記録用に ${options.bcc} にも BCC で届きます。`}
+                  {mock ? `実際の運用では、委員会の記録用に ${recordBcc} にも BCC で届きます（デモでは送られません）。` : `委員会の記録用に ${recordBcc} にも BCC で届きます。`}
                 </p>
               )}
               <label htmlFor={`${p}-reply-to`}>返信先（任意）</label>
@@ -595,8 +632,22 @@ export function MailCompose({
             </p>
           )}
           <label htmlFor={`${p}-subject`}>件名</label>
-          <input id={`${p}-subject`} type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
+          <input
+            id={`${p}-subject`}
+            type="text"
+            value={draft.subject}
+            maxLength={MAIL_SUBJECT_MAX}
+            onChange={(e) => edit('subject', e.target.value)}
+            {...(privately ? { 'aria-describedby': `${p}-subject-hint` } : {})}
+            {...field('subject')}
+            data-testid="compose-subject"
+          />
           {errorOf('subject')}
+          {privately && (
+            <p className="field-hint" id={`${p}-subject-hint`} data-testid="compose-private-subject">
+              件名は記録に残り、委員全員に見えます。
+            </p>
+          )}
           {choices.length > 1 ? (
             <div className="compose-body-head">
               <label htmlFor={`${p}-body`}>本文</label>
@@ -711,21 +762,25 @@ export function MailCompose({
               </p>
             </>
           )}
-          <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
-          <SendTimeInput
-            id={`${p}-send-at`}
-            value={sendAt}
-            onChange={(value) => {
-              setSendAt(value);
-              setErrors((e) => ({ ...e, sendAt: undefined }));
-            }}
-            error={errors.sendAt}
-            hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
-            clearable
-            disabled={busy}
-            inputRef={sendAtField}
-            testId="compose-send-at"
-          />
+          {!privately && (
+            <>
+              <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
+              <SendTimeInput
+                id={`${p}-send-at`}
+                value={sendAt}
+                onChange={(value) => {
+                  setSendAt(value);
+                  setErrors((e) => ({ ...e, sendAt: undefined }));
+                }}
+                error={errors.sendAt}
+                hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
+                clearable
+                disabled={busy}
+                inputRef={sendAtField}
+                testId="compose-send-at"
+              />
+            </>
+          )}
           <div className="actions">
             <button type="submit" data-testid="compose-check">
               {needsApproval ? '依頼内容を確認' : '送信内容を確認'}
@@ -738,6 +793,11 @@ export function MailCompose({
       ) : (
         <div className="compose-preview" data-testid="compose-preview">
           <h4>{needsApproval ? '依頼内容の確認' : '送信内容の確認'}</h4>
+          {privately && (
+            <p className="status info" role="note" data-testid="preview-private">
+              個人情報送信モードで{verb}します。本文と添付は委員会側に残さず、宛先・件名・添付の個数・用件のメモなどの記録だけを残します。
+            </p>
+          )}
           <dl>
             <dt>差出人</dt>
             <dd>
@@ -759,13 +819,13 @@ export function MailCompose({
                 <dd>{preview.cc.join('、')}</dd>
               </>
             )}
-            {(preview.bcc.length > 0 || options.bcc) && (
+            {(preview.bcc.length > 0 || recordBcc) && (
               <>
                 <dt>BCC</dt>
                 <dd>
                   {preview.bcc.join('、')}
-                  {preview.bcc.length > 0 && options.bcc ? '、' : ''}
-                  {options.bcc && <span className="hint">{options.bcc}（記録用・自動）</span>}
+                  {preview.bcc.length > 0 && recordBcc ? '、' : ''}
+                  {recordBcc && <span className="hint">{recordBcc}（記録用・自動）</span>}
                 </dd>
               </>
             )}
@@ -791,8 +851,14 @@ export function MailCompose({
                 <dd data-testid="preview-send-at">{sendAtLabel(preview.sendAt)}</dd>
               </>
             )}
+            {privately && (
+              <>
+                <dt>用件</dt>
+                <dd data-testid="preview-private-memo">{memo.trim() ? <span className="private-memo-text">{memo.trim()}</span> : <span className="hint">（メモなし）</span>}</dd>
+              </>
+            )}
           </dl>
-          {!dueHere && replyDue.trim() !== '' && (
+          {!privately && !dueHere && replyDue.trim() !== '' && (
             <p className="status warning" role="status" data-testid="preview-due-unavailable">
               この受信箱では回答期限を付けられないため、期限は付きません。
             </p>
@@ -824,8 +890,8 @@ export function MailCompose({
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />
             {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
             {needsApproval
-              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : ''}${verb}されます）`
-              : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
+              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : privately ? '、個人情報送信モードで' : ''}${verb}されます）`
+              : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
@@ -842,7 +908,8 @@ export function MailCompose({
           {message.text}
         </p>
       )}
-      <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} signatures={signatureTexts(options, draft.mailboxId)} meta={meta} />
+      {/* Its text would go to the Bot: not offered in 個人情報送信モード. */}
+      {!privately && <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} signatures={signatureTexts(options, draft.mailboxId)} meta={meta} />}
     </section>
   );
 }

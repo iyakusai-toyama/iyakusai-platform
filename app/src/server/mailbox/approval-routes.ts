@@ -35,6 +35,8 @@ const mail = {
 const version = z.number().int().min(1);
 /** An instant in UTC ("2026-12-31T15:00:00.000Z"); approval.ts checks that it is a real one, still ahead. */
 export const sendAtBody = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/);
+/** 個人情報送信モード (2026-12-31), optional: absent or null for any other mail. */
+export const privateSendBody = z.strictObject({ memo: z.string() });
 const submitBody = z.strictObject({
   ...mail,
   clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
@@ -44,6 +46,7 @@ const submitBody = z.strictObject({
   replyTo: z.string().max(400).nullable().optional(),
   replyDue: z.string().regex(DUE_DATE_PATTERN).nullable().optional(),
   sendAt: sendAtBody.nullable().optional(),
+  privateSend: privateSendBody.nullable().optional(),
   note: z.string().max(MAIL_APPROVAL_NOTE_MAX * 2),
   expectedVersion: version.optional(),
   keepAttachments: z.array(z.number().int().min(0).max(MAIL_ATTACHMENTS_MAX - 1)).max(MAIL_ATTACHMENTS_MAX).optional(),

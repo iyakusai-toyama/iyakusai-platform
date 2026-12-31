@@ -112,6 +112,7 @@ services:
 | `names.json` | Discord の ID → 本名の名簿（任意）。画面とデータソースの名前に使う。**初めの値**で、マスター管理者が設定 →「委員の氏名」で一度保存したあとは使わない（下の `namesFile`） |
 | `student-ids.json` | Discord の ID → 学籍番号の名簿（任意）。はじめから学籍番号でログインできるようにする |
 | `mailbox.json` | 委員会のメールの設定（例は [`app/deploy/unified/mailbox.example.json`](../app/deploy/unified/mailbox.example.json)、説明は [mail.md](mail.md)） |
+| `mail-private.json` | メールの個人情報送信モード（`mailbox.json` と同じフォルダ。任意）。あれば作成欄に「個人情報送信モード」が出て、写しを残さないメールサーバーから送れる。例は [`app/deploy/unified/mail-private.example.json`](../app/deploy/unified/mail-private.example.json)、使い始める前に確かめることは [app/docs/mail-private.md](../app/docs/mail-private.md) §3 |
 | `line.json` | LINE 公式アカウント（`mailbox.json` と同じフォルダ）。あれば LINE をメールの画面に出す。`send` とチャネルのアクセストークンが無ければ読むだけ。Bot からの返信（`discord`）は `"auth": "signed"`（svc-auth/v1、鍵 32 バイト以上）にする |
 | `books-sheets.json` | 会計のマスターシート（`mailbox.json` と同じフォルダ。任意）。あれば帳簿の写しをスプレッドシートに書く。下の「会計のマスターシート」 |
 | `books-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。所有者だけが読める権限 600） |

@@ -10,7 +10,7 @@ import { AUTO_ACTOR, AUTO_ACTOR_NAME, dueEntries, loadDue, messageDueView, NO_DU
 import type { MailboxDefinition } from './config.js';
 import { contentIdOf, eachLimited, imageSources, MAIL_IMAGE_MAX_BYTES, MAIL_IMAGES_TOTAL_BYTES, MAIL_REMOTE_IMAGES_MAX, remoteImageUrl, sniffMailImage, type RemoteImageFetch } from './images.js';
 import { SIGN_IN_MAIL_SUBJECT, SIGN_IN_MAIL_TEXT } from './restricted.js';
-import { GROUP_REWRITE, listSentMail, type SentQuery } from './sent.js';
+import { GROUP_REWRITE, listSentMail, privateReplies, type SentQuery } from './sent.js';
 import { approvalRequired, approvalRequiredMailboxesOf, departmentReviewGrants, departmentReviewMailboxes, reviewedMailboxes, reviewGrants, reviewMailboxesOf, setApprovalRequired, setApprovalRequiredMany, setDepartmentReviewGrant, setReviewGrant } from './approval-store.js';
 import { normalizeForSearch, type AttachmentRow, type ListFilter, type MailboxStore, type MessageRow } from './store.js';
 
@@ -336,12 +336,14 @@ export class MailboxService {
     const links = this.store.links(messages.map((m) => m.id));
     const receipts = messages.map((m) => this.receiptView(user, m, links.get(m.id) ?? []));
     const boxes = this.mailboxesOf(unique(messages.flatMap((m) => links.get(m.id) ?? [])));
+    const privately = privateReplies({ store: this.store, addresses: this.addresses, nameOf: (id) => this.name(id), hidden: (u, row) => this.hidden(u, row), now: new Date(this.clock()) }, user, threadId);
     return {
       threadId,
       mailbox: { id: boxes[0]!.id, name: boxes[0]!.name, address: boxes[0]!.address },
       mailboxes: boxes.map((b) => ({ id: b.id, name: b.name, address: b.address })),
       subject: this.hidden(user, messages[0]!) ? SIGN_IN_MAIL_SUBJECT : messages[0]!.subject,
       receipts,
+      ...(privately.length > 0 ? { privateReplies: privately } : {}),
     };
   }
 
