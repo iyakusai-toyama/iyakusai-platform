@@ -34,6 +34,7 @@ import type { MailForAssistants } from '../mailbox/routes.js';
 import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
+import { registerItemsTools } from './items-tools.js';
 import { registerOfficeTools } from './office-tools.js';
 import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
@@ -64,6 +65,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// 物品と当日 (items:read) is in items-tools.ts, read-only (2027-01-01).
 // メールの整理 (mail:triage) is in triage-tools.ts, and 予定・決定事項に書く (office:write) in office-write-tools.ts (2027-01-01).
 // 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
 // 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
@@ -323,6 +325,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
+  if (has('items:read')) registerItemsTools({ server, run, read: member.read });
   if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
   if (has('line:read')) registerLineTools({ server, run, read: member.read });
 

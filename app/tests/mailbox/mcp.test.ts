@@ -9,6 +9,9 @@ import { BulletinStore } from '../../src/server/bulletin/store.js';
 import { CalendarStore } from '../../src/server/calendar/store.js';
 import { DecisionsStore } from '../../src/server/decisions/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
+import { DayOfStore } from '../../src/server/dayof/store.js';
+import { seedRentalDemo } from '../../src/server/rental/seed.js';
+import { RentalStore } from '../../src/server/rental/store.js';
 import { DEFAULT_MCP_SCOPES, OPT_IN_MCP_SCOPES } from '../../src/shared/mcp.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
@@ -153,6 +156,7 @@ function fakeTasks(): TaskRuntime {
 }
 
 let demoBooks: DemoBooks | null = null;
+let items: { rental: RentalStore; dayof: DayOfStore } | null = null;
 let office: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore } | null = null;
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
 /** The tools of 会計 that read (books:read). */
@@ -166,7 +170,7 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; items?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
   const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND, ...options.mailbox }, key, 'abcdabcdabcdabcd');
@@ -174,6 +178,9 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
   const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
   office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
+  // 物品貸出 with the demo's synthetic items and groups, and the festival-day board.
+  items = options.items ? { rental: new RentalStore(path.join(dir, 'rental'), { demo: true }), dayof: new DayOfStore(path.join(dir, 'dayof')) } : null;
+  if (items) seedRentalDemo(items.rental);
   // 公式LINE: the receiver's /export answered here with these records (synthetic; no network).
   if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' } }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: null });
   const lineFetch = async (url: string) => {
@@ -214,6 +221,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, privateTransport: recording, lineFetch, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(office ? { bulletin: office.board, decisions: office.decisions, calendar: { store: office.calendar, icalEnabled: false } } : {}),
+    ...(items ? { rental: { store: items.rental, itemOrigin: null, webDir: null }, dayof: items.dayof } : {}),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
 }
@@ -238,6 +246,9 @@ afterEach(async () => {
     }
   }
   demoBooks = null;
+  items?.rental.close();
+  items?.dayof.close();
+  items = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -2442,5 +2453,77 @@ describe('MCP: 予定と決定事項に書く・メールを整理する（offic
     expect(onScreen.history.map((h: { actorName: string }) => h.actorName)).toEqual(expect.arrayContaining(['合成 太郎']));
     expect(sent).toHaveLength(0);
     expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成のメモ');
+  });
+});
+
+describe('MCP: 物品と当日の連絡板を読む（items:read、2027-01-01）', () => {
+  const ITEMS_TOOLS = ['items_list', 'items_get', 'supplies_list', 'supplies_movements', 'items_collection', 'dayof_board'];
+  const SCOPES = ['mail:read', 'items:read'];
+
+  it('is offered only where mcp.json names it, only reads, and refuses a member without the rental permission', async () => {
+    await build({ items: true, mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools;
+    expect((await names(['mail:read'])).map((t) => t.name).filter((n) => ITEMS_TOOLS.includes(n))).toEqual([]);
+    const tools = await names(['items:read']);
+    expect(tools.map((t) => t.name)).toEqual(['whoami', ...ITEMS_TOOLS]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    // The permission is 物品貸出's own, looked at at each call; what it says reaches the assistant.
+    const client = await mcpClient((await connect(session, ['items:read'])).access_token);
+    for (const name of ['items_list', 'supplies_list', 'supplies_movements', 'items_collection']) {
+      const res = await client.callTool({ name, arguments: {} });
+      expect(res.isError, name).toBe(true);
+      expect(textOf(res)).toContain('物品の貸出権限がありません');
+    }
+  });
+
+  it('reads the items, the supplies and what each group still has, as the screen shows them', async () => {
+    await build({ items: true, mcp: { scopes: SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const access = (await call('GET', '/api/rental/admin/access', { cookie: chair })).json;
+    expect((await call('PUT', '/api/rental/admin/access', { cookie: chair, body: { kind: 'account', userId: memberId, permissions: ['rental.loan'], expectedRevision: access.revision } })).status).toBe(200);
+    const screen = { items: (await call('GET', '/api/rental/overview', { cookie: session })).json.items, supplies: (await call('GET', '/api/rental/supplies', { cookie: session })).json.items };
+    expect(screen.items.length).toBeGreaterThan(0);
+
+    const client = await mcpClient((await connect(session, ['items:read'])).access_token);
+    const all = jsonOf(await client.callTool({ name: 'items_list', arguments: {} }));
+    expect(all.found).toBe(screen.items.length);
+    expect(all.items.map((i: { code: string }) => i.code)).toEqual(screen.items.slice(0, 100).map((i: { code: string }) => i.code));
+    const some = screen.items[0];
+    expect(jsonOf(await client.callTool({ name: 'items_list', arguments: { q: some.code } })).items).toMatchObject([{ code: some.code, name: some.name }]);
+    expect(jsonOf(await client.callTool({ name: 'items_get', arguments: { code: some.code } }))).toMatchObject({ code: some.code });
+    // The name of another route beside the items is no code.
+    expect((await client.callTool({ name: 'items_get', arguments: { code: 'overview' } })).isError).toBe(true);
+
+    const supplies = jsonOf(await client.callTool({ name: 'supplies_list' })).supplies;
+    expect(supplies.map((s: { name: string; onHand: number }) => [s.name, s.onHand])).toEqual(screen.supplies.map((s: { name: string; on_hand: number }) => [s.name, s.on_hand]));
+
+    // One lent on the screen: the movement, and the group that still has it.
+    const item = screen.supplies.find((s: { kind: string; on_hand: number }) => s.kind === 'lend' && s.on_hand > 0);
+    const group = (await call('GET', '/api/rental/supplies', { cookie: session })).json.groups[0] as string;
+    const lent = await call('POST', '/api/rental/supplies/lend', { cookie: session, body: { id: '00000000-0000-4000-8000-000000000001', group, lines: [{ item_id: item.id, qty: 1, expected_version: item.version, attachments: item.attachments.map((a: { id: string; expected_per_unit: number }) => ({ attachment_id: a.id, found: a.expected_per_unit })) }] } });
+    expect(lent.status, JSON.stringify(lent.json)).toBeLessThan(300);
+    expect(jsonOf(await client.callTool({ name: 'supplies_movements', arguments: { supplyId: item.id, limit: 1 } })).movements).toMatchObject([{ name: item.name, what: '貸出', group, quantity: 1, by: '合成 太郎' }]);
+    const groups = jsonOf(await client.callTool({ name: 'items_collection', arguments: {} })).groups;
+    expect(groups).toEqual(expect.arrayContaining([expect.objectContaining({ name: group, collected: false })]));
+    const one = jsonOf(await client.callTool({ name: 'items_collection', arguments: { group } }));
+    expect(one).toMatchObject({ group, collected: false });
+    expect(one.supplies).toEqual(expect.arrayContaining([expect.objectContaining({ supplyId: item.id })]));
+    expect((await client.callTool({ name: 'items_collection', arguments: { group: '登録されていない団体' } })).isError).toBe(true);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain(group);
+  });
+
+  it('reads the festival-day board: only the period outside it, the notices within', async () => {
+    await build({ items: true, mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['items:read'])).access_token);
+    const board = async () => jsonOf(await client.callTool({ name: 'dayof_board' }));
+    expect(await board()).toMatchObject({ active: false, period: null, posts: [] });
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const today = (await board()).today as string;
+    expect((await call('PUT', '/api/dayof/admin/settings', { cookie: chair, body: { startDate: today, endDate: today, rules: '合成の決め方', expectedVersion: (await call('GET', '/api/dayof/admin', { cookie: chair })).json.settings.version } })).status).toBe(200);
+    expect((await call('POST', '/api/dayof/posts', { cookie: chair, body: { body: '合成の連絡', priority: 'urgent', place: '正門', departments: [], staffVisible: false, clientToken: 'synthetic-dayof-0001' } })).status).toBe(201);
+    expect(await board()).toMatchObject({ active: true, day: { index: 1, total: 1 }, rules: '合成の決め方', posts: [{ priority: '至急', status: '掲示中', body: '合成の連絡', place: '正門' }], stillOut: null });
   });
 });
