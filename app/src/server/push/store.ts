@@ -32,7 +32,11 @@ CREATE TABLE IF NOT EXISTS subscriptions(
 );
 CREATE INDEX IF NOT EXISTS subscriptions_user ON subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS prefs(user_id TEXT PRIMARY KEY, kinds_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notices(id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id, user_id));
 `;
+
+/** What a notice says is kept for its devices to ask for: the day a push service keeps the push, and one more. */
+const NOTICE_KEEP_MS = 48 * 3600 * 1000;
 
 /** Columns added after the first version (the schema number stays: the earlier version reads and writes around them). */
 const ADDED: readonly (readonly [string, string])[] = [
@@ -165,6 +169,22 @@ export class PushStore {
     if (userIds.length === 0) return [];
     const rows = this.db.prepare(`SELECT * FROM subscriptions WHERE user_id IN (${userIds.map(() => '?').join(',')})`).all(...userIds) as unknown as RawSubscription[];
     return rows.map((r) => ({ id: r.id, userId: r.user_id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth, signIn: r.sign_in }));
+  }
+
+  /** Keeps what a notice says for these people (their devices ask for it when the push arrives); returns its id. */
+  keepNotice(userIds: readonly string[], body: string, nowMs: number): string {
+    const id = `pn_${randomBytes(8).toString('hex')}`;
+    this.tx(() => {
+      this.db.prepare('DELETE FROM notices WHERE created_at<?').run(new Date(nowMs - NOTICE_KEEP_MS).toISOString());
+      const insert = this.db.prepare('INSERT INTO notices(id,user_id,body,created_at) VALUES(?,?,?,?)');
+      for (const userId of userIds) insert.run(id, userId, body, new Date(nowMs).toISOString());
+    });
+    return id;
+  }
+
+  /** What a notice for this person says; null when it is someone else's, or gone. */
+  noticeBody(userId: string, id: string): string | null {
+    return (this.db.prepare('SELECT body FROM notices WHERE id=? AND user_id=?').get(id, userId) as { body: string } | undefined)?.body ?? null;
   }
 
   recordSuccess(id: string, at: string): void {
