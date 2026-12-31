@@ -1,15 +1,19 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import type { AccountView, ClaimsOverview, ClaimView } from '../../shared/books';
+import type { ClaimsRulesExtra } from '../../shared/books-claims';
+import type { TxDetailResponse } from '../../shared/books-ledger-tx';
+import type { MonthCloseView } from '../../shared/books-month-close';
 import type { MailApprovalDetail } from '../../shared/mailbox';
-import { PROPOSAL_KIND_LABELS, proposalRequest, type McpProposalBody, type McpProposalOutcome, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpProposalOutcome, type McpTxProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
-import { shownMail, shownNotice, type ShownProposal } from './mcpProposals';
+import { shownClaim, shownClose, shownMail, shownNotice, shownVoid, type ShownProposal } from './mcpProposals';
 
 /**
  * AI からの確認待ち (2027-01-01, ../../../docs/mcp.md §5.9): what the member's own AI prepared and only they may finish.
- * Each is shown whole before it can be pressed: a notice as it would be on the board, and a mail as the server has it
- * now (never as the AI told it), with whom it goes to at the top. The press is this browser's ordinary request to the
+ * Each is shown whole before it can be pressed: a notice as it would be on the board, and a mail, a claim, a transaction
+ * or a month to close as the server has it now (never as the AI told it), with what decides at the top. The press is this browser's ordinary request to the
  * route the screen always uses. Nothing is shown while nothing waits.
  */
 export function McpProposalsPanel({ refresh, onCount }: { refresh: number; onCount: (count: number | null) => void }) {
@@ -63,7 +67,15 @@ export function McpProposalsPanel({ refresh, onCount }: { refresh: number; onCou
   );
 }
 
-const DONE: Record<McpProposalView['body']['kind'], string> = { board_post: '掲示板に出しました。', mail_approve: 'メールを承認しました。', mail_return: 'メールを差し戻しました。' };
+const DONE: Record<McpProposalView['body']['kind'], string> = {
+  board_post: '掲示板に出しました。',
+  mail_approve: 'メールを承認しました。',
+  mail_return: 'メールを差し戻しました。',
+  claim_approve: '立替を承認して、帳簿に登録しました。',
+  claim_reject: '立替を差し戻しました。',
+  tx_void: '取引を取り消しました。',
+  month_close: '月を締めました。',
+};
 
 function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettled: (text: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -117,7 +129,7 @@ function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettle
         </button>
       ) : (
         <>
-          {proposal.body.kind === 'board_post' ? <Shown shown={shownNotice(proposal.body.notice)} busy={busy} onPress={() => void press()} /> : <MailProposal body={proposal.body} busy={busy} onPress={() => void press()} />}
+          <Body body={proposal.body} busy={busy} onPress={() => void press()} />
           {error && (
             <p className="status error" role="alert" data-testid="ai-proposal-error">
               {error}
@@ -185,7 +197,78 @@ function Shown({ shown, busy, onPress }: { shown: ShownProposal; busy: boolean; 
   );
 }
 
-function MailProposal({ body, busy, onPress }: { body: Exclude<McpProposalBody, { kind: 'board_post' }>; busy: boolean; onPress: () => void }) {
+interface BodyProps<T> {
+  body: T;
+  busy: boolean;
+  onPress: () => void;
+}
+
+function Body({ body, busy, onPress }: BodyProps<McpProposalView['body']>) {
+  switch (body.kind) {
+    case 'board_post':
+      return <Shown shown={shownNotice(body.notice)} busy={busy} onPress={onPress} />;
+    case 'mail_approve':
+    case 'mail_return':
+      return <MailProposal body={body} busy={busy} onPress={onPress} />;
+    case 'claim_approve':
+    case 'claim_reject':
+      return <ClaimProposal body={body} busy={busy} onPress={onPress} />;
+    case 'tx_void':
+      return <TxProposal body={body} busy={busy} onPress={onPress} />;
+    case 'month_close':
+      return <MonthProposal body={body} busy={busy} onPress={onPress} />;
+  }
+}
+
+function ClaimProposal({ body, busy, onPress }: BodyProps<McpClaimProposal>) {
+  const id = body.claimId;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [one, all] = await Promise.all([
+        api<{ claim: ClaimView }>('GET', `/api/books/claims/${encodeURIComponent(id)}`, undefined, signal),
+        api<ClaimsOverview & { accounts: AccountView[] } & ClaimsRulesExtra>('GET', '/api/books/claims', undefined, signal),
+      ]);
+      return { claim: one.claim, accounts: all.accounts, rules: all.rules };
+    },
+    [id],
+  );
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="立替の申請" compact />
+      {loader.data && <Shown shown={shownClaim(body, loader.data.claim, loader.data.accounts, loader.data.rules)} busy={busy} onPress={onPress} />}
+      <p className="hint">
+        <a href="#/books/claims-review">会計の画面で開く</a>（領収書の中身はこちらで確かめてください）
+      </p>
+    </>
+  );
+}
+
+function TxProposal({ body, busy, onPress }: BodyProps<McpTxProposal>) {
+  const id = body.txId;
+  const load = useCallback((signal: AbortSignal) => api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), [id]);
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="取引" compact />
+      {loader.data && <Shown shown={shownVoid(body, loader.data)} busy={busy} onPress={onPress} />}
+    </>
+  );
+}
+
+function MonthProposal({ body, busy, onPress }: BodyProps<McpMonthProposal>) {
+  const month = body.month;
+  const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', `/api/books/ledger/month-close?month=${encodeURIComponent(month)}`, undefined, signal), [month]);
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="月の締め" compact />
+      {loader.data && <Shown shown={shownClose(body, loader.data)} busy={busy} onPress={onPress} />}
+    </>
+  );
+}
+
+function MailProposal({ body, busy, onPress }: BodyProps<McpMailProposal>) {
   const id = body.approvalId;
   const load = useCallback((signal: AbortSignal) => api<MailApprovalDetail>('GET', `/api/mail/approvals/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
