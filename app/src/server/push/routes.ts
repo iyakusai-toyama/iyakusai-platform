@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { PUSH_KINDS, PUSH_LABEL_MAX, type PushCheckResponse, type PushKind, type PushMetaResponse, type PushTestResponse } from '../../shared/push.js';
+import { PUSH_KINDS, PUSH_LABEL_MAX, type PushCheckResponse, type PushKind, type PushMetaResponse, type PushNoticeResponse, type PushTestResponse } from '../../shared/push.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { DEFAULT_PREFS } from './store.js';
 import { PushService } from './service.js';
@@ -30,6 +30,7 @@ const endpointBody = z.strictObject({ endpoint });
 /** A kind left out stays as it is: a screen opened before a kind was added does not know it. */
 const prefsBody = z.strictObject({ prefs: z.strictObject(Object.fromEntries(PUSH_KINDS.map((k) => [k, z.boolean().optional()])) as Record<PushKind, z.ZodOptional<z.ZodBoolean>>) });
 const deviceParams = z.strictObject({ id: z.string().regex(/^ps_[0-9a-f]{16}$/) });
+const noticeParams = z.strictObject({ id: z.string().regex(/^pn_[0-9a-f]{16}$/) });
 
 const OFF: PushMetaResponse = { enabled: false, publicKey: null, kinds: [], prefs: DEFAULT_PREFS, devices: [] };
 
@@ -103,6 +104,15 @@ export function registerPushRoutes(app: FastifyInstance, service: PushService | 
     const before = service.store.prefs(user.id);
     service.store.setPrefs(user.id, Object.fromEntries(PUSH_KINDS.map((k) => [k, prefs[k] ?? before[k]])) as Record<PushKind, boolean>, new Date().toISOString());
     return meta(service, user);
+  });
+
+  // The service worker, when a push arrives: what the notice says (the push itself carries the kind only). Only for the
+  // person it was for, on this device's sign-in: a shared PC someone else is signed in on gets nothing of it.
+  app.get('/api/push/notices/:id', async (request): Promise<PushNoticeResponse> => {
+    const user = member(request);
+    const body = service.store.noticeBody(user.id, deps.parse(noticeParams, request.params).id);
+    if (body === null) throw notFound();
+    return { body };
   });
 
   app.post('/api/push/test', async (request): Promise<PushTestResponse> => {

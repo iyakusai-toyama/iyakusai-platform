@@ -7,7 +7,7 @@ import { BulletinStore } from '../../src/server/bulletin/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { PushStore } from '../../src/server/push/store.js';
-import type { PushMessage } from '../../src/shared/push.js';
+import { NOTICE_WITHHELD, type PushMessage } from '../../src/shared/push.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { fakeDevice, fakePushService, type FakeDevice } from '../push-helpers.js';
 
@@ -25,8 +25,10 @@ let pushStore: PushStore;
 let app: FastifyInstance;
 let now: number;
 const devices = new Map<string, FakeDevice>();
-/** What each endpoint received, decrypted. */
+/** What each device shows. */
 let delivered: { endpoint: string; message: PushMessage }[];
+/** What went through the push services, decrypted. */
+let carried: PushMessage[];
 /** The push service's answer per endpoint (default 201). */
 let answers: Map<string, number>;
 
@@ -40,6 +42,7 @@ async function build(withPush = true) {
   );
   const fake = fakePushService(pushStore, devices, { now: () => now });
   delivered = fake.delivered;
+  carried = fake.carried;
   answers = fake.answers;
   const push = withPush ? fake.service : null;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date((now += 1000)).toISOString(), bulletin: board, push });
@@ -188,6 +191,28 @@ describe('sending', () => {
     await settle();
     expect(delivered.map((d) => d.message.title)).toEqual(['掲示板の新しいお知らせ']);
     expect(delivered.map((d) => d.endpoint)).toEqual([devices.get('kaikei')!.endpoint]);
+  });
+
+  it('sends the kind only through the push service; the subject is for the person’s own sign-in, for two days', async () => {
+    await build();
+    await subscribe(KAIKEI, 'kaikei');
+    const post = (title: string, clientToken: string) => call(SOMU, 'POST', '/api/bulletin', { title, body: '', important: false, departments: ['総務部'], startsOn: null, endsOn: null, clientToken });
+    const created = await post('合成の件名は通らない', 'tok-push-0000000005');
+    await settle();
+    const notice = carried[0]!.notice!;
+    expect(carried).toEqual([{ title: '掲示板の新しいお知らせ', body: NOTICE_WITHHELD, url: `/#/board?p=${created.json.post.id}`, tag: `bulletin-${created.json.post.id}`, notice }]);
+    expect(await call(KAIKEI, 'GET', `/api/push/notices/${notice}`)).toEqual({ status: 200, json: { body: '合成の件名は通らない' } });
+    // Not for someone else signed in on the device, nor without a sign-in; and no other address.
+    expect((await call(NAIMU, 'GET', `/api/push/notices/${notice}`)).status).toBe(404);
+    expect((await call(TEMP, 'GET', `/api/push/notices/${notice}`)).status).toBe(403);
+    expect((await call(null, 'GET', `/api/push/notices/${notice}`)).status).toBe(401);
+    expect((await call(KAIKEI, 'GET', '/api/push/notices/x')).status).toBe(400);
+
+    now += 49 * 3600 * 1000;
+    await post('合成の次の件名', 'tok-push-0000000006');
+    await settle();
+    expect((await call(KAIKEI, 'GET', `/api/push/notices/${notice}`)).status).toBe(404);
+    expect((await call(KAIKEI, 'GET', `/api/push/notices/${carried[1]!.notice}`)).json).toEqual({ body: '合成の次の件名' });
   });
 
   it('says nothing of a notice that starts later, of a replay, or of a correction not announced; an announced one is told again', async () => {
