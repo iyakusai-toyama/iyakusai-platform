@@ -130,7 +130,7 @@ services:
 | `print-forms/` | 事務 › 印刷 の「申請・報告の用紙を印刷」に出す用紙の PDF と一覧 `forms.json`（`mailbox.json` と同じフォルダの中。任意）。置く・差し替えるときに再起動は要らない。説明は [print.md](../app/docs/print.md) |
 | `site-stats.json` | Webサイトの閲覧数（Google アナリティクス。`mailbox.json` と同じフォルダ。任意）。あれば「事務」に「Webサイトの閲覧数」が出る。下の「Webサイトの閲覧数」 |
 | `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
-| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させることもできる。承認と送信は画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
+| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿を読ませることもできる。承認と送信は画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
 

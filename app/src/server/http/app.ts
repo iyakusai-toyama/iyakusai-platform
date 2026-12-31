@@ -721,6 +721,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         session: (request) => discordApi!.currentSession(request),
         people: { lookup: (userId) => discordApi!.lookupUser(userId), list: () => discordApi!.listUsers() },
         discordUserIdOf: (userId) => discordApi!.discordUserIdOf(userId),
+        inProcess: (request) => discordApi!.inProcess(request),
         clock,
         now: () => Date.parse(clock()),
         parse,

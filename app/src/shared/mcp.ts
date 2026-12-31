@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write', 'books:read', 'books:write'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write', 'office:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -11,15 +11,18 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  * service, and an assistant writes in them, only where the file says so ("books:read", "books:write" written out in
  * `scopes`). Nor is mail on its way out ("mail:outgoing" to read it, "mail:revise" to change the text of what waits for
  * an approval, 2026-12-31): a connection made before them does not start reading or changing what others wrote.
+ * Nor are 事務 ("office:read"), 連絡先と団体 ("contacts:read") and 公式LINE ("line:read") (2027-01-01).
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
 
 /**
  * Scopes a member turns on by hand (2026-12-21, review): left out when a client asks for no scope (or none known), and
  * unticked when the consent page opens, so a connection made for mail or tasks does not book anything by itself, nor
- * changes a mail others wrote (mail:revise, 2026-12-31).
+ * changes a mail others wrote (mail:revise, 2026-12-31), nor hands the assistant's service the names, addresses and
+ * conversations of people outside the committee (contacts:read, line:read, 2027-01-01) or the names people paid under
+ * (books:records, 2027-01-01).
  */
-export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'books:write'];
+export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'contacts:read', 'line:read', 'books:records', 'books:write'];
 
 export const isMcpScope =(v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
 
@@ -31,7 +34,11 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'mail:revise': '承認待ちのメールの本文を直す（あなたが校閲する受信箱の、ほかの委員が書いたもの。直したあとも承認待ちのまま。宛先・件名の変更、承認、送信はできません。「送る前のメールを読む」も要ります。最初は印が外れています）',
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
+  'office:read': '事務を読む（掲示板・News・決定事項・委員会の予定・議事録。投稿や変更はできません）',
+  'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません。最初は印が外れています）',
+  'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません。最初は印が外れています）',
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
+  'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません。最初は印が外れています）',
   'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません。最初は印が外れています）',
 };
 
