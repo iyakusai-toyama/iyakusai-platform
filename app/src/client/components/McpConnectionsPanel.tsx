@@ -116,7 +116,7 @@ export function McpConnectionsPanel({ onAvailable }: { onAvailable?: (ok: boolea
             </div>
           )}
           <p className="hint">
-            使える範囲：{d.scopes.map((s) => MCP_SCOPE_LABELS[s]).join('、')}。接続は {d.connectionDays} 日続き、過ぎたら接続し直します。AI に読ませたメールやタスクの内容は、接続した AI のサービスに送られます。
+            使える範囲：{d.scopes.map((s) => MCP_SCOPE_LABELS[s]).join('、')}。接続は {d.connectionDays} 日続き、過ぎたら接続し直します。AI に読ませた内容は、接続した AI のサービスに送られます。
           </p>
           <h4>自分の接続</h4>
           {d.connections.length === 0 ? (

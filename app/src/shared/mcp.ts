@@ -16,16 +16,6 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
 
-/**
- * Scopes a member turns on by hand (2026-12-21, review): left out when a client asks for no scope (or none known), and
- * unticked when the consent page opens, so a connection made for mail or tasks does not book anything by itself, nor
- * changes a mail others wrote (mail:revise, 2026-12-31), sorts the mail (mail:triage) or writes in the calendar and the
- * decisions (office:write, 2027-01-01), nor hands the assistant's service the names, addresses and conversations of
- * people outside the committee (contacts:read, line:read), the names people paid under (books:records) or who holds
- * which permission and how the server stands (admin:read, 2027-01-01).
- */
-export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'mail:triage', 'office:write', 'contacts:read', 'line:read', 'books:records', 'books:write', 'admin:read'];
-
 export const isMcpScope =(v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
 
 /** What each scope lets the assistant do, as the consent page says it. */
@@ -33,19 +23,19 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'mail:read': 'メールを読む（受信箱の一覧・スレッドの本文・検索）',
   'mail:draft': 'メールの下書きを作る・AI が作った下書きを書き直す（送信はできません）',
   'mail:outgoing': '送る前のメールを読む（承認待ち・予約の一覧と全文、自分が画面で書いた下書き。承認・差し戻し・送信はできません）',
-  'mail:revise': '承認待ちのメールの本文を直す（あなたが校閲する受信箱の、ほかの委員が書いたもの。直したあとも承認待ちのまま。宛先・件名の変更、承認、送信はできません。「送る前のメールを読む」も要ります。最初は印が外れています）',
-  'mail:triage': '届いたメールを整理する（対応状況・担当・ラベル・期限・対応メモ。送信・移動・削除はできません。最初は印が外れています）',
+  'mail:revise': '承認待ちのメールの本文を直す（あなたが校閲する受信箱の、ほかの委員が書いたもの。直したあとも承認待ちのまま。宛先・件名の変更、承認、送信はできません。「送る前のメールを読む」も要ります）',
+  'mail:triage': '届いたメールを整理する（対応状況・担当・ラベル・期限・対応メモ。送信・移動・削除はできません）',
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
   'office:read': '事務を読む（掲示板・News・決定事項・委員会の予定・議事録。投稿や変更はできません）',
-  'office:write': '事務に書く（委員会の予定を足す・直す、決定事項を登録する・直す・取り消す。掲示板への投稿や、予定の削除はできません。最初は印が外れています）',
+  'office:write': '事務に書く（委員会の予定を足す・直す、決定事項を登録する・直す・取り消す。掲示板への投稿や、予定の削除はできません）',
   'items:read': '物品と当日の連絡板を読む（貸出物品・消耗品の在庫と貸出先、団体ごとの回収の状況、当日の連絡。貸出・返却の登録や書き込みはできません）',
-  'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません。最初は印が外れています）',
-  'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません。最初は印が外れています）',
+  'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません）',
+  'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません）',
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
-  'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません。最初は印が外れています）',
-  'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません。最初は印が外れています）',
-  'admin:read': '組織と設定を読む（システムの更新・サーバーの状態・期限と見張り・機能の設定・部署と役職・権限の棚卸し・年度の引き継ぎ・Web サイトの閲覧数。変更や更新の実行はできません。最初は印が外れています）',
+  'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません）',
+  'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません）',
+  'admin:read': '組織と設定を読む（システムの更新・サーバーの状態・期限と見張り・機能の設定・部署と役職・権限の棚卸し・年度の引き継ぎ・Web サイトの閲覧数。変更や更新の実行はできません）',
 };
 
 /** Why this member cannot connect an assistant. */
