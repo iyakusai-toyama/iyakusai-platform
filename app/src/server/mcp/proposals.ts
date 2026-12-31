@@ -9,6 +9,7 @@ import { MONTH } from '../../shared/books-month-close.js';
 import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
 import { DomainError } from '../domain/types.js';
 import { writeFileDurable } from '../durable-file.js';
+import { movedOn, type VersionOf } from './proposal-targets.js';
 
 // AI からの確認待ち (2027-01-01, ../../shared/mcpProposals.ts): mcp-proposals.json beside the account file. What an
 // assistant prepared for its member, until the member presses, puts it away, or PROPOSAL_HOURS pass. Nothing here does
@@ -79,7 +80,8 @@ const storedSchema = z.object({
 });
 type Stored = z.infer<typeof storedSchema>;
 
-export type McpProposalState = 'waiting' | 'expired' | McpProposalOutcome;
+/** `changed`: what it acts on was done or changed since, on the screen or by another assistant (proposal-targets.ts). */
+export type McpProposalState = 'waiting' | 'changed' | 'expired' | McpProposalOutcome;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -88,6 +90,8 @@ export class McpProposals {
   /** Why the file could not be read (then nothing of it is used, and it is kept beside at the first write); else null. */
   readonly unreadable: string | null = null;
   private readonly now: () => number;
+  /** Set by the routes, which know the stores of what a proposal acts on. */
+  versionOf: VersionOf = () => undefined;
 
   constructor(
     private readonly file: string | null,
@@ -110,14 +114,20 @@ export class McpProposals {
     return new McpProposals(null, o);
   }
 
+  /** Neither settled nor run out. */
+  private open(p: Stored): boolean {
+    return p.outcome === null && this.now() < p.createdAt + HOURS_MS;
+  }
+
   private stateOf(p: Stored): McpProposalState {
-    return p.outcome ?? (this.now() >= p.createdAt + HOURS_MS ? 'expired' : 'waiting');
+    if (!this.open(p)) return p.outcome ?? 'expired';
+    return p.body && movedOn(p.body, this.versionOf) ? 'changed' : 'waiting';
   }
 
   private save(next: Stored[]): void {
     const now = this.now();
     // What ended a day ago goes; what ended keeps no text.
-    const kept = next.filter((p) => (p.endedAt ?? p.createdAt + HOURS_MS) + HOURS_MS > now).map((p) => (this.stateOf(p) === 'waiting' ? p : { ...p, body: null }));
+    const kept = next.filter((p) => (p.endedAt ?? p.createdAt + HOURS_MS) + HOURS_MS > now).map((p) => (this.open(p) ? p : { ...p, body: null }));
     if (this.file) {
       if (this.unreadable && existsSync(this.file)) {
         const aside = `${this.file}.unreadable`;
@@ -156,11 +166,19 @@ export class McpProposals {
     return this.view(p);
   }
 
-  /** The member pressed it (and the route accepted), or put it away. False: not theirs, or it no longer waits. */
+  /**
+   * The member pressed it (and the route accepted), or put it away. False: not theirs, or it ended before. The press
+   * itself moved its target on, so one that is `changed` by now is settled like one that waits.
+   */
   settle(discordUserId: string, id: string, outcome: McpProposalOutcome): boolean {
-    const found = this.items.find((p) => p.id === id && p.discordUserId === discordUserId);
-    if (!found || this.stateOf(found) !== 'waiting') return false;
-    this.save(this.items.map((p) => (p === found ? { ...p, body: null, outcome, endedAt: this.now() } : p)));
-    return true;
+    return this.settleAll(discordUserId, [id], outcome) === 1;
+  }
+
+  /** Several at once, written once. How many of them were the member's and still open. */
+  settleAll(discordUserId: string, ids: readonly string[], outcome: McpProposalOutcome): number {
+    const asked = new Set(ids);
+    const found = new Set(this.items.filter((p) => asked.has(p.id) && p.discordUserId === discordUserId && this.open(p)));
+    if (found.size > 0) this.save(this.items.map((p) => (found.has(p) ? { ...p, body: null, outcome, endedAt: this.now() } : p)));
+    return found.size;
   }
 }
