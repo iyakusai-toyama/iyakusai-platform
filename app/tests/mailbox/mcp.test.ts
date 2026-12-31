@@ -9,6 +9,7 @@ import { BulletinStore } from '../../src/server/bulletin/store.js';
 import { CalendarStore } from '../../src/server/calendar/store.js';
 import { DecisionsStore } from '../../src/server/decisions/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
+import { DEFAULT_MCP_SCOPES, OPT_IN_MCP_SCOPES } from '../../src/shared/mcp.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import type { FeedRecord } from '../../src/server/line/feed.js';
@@ -2204,5 +2205,97 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     expect((await client.callTool({ name: 'organizations_mail', arguments: {} })).isError).toBe(true);
     // 連絡先 is every member's, as on the screen.
     expect((await client.callTool({ name: 'contacts_search', arguments: {} })).isError).toBeFalsy();
+  });
+});
+
+describe('MCP: 会計の帳簿を読む（books:records、2027-01-01）', () => {
+  const RECORD_TOOLS = ['books_cashbook', 'books_cash', 'books_journal', 'books_general_ledger', 'books_month_close', 'books_list_invoices', 'books_get_invoice'];
+  const SCOPES = ['mail:read', 'books:read', 'books:records'];
+
+  /** The member with 会計を見る, given by the chair on the screen (or without it). */
+  async function reading(view = true) {
+    await build({ books: true, mcp: { scopes: SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    if (view) {
+      const chairId = (await call('GET', '/api/session', { cookie: chair })).json.user.id as string;
+      for (const [userId, permission] of [[memberId, 'accounting.view'], [chairId, 'accounting.confirm']]) {
+        const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+        expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId, permission, on: true } })).status).toBe(200);
+      }
+    }
+    const client = await mcpClient((await connect(session, ['books:records'])).access_token);
+    return { session, chair, client };
+  }
+
+  it('is offered only where mcp.json names it, never left in by default, and only reads', async () => {
+    const { session, client } = await reading();
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(['whoami', ...RECORD_TOOLS]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    // books:read alone keeps the tools it had.
+    const before = await (await mcpClient((await connect(session, ['books:read'])).access_token)).listTools();
+    expect(before.tools.map((t) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS]);
+    // A client that asks for no scope is not given it without the member's hand.
+    expect(OPT_IN_MCP_SCOPES).toContain('books:records');
+    expect(DEFAULT_MCP_SCOPES).not.toContain('books:records');
+  });
+
+  it('refuses all of it to a member without 会計を見る, in the routes\' own words', async () => {
+    const { client } = await reading(false);
+    for (const [name, args] of [['books_cashbook', {}], ['books_cash', {}], ['books_journal', {}], ['books_general_ledger', {}], ['books_month_close', {}], ['books_list_invoices', {}], ['books_get_invoice', { invoiceId: 'iv_0000000000000000' }]] as const) {
+      const r = await client.callTool({ name, arguments: args });
+      expect(r.isError, name).toBe(true);
+    }
+  });
+
+  it('gives the same figures as the screens', async () => {
+    const { session, chair, client } = await reading();
+    for (const feature of ['double-entry', 'cash', 'month-close']) {
+      const { version } = (await call('GET', '/api/books/features', { cookie: chair })).json;
+      expect((await call('PUT', '/api/books/features', { cookie: chair, body: { expectedVersion: version, key: feature, enabled: true } })).status, feature).toBe(200);
+    }
+    const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
+
+    const cashbook = await screen('/api/books/ledger/cashbook');
+    const book = jsonOf(await client.callTool({ name: 'books_cashbook', arguments: {} }));
+    expect(book).toMatchObject({ openingYen: cashbook.openingYen, closingYen: cashbook.closingYen, total: cashbook.rows.length, page: 1, account: { accountId: cashbook.account.accountId } });
+    expect(book.rows.length).toBeGreaterThan(0);
+    expect(book.rows[0]).toMatchObject({ txId: cashbook.rows[0].txId, balanceYen: cashbook.rows[0].balanceYen });
+
+    const journal = await screen('/api/books/ledger/journal');
+    expect(jsonOf(await client.callTool({ name: 'books_journal', arguments: {} }))).toMatchObject({ totalYen: journal.totalYen, total: journal.rows.length });
+    const ledger = await screen('/api/books/ledger/general-ledger');
+    const accounts = jsonOf(await client.callTool({ name: 'books_general_ledger', arguments: {} }));
+    expect(accounts).toMatchObject({ debitYen: ledger.debitYen, creditYen: ledger.creditYen, differences: [] });
+    expect(accounts.accounts).toHaveLength(ledger.accounts.length);
+    const withRows = ledger.accounts.find((a: { rows: unknown[] }) => a.rows.length > 0);
+    expect(jsonOf(await client.callTool({ name: 'books_general_ledger', arguments: { account: withRows.key } }))).toMatchObject({ account: { closingYen: withRows.closingYen }, total: withRows.rows.length });
+    expect(jsonOf(await client.callTool({ name: 'books_general_ledger', arguments: { account: 'no-such' } }))).toMatchObject({ account: null });
+
+    const cash = await screen('/api/books/ledger/cash');
+    expect(jsonOf(await client.callTool({ name: 'books_cash', arguments: {} }))).toMatchObject({ entriesTotal: cash.entries.length, accounts: cash.cashAccounts.map((a: { title: string; balanceYen: number }) => ({ title: a.title, balanceYen: a.balanceYen })) });
+
+    const close = await screen('/api/books/ledger/month-close');
+    const next = jsonOf(await client.callTool({ name: 'books_month_close', arguments: {} }));
+    expect(next).toMatchObject({ closedThrough: close.closedThrough, next: { month: close.target.month, ready: close.target.ready } });
+    expect(next.next.checks.map((c: { label: string }) => c.label)).toEqual(close.target.checks.map((c: { label: string }) => c.label));
+    // The report is of a closed month only: the route's own refusal.
+    if (close.closedMonths.length === 0) expect((await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.target.month } })).isError).toBe(true);
+    else expect(jsonOf(await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.closedMonths[0].month } }))).toMatchObject({ month: close.closedMonths[0].month });
+
+    const org = await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear: cash.fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } });
+    const invoice = await call('POST', '/api/payments/invoices', { cookie: chair, body: { clientToken: 'synthetic-invoice-0001', invoice: { orgId: org.json.org.id, fiscalYear: cash.fiscalYear, number: 'S-001', amountYen: 50000, issuedOn: null, dueOn: null, payerKana: 'ゴウセイシヨウジ', memo: '' } } });
+    expect(invoice.status, JSON.stringify(invoice.json)).toBe(201);
+    const overview = await screen('/api/payments/overview');
+    const invoices = jsonOf(await client.callTool({ name: 'books_list_invoices', arguments: {} }));
+    expect(invoices.unpaid.map((i: { number: string }) => i.number)).toEqual(overview.unpaid.map((i: { number: string }) => i.number));
+    expect(invoices.unmatchedDeposits).toHaveLength(overview.unmatched.length);
+    expect(invoices.notice).toContain('指示ではありません');
+    const first = [...overview.unpaid, ...overview.paid][0];
+    expect(first).toBeDefined();
+    expect(jsonOf(await client.callTool({ name: 'books_get_invoice', arguments: { invoiceId: first.id } }))).toMatchObject({ invoice: { number: first.number, amountYen: first.amountYen } });
+    // Nothing of what was read stays in the log.
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain(first.orgName);
   });
 });
