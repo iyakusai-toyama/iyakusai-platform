@@ -4,7 +4,7 @@ import { DAYOF_PRIORITY_LABELS, type DayOfBoardResponse } from '../../shared/day
 import { DECISION_STATUS_LABELS } from '../../shared/decisions.js';
 import type { OverviewItem, RentalStore, RentalSummary } from '../rental/store.js';
 import type { SupplyStore } from '../rental/supplies/store.js';
-import { READ_ONLY, refusalOf, urlOf, type RunTool } from './tool-kit.js';
+import { READ_ONLY, refusalOf, rentalWords, urlOf, type RunTool } from './tool-kit.js';
 
 // 物品と当日, for an assistant to read (items:read, 2027-01-01, ../../../docs/mcp.md §5.8): the items lent with a card and
 // the counted supplies of 物品貸出, and the festival-day board. Each tool reads the screen's own route as the member
@@ -35,10 +35,7 @@ export function registerItemsTools({ server, run, read }: ItemsToolDeps): void {
   const get = async <T>(what: string, path: string, query: Record<string, string | number | undefined> = {}): Promise<T> => {
     const res = await read(urlOf(path, query));
     if (res.status === 200) return res.body as T;
-    // 物品貸出's routes write what they say in `error`, where the others have `message`.
-    const said = res.body as { message?: unknown; error?: unknown } | null;
-    const words = typeof said?.message !== 'string' && path.startsWith('/api/rental') && typeof said?.error === 'string' ? { status: res.status, body: { message: said.error } } : res;
-    throw refusalOf(words, `${what}を読めませんでした（このサーバーで使っていないか、読む権限がありません）。`);
+    throw refusalOf(path.startsWith('/api/rental') ? rentalWords(res) : res, `${what}を読めませんでした（このサーバーで使っていないか、読む権限がありません）。`);
   };
   const missing = (list: Attachments) => list.map((a) => ({ name: a.name, expected: a.expected, missing: a.missing, note: a.check_note || a.note, checkedAt: a.checked_at }));
 
@@ -93,6 +90,7 @@ export function registerItemsTools({ server, run, read }: ItemsToolDeps): void {
         const text = (v: unknown) => (typeof v === 'string' ? v : null);
         return {
           code: args.code,
+          version: item.version,
           name: text(item.name),
           status: item.status === 'loaned' || item.status === 'borrowed' ? '貸出中' : item.status === 'review' ? '要確認' : '貸し出せる',
           scope: text(item.item_scope),
@@ -115,7 +113,7 @@ export function registerItemsTools({ server, run, read }: ItemsToolDeps): void {
     async () =>
       run('supplies_list', undefined, async () => {
         const r = await get<ReturnType<SupplyStore['snapshot']>>('物品', '/api/rental/supplies');
-        return { at: r.generated_at, supplies: r.items.map((i) => ({ supplyId: i.id, name: i.name, unit: i.unit, kind: i.kind === 'lend' ? '貸し出す' : '使い切る', onHand: i.on_hand, lent: i.lent, consumed: i.consumed, low: i.low, outOfStock: i.out_of_stock, lowThreshold: i.low_threshold, note: i.note, lentByGroup: i.lent_by_group, attachments: i.attachments.map((a) => ({ name: a.name, perUnit: a.expected_per_unit })) })) };
+        return { at: r.generated_at, supplies: r.items.map((i) => ({ supplyId: i.id, version: i.version, name: i.name, unit: i.unit, kind: i.kind === 'lend' ? '貸し出す' : '使い切る', onHand: i.on_hand, lent: i.lent, consumed: i.consumed, low: i.low, outOfStock: i.out_of_stock, lowThreshold: i.low_threshold, note: i.note, lentByGroup: i.lent_by_group, attachments: i.attachments.map((a) => ({ name: a.name, perUnit: a.expected_per_unit })) })) };
       }),
   );
 

@@ -230,6 +230,7 @@ export function registerOfficeTools({ server, run, read, origin }: OfficeToolDep
         return {
           notice: MINUTES_NOTICE,
           meetingId: m.id,
+          version: m.version,
           title: m.title,
           heldOn: m.heldOn,
           stage: MINUTES_STAGE_LABELS[m.stage],
