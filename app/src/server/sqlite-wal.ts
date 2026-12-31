@@ -28,6 +28,22 @@ export interface WalOptions {
   secureDelete?: boolean;
 }
 
+/**
+ * Empties the -wal file now, without waiting: the pages in it go into the file and what stood in it is gone. False when
+ * another connection holds it back (that -wal is written over, and trimmed, at a later reset instead).
+ */
+export function truncateWal(db: DatabaseSync, busyTimeoutMs: number): boolean {
+  db.exec('PRAGMA busy_timeout=0');
+  try {
+    return (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number } | undefined)?.busy === 0;
+  } catch {
+    // Not worth stopping for: the data stays in the -wal and is read from there.
+    return false;
+  } finally {
+    db.exec(`PRAGMA busy_timeout=${Math.trunc(busyTimeoutMs)}`);
+  }
+}
+
 export function openWal(db: DatabaseSync, options: WalOptions): void {
   const busy = Math.trunc(options.busyTimeoutMs);
   db.exec(
@@ -36,13 +52,5 @@ export function openWal(db: DatabaseSync, options: WalOptions): void {
       (options.secureDelete ? ' PRAGMA secure_delete=ON;' : '') +
       ` PRAGMA journal_size_limit=${WAL_SIZE_LIMIT_BYTES};`,
   );
-  db.exec('PRAGMA busy_timeout=0');
-  try {
-    // Leaves a row (busy 1) when another connection holds it back; that -wal is trimmed at a later reset instead.
-    db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-  } catch {
-    // Not worth stopping the start for: the data stays in the -wal and is read from there.
-  } finally {
-    db.exec(`PRAGMA busy_timeout=${busy}`);
-  }
+  truncateWal(db, busy);
 }

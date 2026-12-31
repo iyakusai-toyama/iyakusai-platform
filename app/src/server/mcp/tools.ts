@@ -34,7 +34,13 @@ import type { MailForAssistants } from '../mailbox/routes.js';
 import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
-import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, type ToolResult } from './tool-kit.js';
+import { registerItemsTools } from './items-tools.js';
+import { registerOfficeTools } from './office-tools.js';
+import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
+import { registerContactTools, registerLineTools } from './people-tools.js';
+import { registerRecordsTools } from './records-tools.js';
+import { registerTriageTools } from './triage-tools.js';
+import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
 
 // The tools an AI assistant is given (2026-12-18, ../../../docs/mcp.md). Each acts as the member who made the
 // connection and goes through the same services as the screens' routes, so a tool can do nothing its member could not
@@ -59,6 +65,13 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, type
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// 物品と当日 (items:read) is in items-tools.ts, read-only (2027-01-01).
+// メールの整理 (mail:triage) is in triage-tools.ts, and 予定・決定事項に書く (office:write) in office-write-tools.ts (2027-01-01).
+// 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
+// 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
+// 事務 (office:read, 2027-01-01) is in office-tools.ts: the board, News, the decision register, the calendar and the
+// minutes, to read, through the screens' own routes.
+//
 // Drafts: an assistant lists, reads and rewrites (mail:draft) only the drafts assistants made (their send token starts with
 // DRAFT_MARK); what the member wrote on the screen stays the member's own. A draft an assistant made can still be
 // rewritten by one after the member looked at it: the member checks To and the text again before sending.
@@ -76,8 +89,8 @@ export interface McpMember {
    */
   read: (url: string) => Promise<{ status: number; body: unknown }>;
   /**
-   * One of the write routes of BOOKS_WRITES, sent as this member with a JSON body: the answer their browser would get.
-   * The gate refuses any other route. The address is always made here, from BOOKS_WRITES.
+   * One of the write routes of BOOKS_WRITES or OFFICE_WRITES, sent as this member with a JSON body: the answer their
+   * browser would get. The gate refuses any other route. The address is always made in a tool, from those lists.
    */
   write: (method: InternalWriteRoute['method'], url: string, body: unknown) => Promise<{ status: number; body: unknown }>;
 }
@@ -95,6 +108,9 @@ const BOOKS_WRITES = {
 } as const satisfies Record<string, InternalWriteRoute>;
 
 export const MCP_WRITE_ROUTES: readonly InternalWriteRoute[] = Object.values(BOOKS_WRITES);
+
+/** The write routes the gate lets the tools reach: only those of the scopes mcp.json offers. */
+export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : [])];
 
 export interface McpToolDeps {
   /** The committee mailbox; null without it. */
@@ -138,6 +154,7 @@ function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
   const body = clip(withQuoted ? r.text : withoutQuotedHistory(r.text), maxChars);
   return {
     receiptId: r.receiptId,
+    version: r.triage.version,
     receivedAt: r.receivedAt,
     from: fmtAddress(r.from),
     ...(r.viaGroup ? { viaGroup: true, originalFrom: r.originalFrom ? fmtAddress(r.originalFrom) : null } : {}),
@@ -151,6 +168,7 @@ function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
     status: STATUS_LABELS[r.triage.status],
     assignee: r.triage.assignee?.displayName ?? null,
     labels: r.triage.labels,
+    ...(r.due ? { responseDue: r.due.responseDue, replyDue: r.due.replyWait?.dueOn ?? null } : {}),
     notes: r.notes.map((n) => ({ by: n.authorName, at: n.createdAt, body: n.body })),
   };
 }
@@ -190,6 +208,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         '医薬祭実行委員会の統合システムです。接続した委員本人として、その委員が画面でできる範囲のことだけができます。',
         'メールは送信できません。下書きを作ると、委員がアプリの「メール › 下書き」で開いて確かめ、自分で送信します。',
         ...(has('mail:outgoing') ? [`承認待ち・予約のメールは${has('mail:revise') ? '、読むことと、承認待ちのものの本文を直すことだけができます' : '読むだけです'}。承認・差し戻し・予約の変更・送信は、委員がアプリの画面で行います。`] : []),
+        ...(has('office:write') ? ['予定と決定事項は、委員に頼まれたときだけ書いてください。書いたものは委員全員の画面に出ます。掲示板への投稿と予定の削除はできません（画面で行います）。'] : []),
         ...(deps.books && has('books:write') ? ['会計に書く道具は、接続した委員の名前で記帳し、画面の履歴に残ります。承認・返金・取引の変更と取り消し・月の締めはできません（画面で行います）。'] : []),
         MAIL_NOTICE,
       ].join('\n'),
@@ -300,6 +319,15 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   }
 
   if (mail && has('mail:outgoing')) registerOutgoingMailTools({ server, run, mail, reader: mailReader, revise: has('mail:revise'), clientName: member.clientName, clock: deps.clock, origin: deps.origin });
+
+  // What is changed is read with mail_get_thread: without mail:read there is nothing to name.
+  if (mail && has('mail:read') && has('mail:triage')) registerTriageTools({ server, run, mail, reader: mailReader, clock: deps.clock });
+
+  if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
+  if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
+  if (has('items:read')) registerItemsTools({ server, run, read: member.read });
+  if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
+  if (has('line:read')) registerLineTools({ server, run, read: member.read });
 
   const drafts = mail?.drafts ?? null;
   const sendOptions = mail?.sendOptions ?? null;
@@ -584,23 +612,11 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   const accountRef = z.string().regex(ACCOUNT_ID);
   const lineRef = z.string().regex(STATEMENT_LINE_ID).describe('明細の行の ID（books_list_statement_lines の lineId。sl_ で始まる）');
   const version = z.number().int().min(1);
-  const urlOf = (path: string, query: Record<string, string | number | undefined>) => {
-    const qs = new URLSearchParams(Object.entries(query).flatMap(([k, v]): [string, string][] => (v === undefined || v === '' ? [] : [[k, String(v)]]))).toString();
-    return qs ? `${path}?${qs}` : path;
-  };
-  /** What a route said when it refused, as the error the assistant reads (the route's own words, and the field). */
-  const refusal = (res: { status: number; body: unknown }, fallback: string, hint = ''): DomainError => {
-    const said = res.body as { message?: unknown; details?: { field?: unknown } } | null;
-    const message = typeof said?.message === 'string' ? said.message : fallback;
-    const field = typeof said?.details?.field === 'string' ? `（項目: ${said.details.field}）` : '';
-    const code = res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : res.status === 409 ? 'conflict' : 'validation';
-    return new DomainError(code, `${message}${field}${res.status === 403 ? hint : ''}`);
-  };
   const VIEW_HINT = '（会計の「見る」権限が要ります。自分の立替精算は books_list_claims で読めます。）';
   const read = async <T>(path: string, query: Record<string, string | number | undefined> = {}, hint = VIEW_HINT): Promise<T> => {
     const res = await member.read(urlOf(path, query));
     if (res.status === 200) return res.body as T;
-    throw refusal(res, '会計を読めませんでした。', hint);
+    throw refusalOf(res, '会計を読めませんでした。', hint);
   };
   /** A read after a write, for the numbers of the answer: null when it cannot be read (the write is done all the same). */
   const readAfter = async <T>(path: string): Promise<T | null> => {
@@ -1022,6 +1038,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
     }
   }
 
+  if (deps.books && has('books:records')) registerRecordsTools({ server, run, read: member.read });
+
   if (deps.books && has('books:write')) {
     // Through the screens' own write routes (BOOKS_WRITES, the gate's list), as the member: the route checks 会計の
     // 確定, the part's switch, the closing and the versions, and keeps the member as the one who did it.
@@ -1035,7 +1053,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       });
       const res = await member.write(to.method, url, body);
       if (res.status === 200 || res.status === 201) return res.body as T;
-      throw refusal(res, '会計に書けませんでした。');
+      throw refusalOf(res, '会計に書けませんでした。');
     };
     const AS_MEMBER = '接続した委員の名前で記帳され、画面の履歴（だれが・いつ）に残ります。「会計の確定」の権限が要ります。';
     // The client token of a transaction: the same connection asking the same thing within ten minutes is the same

@@ -27,6 +27,7 @@ export function MailSheetPicker({
   onAppend,
   onRemove,
   onMerge,
+  privately,
   merging,
   disabled,
 }: {
@@ -42,6 +43,8 @@ export function MailSheetPicker({
   onRemove: (field: MailRecipientField, addresses: Set<string>) => void;
   /** One mail for each of these rows; null: not offered (a reply answers one message). */
   onMerge: ((table: PickedTable) => void) | null;
+  /** 個人情報送信モード is on, which is why it is not offered. */
+  privately: boolean;
   /** The mail already goes to the rows of a table: the form takes every change of the ticks at once. */
   merging: boolean;
   disabled: boolean;
@@ -77,6 +80,11 @@ export function MailSheetPicker({
               </span>
             </label>
           </fieldset>
+        )}
+        {privately && (
+          <p className="field-hint" data-testid="sheet-private">
+            個人情報送信モードでは、1 行に 1 通ずつの差し込み送信は使えません。選んだ行のアドレスを、1 通の宛先・CC・BCC に入れられます。
+          </p>
         )}
         {onMerge && each ? (
           <div className="label-pick-actions">

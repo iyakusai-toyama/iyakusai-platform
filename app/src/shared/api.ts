@@ -3,6 +3,7 @@
 // (connector keys, provider IDs, raw headers) is deliberately absent.
 
 import type { SessionConfirm } from './confirm.js';
+import type { MailSentItem } from './mailbox.js';
 import type { MessageDueView, ThreadDueView } from './mailDue.js';
 
 export const HANDLING_STATUSES = ['unhandled', 'in_progress', 'on_hold', 'done', 'not_needed'] as const;
@@ -413,6 +414,8 @@ export interface ThreadDetailResponse {
   mailboxes?: { id: string; name: string; address: string }[];
   subject: string;
   receipts: ReceiptView[];
+  /** Replies sent in 個人情報送信モード (2026-12-31), oldest first: that they were sent, not what they said. Absent: none. */
+  privateReplies?: MailSentItem[];
 }
 
 export interface AssigneeCandidate {

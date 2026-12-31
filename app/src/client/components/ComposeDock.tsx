@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ReceiptView, ThreadDetailResponse } from '../../shared/api';
 import type { BatchDetail } from '../../shared/connect';
-import type { MailApprovalDetail, MailScheduledResponse, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
+import type { MailApprovalDetail, MailPrivateSend, MailScheduledResponse, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
 import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
@@ -21,6 +21,8 @@ import { signatureTexts, withoutSignature } from './mailDrafts';
 // The window belongs to the person who writes (2026-12-16): signing out, a session that ended, or another person
 // signed in on the same tab closes it and its line at once, without saving (the sign-in screen is the app's own, so
 // the window outlived a sign-out and came back to the next person, who saved it as their own draft).
+// A mail in 個人情報送信モード (2026-12-31, docs/mail-private.md) is never saved: turning the mode on deletes the draft saved so
+// far, the text stays in this window's memory, and closing it asks first. Turning the mode off saves it as before.
 
 /** What the screens around the window give it, once they know the person. */
 export interface ComposeDockHost {
@@ -33,6 +35,8 @@ export interface ComposeDockHost {
   options: MailSendOptions | null;
   openThread: (threadId: string, note: string) => void;
   openApproval: (id: string) => void;
+  /** 送信箱, where the record of a mail in 個人情報送信モード is. */
+  openSent: () => void;
   /** A mail was sent or an approval asked for: the lists read again. */
   onChanged: () => void;
 }
@@ -88,9 +92,12 @@ interface Session {
   askBot: boolean;
   /** A reply opened from its draft: whether its thread is set to 「完了」 when sent, as it was left. */
   markDone?: boolean;
+  /** 個人情報送信モード from the start: a returned request of it, or 元に戻す after 破棄 (never from a draft). */
+  privateSend?: MailPrivateSend | null;
 }
 
-type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'error'; text: string } | { kind: 'conflict'; version: number } | { kind: 'off' };
+/** private: 個人情報送信モード, nothing is saved; `left`: the draft saved before could not be deleted (why). */
+type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'error'; text: string } | { kind: 'conflict'; version: number } | { kind: 'off' } | { kind: 'private'; left?: string };
 type View = 'open' | 'min' | 'max';
 interface Notice {
   text: string;
@@ -131,6 +138,11 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     ...(table ? { table } : {}),
     ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode, markDone: snap.markDone } } : {}),
   };
+}
+
+/** What the window holds, to tell whether anything was written since it opened (startJson): the draft's content and the memo of 個人情報送信モード. */
+function heldJson(snap: ComposeSnapshot, s: Session, token: string): string {
+  return JSON.stringify([contentOf(snap, s, token), snap.privately ? snap.memo.trim() : '', ...(s.resubmit ? [snap.privately] : [])]);
 }
 
 /**
@@ -225,7 +237,8 @@ function isEmpty(snap: ComposeSnapshot | null, s: Session, options: MailSendOpti
   const d = snap.draft;
   const sigs = options ? signatureTexts(options, d.mailboxId) : [];
   const sameBody = d.body.trim() === s.initial.body.trim() || withoutSignature(d.body, sigs).trim() === withoutSignature(s.initial.body, sigs).trim();
-  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && !snap.sendAt && !snap.table && snap.files.length === 0;
+  const noMemo = !snap.privately || !snap.memo.trim();
+  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && !snap.sendAt && !snap.table && noMemo && snap.files.length === 0;
 }
 
 export function ComposeDockRoot({ children }: { children: ReactNode }) {
@@ -251,6 +264,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const [renewed, setRenewed] = useState(false);
   const keyRef = useRef(0);
   const snapshot = useRef<ComposeSnapshot | null>(null);
+  // Whether the form was last heard to be in 個人情報送信モード (the change is what deletes the saved draft).
+  const privateRef = useRef(false);
   // What the form held when it opened (its first report): a returned request left unchanged needs no question.
   const startJson = useRef<string | null>(null);
   const draftIdRef = useRef<string | null>(null);
@@ -289,6 +304,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     stopTimer();
     sessionRef.current = s;
     snapshot.current = null;
+    privateRef.current = false;
     startJson.current = null;
     tokenRef.current = s.token;
     setToken(s.token);
@@ -348,12 +364,12 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     while (inflight.current) await inflight.current;
     const s = sessionRef.current;
     const snap = snapshot.current;
-    if (!s || !snap || s.resubmit) return false;
+    if (!s || !snap || s.resubmit || snap.privately) return false;
     if (supported.current === false) return false;
     let content = contentOf(snap, s, tokenRef.current);
     let json = JSON.stringify(content);
     if (json === savedJson.current) return true;
-    if (!draftIdRef.current && (isEmpty(snap, s, optionsRef.current) || (json === startJson.current && !s.keepAsIs))) return true;
+    if (!draftIdRef.current && (isEmpty(snap, s, optionsRef.current) || (heldJson(snap, s, tokenRef.current) === startJson.current && !s.keepAsIs))) return true;
     const run = (async () => {
       setSave({ kind: 'saving' });
       const firstSave = !draftIdRef.current;
@@ -407,21 +423,70 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /**
+   * 個人情報送信モード: the draft saved so far is deleted. True when none is left. It counts as a save under way
+   * (`inflight`), so a save after the mode was turned off again waits for it.
+   */
+  const dropDraft = useCallback(async (): Promise<boolean> => {
+    stopTimer();
+    while (inflight.current) await inflight.current;
+    const s = sessionRef.current;
+    if (!s || !snapshot.current?.privately) return true;
+    setSave({ kind: 'private' });
+    const id = draftIdRef.current;
+    if (!id) return true;
+    const run = (async () => {
+      try {
+        await api('DELETE', `/api/mail/drafts/${id}`);
+      } catch (err) {
+        const failure = toFailure(err);
+        if (failure.status !== 404) {
+          if (sessionRef.current === s) setSave({ kind: 'private', left: failure.message });
+          return false;
+        }
+      }
+      setDraftsTick((n) => n + 1);
+      if (sessionRef.current === s) {
+        setDraft(null, null);
+        savedJson.current = null;
+      }
+      return true;
+    })();
+    inflight.current = run;
+    try {
+      return await run;
+    } finally {
+      inflight.current = null;
+    }
+  }, []);
+
   const onSnapshot = useCallback(
     (snap: ComposeSnapshot) => {
       snapshot.current = snap;
-      if (startJson.current === null && sessionRef.current) startJson.current = JSON.stringify(contentOf(snap, sessionRef.current, tokenRef.current));
+      if (startJson.current === null && sessionRef.current) startJson.current = heldJson(snap, sessionRef.current, tokenRef.current);
       setSubject(snap.draft.subject);
       setHasFiles(snap.files.length > 0);
       const s = sessionRef.current;
       setTableGone(!!s && missingTable(snap, s) !== null);
-      if (!s || s.resubmit || supported.current === false) return;
+      if (!s || s.resubmit) return;
+      if (snap.privately !== privateRef.current) {
+        privateRef.current = snap.privately;
+        if (snap.privately) void dropDraft();
+        else setSave(supported.current === false ? { kind: 'off' } : { kind: 'idle' });
+      }
+      if (snap.privately || supported.current === false) return;
       if (JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current) return;
       stopTimer();
       timer.current = window.setTimeout(() => void saveNow(), SAVE_AFTER_MS);
     },
-    [saveNow],
+    [dropDraft, saveNow],
   );
+
+  /** Before a window in 個人情報送信モード goes: a draft that could not be deleted is tried once more. What to say when it is still there. */
+  const leftDraft = useCallback(async (): Promise<string | null> => {
+    if (!snapshot.current?.privately || (await dropDraft())) return null;
+    return '保存済みの下書きを削除できませんでした。「下書き」から破棄してください。';
+  }, [dropDraft]);
 
   /**
    * Before another mail opens: the one being written is kept as a draft, or (when it cannot be kept) left only when
@@ -431,7 +496,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const s = sessionRef.current;
     if (!s) return true;
     const owner = ownerRef.current;
-    const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
+    const unchanged = !!snapshot.current && heldJson(snapshot.current, s, tokenRef.current) === startJson.current;
     if ((!draftIdRef.current && (isEmpty(snapshot.current, s, optionsRef.current) || (unchanged && !s.keepAsIs))) || (s.resubmit && unchanged)) {
       end();
       return true;
@@ -449,9 +514,12 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       setView('open');
       return false;
     }
+    const left = await leftDraft();
+    if (ownerRef.current !== owner) return false;
     end();
+    if (left) notify({ text: left });
     return true;
-  }, [end, notify, saveNow]);
+  }, [end, leftDraft, notify, saveNow]);
 
   const openNew = useCallback<ComposeDockControl['openNew']>(
     (o = {}) => {
@@ -519,7 +587,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         opener.current = from;
         keyRef.current += 1;
         begin(
-          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: r.resubmit.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, sendAt: r.sendAt, savedFiles: [], mode: r.mode, reply: null, askBot: false },
+          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: r.resubmit.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, sendAt: r.sendAt, savedFiles: [], mode: r.mode, reply: null, askBot: false, privateSend: r.privateSend },
           null,
         );
       })();
@@ -576,13 +644,22 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       return;
     }
     // Nothing written, or opened (to a contact, from a Bot draft) and left as it was: nothing is kept.
-    const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
+    const unchanged = !!snapshot.current && heldJson(snapshot.current, s, tokenRef.current) === startJson.current;
     if (!draftIdRef.current && (isEmpty(snapshot.current, s, optionsRef.current) || (unchanged && !s.keepAsIs))) {
       end();
       giveBackFocus();
       return;
     }
     const owner = ownerRef.current;
+    if (snapshot.current?.privately) {
+      if (!window.confirm('個人情報送信モードのメールは、下書きに保存されません。閉じると、書いた内容は消えます。閉じますか？')) return;
+      const left = await leftDraft();
+      if (ownerRef.current !== owner) return;
+      end();
+      giveBackFocus();
+      if (left) notify({ text: left });
+      return;
+    }
     const kept = await saveNow();
     if (ownerRef.current !== owner) return;
     if (kept) {
@@ -595,11 +672,14 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     if (!window.confirm('下書きを保存できませんでした。閉じると、書いた内容は消えます。閉じますか？')) return;
     end();
     giveBackFocus();
-  }, [end, giveBackFocus, notify, saveNow]);
+  }, [end, giveBackFocus, leftDraft, notify, saveNow]);
 
-  /** 元に戻す after 破棄: the mail opens again with what it held (kept as a new draft; files are attached again). */
+  /**
+   * 元に戻す after 破棄: the mail opens again with what it held (kept as a new draft, unless it was in 個人情報送信モード;
+   * files are attached again).
+   */
   const reopen = useCallback(
-    (content: MailDraftContent) => {
+    (content: MailDraftContent, privateSend: MailPrivateSend | null) => {
       void (async () => {
         const options = hostRef.current?.options;
         if (!options) return;
@@ -607,7 +687,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         const answered = await answeredMessage(content.reply);
         if (ownerRef.current !== owner || !(await makeRoom())) return;
         keyRef.current += 1;
-        begin({ key: keyRef.current, ...fromContent(options, content, answered), keepAsIs: true }, null);
+        begin({ key: keyRef.current, ...fromContent(options, content, answered), keepAsIs: true, privateSend }, null);
       })();
     },
     [begin, makeRoom],
@@ -645,7 +725,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     if (ownerRef.current !== owner) return;
     end();
     giveBackFocus();
-    if (written && content) notify({ text: 'メールを破棄しました。', action: { label: '元に戻す', run: () => reopen(content) } });
+    const privateSend = snap?.privately ? { memo: snap.memo } : null;
+    if (written && content) notify({ text: 'メールを破棄しました。', action: { label: '元に戻す', run: () => reopen(content, privateSend) } });
   }, [end, giveBackFocus, notify, reopen]);
 
   /** After a send or an approval request: its draft goes, the window closes, and a line says what happened. */
@@ -681,6 +762,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         return;
       }
       const text = sentNoteText(result);
+      if (result.privateSend) {
+        // Nothing of the mail is kept to open: its record is in 送信箱 (and, for a reply, in the thread it answers).
+        void finish(text, { label: '送信箱を開く', run: () => hostRef.current?.openSent() });
+        return;
+      }
       void finish(text, result.threadId ? { label: '送信したメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
     },
     [finish],
@@ -738,8 +824,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       const snap = snapshot.current;
       if (!s || isEmpty(snap, s, optionsRef.current)) return;
       // Opened (a reply, to a contact) and left as it was: nothing would be lost.
-      if (!draftIdRef.current && !s.keepAsIs && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === startJson.current) return;
-      const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
+      if (!draftIdRef.current && !s.keepAsIs && snap && heldJson(snap, s, tokenRef.current) === startJson.current) return;
+      const kept = !s.resubmit && !snap?.privately && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
       if (kept) return;
       event.preventDefault();
       event.returnValue = '';
@@ -765,11 +851,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
           ? '保存できませんでした'
           : save.kind === 'conflict'
             ? '別の画面で更新されました'
-            : save.kind === 'off'
+            : save.kind === 'off' || save.kind === 'private'
               ? '下書きは保存されません'
               : '';
   const toggleMin = () => setView((v) => (v === 'min' ? 'open' : 'min'));
-  const closeLabel = session?.resubmit || save.kind === 'off' ? '閉じる' : '閉じる（下書きに保存）';
+  const closeLabel = session?.resubmit || save.kind === 'off' || save.kind === 'private' ? '閉じる' : '閉じる（下書きに保存）';
 
   return (
     <DockContext.Provider value={control}>
@@ -834,9 +920,17 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
                 下書きは保存できません。閉じると、書いた内容は消えます。
               </p>
             )}
+            {save.kind === 'private' && save.left && (
+              <p className="status error dock-save-problem" role="alert" data-testid="compose-dock-private-left">
+                <span>先に保存した下書きを削除できませんでした。{save.left}</span>
+                <button type="button" className="quiet" onClick={() => void dropDraft()}>
+                  もう一度削除する
+                </button>
+              </p>
+            )}
             {session.savedFiles.length > 0 && !hasFiles && (
               <p className="status info" role="status" data-testid="compose-dock-files">
-                添付ファイルは下書きに残りません。保存したときに添付していたファイル（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を添付し直してください。
+                {session.privateSend ? '添付ファイルは元に戻せません。添付していたファイル' : '添付ファイルは下書きに残りません。保存したときに添付していたファイル'}（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を添付し直してください。
               </p>
             )}
             {tableGone && (
@@ -857,6 +951,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               {...(session.dueSentence !== undefined ? { initialDueSentence: session.dueSentence } : {})}
               {...(session.note !== undefined ? { initialNote: session.note } : {})}
               {...(session.sendAt ? { initialSendAt: session.sendAt } : {})}
+              {...(session.privateSend ? { initialPrivate: session.privateSend } : {})}
               {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : session.markDone !== undefined ? { initialMarkDone: session.markDone } : {})}
               {...(session.botDraft ? { botDraft: { reply: session.reply?.request ?? null, startOpen: session.askBot } } : {})}
               onSnapshot={onSnapshot}

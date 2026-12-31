@@ -155,16 +155,31 @@ function collect_(query, maxThreads, linesByMonth) {
 /** 統合アプリが送るログインコードのメールの印(2026-11-30)。共有ドライブは委員が読めるので、本文(コード)を残さない。 */
 const LOGIN_CODE_HEADER = 'X-Iyakusai-Login-Code';
 const LOGIN_CODE_BODY = '(統合システムのログインコードのメールのため、本文は保存していません)';
+const PRIVATE_SEND_ID = /<p\.[0-9a-z]{6,12}\.[0-9a-f]{24}@[a-z0-9.-]+>/i;
+const PRIVATE_SEND_BODY = '(個人情報送信モードのメールまたは配信通知のため、本文と添付は保存していません)';
+
+/** アプリが付けた Message-ID が残る写しと、その ID を参照する配信通知。通常の返信は対象外。 */
+function privateCopyOrNotice_(m) {
+  if (PRIVATE_SEND_ID.test(m.getHeader('Message-ID'))) return true;
+  const notice = /^multipart\/report\b/i.test(m.getHeader('Content-Type')) ||
+    /(?:^|<)(?:mailer-daemon|postmaster)@/i.test(m.getFrom());
+  if (!notice) return false;
+  const references = m.getHeader('In-Reply-To') + ' ' + m.getHeader('References');
+  return PRIVATE_SEND_ID.test(references) || PRIVATE_SEND_ID.test(m.getRawContent());
+}
 
 /** 1メッセージ → JSONL 1行。 */
 function toJsonl_(m, threadId, labels) {
+  const privateCopy = privateCopyOrNotice_(m);
   let loginCode = false;
   try { loginCode = !!m.getHeader(LOGIN_CODE_HEADER); } catch (e) {}
-  let body = loginCode ? LOGIN_CODE_BODY : (m.getPlainBody() || '');
+  let body = privateCopy ? PRIVATE_SEND_BODY : loginCode ? LOGIN_CODE_BODY : (m.getPlainBody() || '');
   body = body.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if (body.length > CONFIG.MAX_BODY_CHARS) body = body.slice(0, CONFIG.MAX_BODY_CHARS) + ' …(truncated)';
   let attachments = [];
-  try { attachments = m.getAttachments().map(function (a) { return a.getName(); }); } catch (e) {}
+  if (!privateCopy) {
+    try { attachments = m.getAttachments().map(function (a) { return a.getName(); }); } catch (e) {}
+  }
   const obj = {
     id: m.getId(),
     threadId: threadId,
@@ -295,6 +310,7 @@ function saveAttachments_(threads, folder, existing, ledger, ctr) {
           const m = msgs[j];
           const epoch = Math.floor(m.getDate().getTime() / 1000);
           if (oldest === null || epoch < oldest) oldest = epoch;
+          if (privateCopyOrNotice_(m)) continue;
           let atts = [];
           try {
             atts = m.getAttachments({ includeInlineImages: CONFIG.ATT_INCLUDE_INLINE });

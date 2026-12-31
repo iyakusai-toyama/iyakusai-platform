@@ -112,6 +112,7 @@ services:
 | `names.json` | Discord の ID → 本名の名簿（任意）。画面とデータソースの名前に使う。**初めの値**で、マスター管理者が設定 →「委員の氏名」で一度保存したあとは使わない（下の `namesFile`） |
 | `student-ids.json` | Discord の ID → 学籍番号の名簿（任意）。はじめから学籍番号でログインできるようにする |
 | `mailbox.json` | 委員会のメールの設定（例は [`app/deploy/unified/mailbox.example.json`](../app/deploy/unified/mailbox.example.json)、説明は [mail.md](mail.md)） |
+| `mail-private.json` | メールの個人情報送信モード（`mailbox.json` と同じフォルダ。任意）。あれば作成欄に「個人情報送信モード」が出て、写しを残さないメールサーバーから送れる。例は [`app/deploy/unified/mail-private.example.json`](../app/deploy/unified/mail-private.example.json)、使い始める前に確かめることは [app/docs/mail-private.md](../app/docs/mail-private.md) §3 |
 | `line.json` | LINE 公式アカウント（`mailbox.json` と同じフォルダ）。あれば LINE をメールの画面に出す。`send` とチャネルのアクセストークンが無ければ読むだけ。Bot からの返信（`discord`）は `"auth": "signed"`（svc-auth/v1、鍵 32 バイト以上）にする |
 | `books-sheets.json` | 会計のマスターシート（`mailbox.json` と同じフォルダ。任意）。あれば帳簿の写しをスプレッドシートに書く。下の「会計のマスターシート」 |
 | `books-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。所有者だけが読める権限 600） |
@@ -131,7 +132,7 @@ services:
 | `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
 | `connect.json` | メールと公式LINE の「シートから選ぶ」と差し込み送信（`mailbox.json` と同じフォルダ。任意）。あれば、送信できる委員の作成欄に出る。説明は [app/docs/connect.md](../app/docs/connect.md) |
 | `connect-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。読み取り専用。**この機能だけのアカウントにする**。会計のマスターシートと同じ鍵は受け付けない。権限 600） |
-| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させることもできる。承認と送信は画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
+| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿・物品・当日の連絡板を読ませる、届いたメールを整理させる、予定と決定事項に書かせることもできる。承認と送信は画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
 
@@ -244,6 +245,7 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 2. `push.json` を置いてアプリを再起動する（例は [`app/deploy/unified/push.example.json`](../app/deploy/unified/push.example.json)）。`SMM_PUBLIC_ORIGIN` が https でないと、通知は無効のまま起動する。委員は設定 →「通知」で、端末ごとに「この端末で通知を受け取る」を押す。
 
 - 届けるのは、メールの承認依頼と結果（承認する人と依頼した人）、公式LINE の新着（その会話を読める人。会話ごとに 1 件にまとめ、6 時間より前に送られたものは届けない）、掲示板の新しいお知らせと知らせ直された訂正（表示対象の委員。書いた人は除く。掲載開始日が先のものは届けない）、立替の差し戻しと返金（申請した本人だけ。まとめて返金したときは 1 人に 1 件。その場で現金で返したときと、本人が操作したときは届けない・2026-12-26）。通知に出るのは種類と件名（公式LINE は会話の名前、立替は申請に書いた用途）だけで、本文・アドレスは出さない。委員は種類ごとに止められる。
+- 件名は、ブラウザの通知サービスを通さない（2027-01-01）。通知サービスに渡すのは種類と、開く画面のアドレス（依頼や会話の番号を含む）、知らせの番号だけで、端末は届いたときに自分のログインでアプリから件名を取って表示する。オフラインのとき、ログインが切れているとき、8 秒以内に取れないときは、件名の代わりに「開くと、アプリで内容を確認できます。」と出る。件名は `push.sqlite3` に 48 時間だけ置く。
 - アプリのコンテナから、ブラウザの通知サービス（`fcm.googleapis.com`・`updates.push.services.mozilla.com`・`web.push.apple.com`・`*.notify.windows.com`）へ HTTPS で出られること。ほかの宛先には送らない（ブラウザが渡す宛先を確かめる）。
 - 端末の登録は `SMM_MAIL_DIR/push.sqlite3`。バックアップには入れない（失っても、委員が通知を入れ直すだけ）。
 - 鍵はバックアップに入れない。鍵を替えると、すべての端末の登録が使えなくなる（委員が通知を入れ直す）。

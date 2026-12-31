@@ -9,7 +9,8 @@ import { pushSubject } from './service.js';
 
 // What each kind shows on the lock screen (2026-12-04): the kind in the title, the subject (or the conversation's
 // name) in the text, as the chair chose. Never the mail's or the message's text, an address or a phone number. The
-// address it opens is a path of this app, so the notification cannot be pointed elsewhere.
+// address it opens is a path of this app, so the notification cannot be pointed elsewhere. The text (`body`) does not
+// go through the browser's push service: the device asks the app for it (service.ts, 2027-01-01).
 
 const APPROVAL_TITLE: Record<ApprovalNotice['kind'], string> = {
   requested: 'メールの承認依頼',

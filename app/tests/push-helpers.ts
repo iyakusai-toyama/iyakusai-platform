@@ -38,11 +38,13 @@ export function decryptPush(device: FakeDevice, body: Buffer): PushMessage {
 }
 
 /**
- * A push service whose push services are a stand-in: what reaches each device is pushed to `delivered`, decrypted; an
- * endpoint in `answers` gets that HTTP status instead of 201.
+ * A push service whose push services are a stand-in: what each device shows is pushed to `delivered`, with the subject
+ * the service worker would ask the app for; `carried` is what went through the push services, decrypted. An endpoint in
+ * `answers` gets that HTTP status instead of 201.
  */
 export function fakePushService(store: PushStore, devices: Map<string, FakeDevice>, options: { now?: () => number } = {}) {
   const delivered: { endpoint: string; message: PushMessage }[] = [];
+  const carried: PushMessage[] = [];
   const answers = new Map<string, number>();
   const keys = pushKeysFromPem(generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
   const service = new PushService({
@@ -53,11 +55,18 @@ export function fakePushService(store: PushStore, devices: Map<string, FakeDevic
     fetch: async (url, init) => {
       const status = answers.get(url) ?? 201;
       const device = [...devices.values()].find((d) => d.endpoint === url);
-      if (status === 201 && device) delivered.push({ endpoint: url, message: decryptPush(device, Buffer.from(init.body as Uint8Array)) });
+      if (status === 201 && device) {
+        const push = decryptPush(device, Buffer.from(init.body as Uint8Array));
+        carried.push(push);
+        const { notice, ...message } = push;
+        const owner = store.ownerOf(url);
+        const body = notice && owner ? store.noticeBody(owner, notice) : null;
+        delivered.push({ endpoint: url, message: body === null ? message : { ...message, body } });
+      }
       return new Response(null, { status });
     },
   });
-  return { service, delivered, answers };
+  return { service, delivered, carried, answers };
 }
 
 export interface RecordedNotice {

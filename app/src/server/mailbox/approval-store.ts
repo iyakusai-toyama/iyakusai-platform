@@ -1,4 +1,4 @@
-import type { MailApprovalAction, MailApprovalState } from '../../shared/mailbox.js';
+import type { MailApprovalAction, MailApprovalMessage, MailApprovalState } from '../../shared/mailbox.js';
 import type { MailboxStore } from './store.js';
 
 // Approval before sending (2026-11-11), kept in mail.sqlite3 next to the messages:
@@ -12,6 +12,8 @@ import type { MailboxStore } from './store.js';
 //   - send_request_history: every step, with who took it.
 //   - send_schedules (2026-12-31): when a request is sent (scheduled mail), whether it needs no approval (direct: a
 //     person with the send grant scheduled their own mail), and why its last send at that time did not go out.
+// A request in 個人情報送信モード (2026-12-31, private-send.ts) keeps its text and files only until it is finished
+// (changeRequest deletes them with the last step): afterwards its subject, recipients and memo are left.
 // Every change of a request is one transaction that checks the version the screen read, so two reviewers (or a
 // reviewer and the author) never overwrite each other.
 // The tables are only added (CREATE TABLE IF NOT EXISTS): an older version of the app opens the same file.
@@ -92,6 +94,22 @@ export interface RequestHistoryRow {
   actor_id: string;
   action: MailApprovalAction;
   detail: string | null;
+}
+
+/**
+ * A request's mail as message_json and submitted_json keep it. In 個人情報送信モード its recipients and text stand under a
+ * key of their own (`privateMail`): a version of the app from before knows neither that key nor the mode, so it finds no
+ * recipient and refuses to send it, instead of sending it the ordinary way (with the copy to the archive).
+ */
+export function messageJson(message: MailApprovalMessage): string {
+  if (!message.privateSend) return JSON.stringify(message);
+  const { to, cc, bcc, body } = message;
+  return JSON.stringify({ ...message, to: [], cc: [], bcc: [], body: '', privateMail: { to, cc, bcc, body } });
+}
+
+export function readMessage(json: string): MailApprovalMessage {
+  const { privateMail, ...message } = JSON.parse(json) as MailApprovalMessage & { privateMail?: Pick<MailApprovalMessage, 'to' | 'cc' | 'bcc' | 'body'> };
+  return privateMail ? { ...message, ...privateMail } : message;
 }
 
 type Pair = { user_id: string; mailbox_id: string };
@@ -264,7 +282,8 @@ export interface RequestStep {
  * One step of a request, in one transaction: only when it is still in one of `from` and at `expectedVersion`
  * (null: any version, for the steps the server takes after an approval). False when it was changed meanwhile.
  * `history`: what the step is recorded as, in order; none for what the server does between two steps (a scheduled mail
- * taken up at its time, or put back to be tried again).
+ * taken up at its time, or put back to be tried again). A step that finishes a request in 個人情報送信モード also deletes
+ * its text and files.
  */
 export function changeRequest(
   store: MailboxStore,
@@ -275,7 +294,8 @@ export function changeRequest(
   history: RequestStep | RequestStep[],
   now: string,
 ): boolean {
-  return store.tx(() => {
+  let wiped = false;
+  const done = store.tx(() => {
     const current = requestById(store, id);
     if (!current || !from.includes(current.state) || (expectedVersion !== null && current.version !== expectedVersion)) return false;
     const { attachments, dropAttachments, schedule, ...columns } = change;
@@ -285,12 +305,39 @@ export function changeRequest(
     if (attachments) writeAttachments(store, id, attachments);
     if (dropAttachments) store.db.prepare('DELETE FROM send_request_attachments WHERE request_id=?').run(id);
     if (schedule) writeSchedule(store, id, schedule);
+    if (change.state && FINISHED.includes(change.state)) wiped = wipePrivate(store, id);
     for (const step of Array.isArray(history) ? history : [history]) {
       addHistory(store, id, now, step.actorId, step.action, step.detail ?? null);
       audit(store, now, step.actorId, `approval_${step.action}`, `${id} / ${current.mailbox_id}`);
     }
     return true;
   });
+  if (wiped) store.emptyWal();
+  return done;
+}
+
+/** The steps that finish a request, for its text and files: nothing can be sent from it any more. */
+const FINISHED: readonly MailApprovalState[] = ['sent', 'withdrawn', 'unknown'];
+
+/**
+ * Deletes the text and the files of a request in 個人情報送信モード for good, what the author first asked for included
+ * (inside the transaction of the step that finishes it). False for any other request.
+ */
+function wipePrivate(store: MailboxStore, id: string): boolean {
+  const current = requestById(store, id);
+  const message = current ? readMessage(current.message_json) : null;
+  if (!current || !message?.privateSend) return false;
+  store.db.prepare('UPDATE send_requests SET message_json=?, submitted_json=? WHERE id=?').run(messageJson({ ...message, body: '' }), messageJson({ ...readMessage(current.submitted_json), body: '' }), id);
+  store.db.prepare('DELETE FROM send_request_attachments WHERE request_id=?').run(id);
+  return true;
+}
+
+/** Requests in 個人情報送信モード left "sending" since before `before` with no time of their own: the app stopped while one was sent. */
+export function cutOffPrivateRequests(store: MailboxStore, before: string): SendRequestRow[] {
+  const rows = store.db
+    .prepare("SELECT r.* FROM send_requests r LEFT JOIN send_schedules s ON s.request_id=r.id WHERE r.state='sending' AND s.send_at IS NULL AND r.updated_at<?")
+    .all(before) as unknown as SendRequestRow[];
+  return rows.filter((r) => readMessage(r.message_json).privateSend);
 }
 
 export function requestAttachments(store: MailboxStore, requestId: string): RequestAttachmentMeta[] {

@@ -51,14 +51,14 @@ import { fetchPublicImage, type RemoteImageFetch } from './images.js';
 import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
-import { registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
+import { privateSendBody, registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
 import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
 import { readSendForm, sendFormBytes, sendFormParser, type SendFormLimits } from './send-form.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
 import { MailboxService, type People } from './service.js';
-import { smtpTransport, type MailTransport } from './smtp.js';
+import { smtpTransport, type MailTransport, type SmtpSettings } from './smtp.js';
 import type { MailboxStore } from './store.js';
 import type { FeatureStatusBoard } from '../ops/feature-status.js';
 import type { FeatureSettings } from '../ops/feature-settings.js';
@@ -75,6 +75,8 @@ export interface MailboxRuntime {
   addresses: CommitteeAddresses;
   /** Replaces SMTP (tests). */
   transport?: MailTransport;
+  /** Replaces the way out of 個人情報送信モード (tests); it exists only with `mailPrivate` in the configuration. */
+  privateTransport?: MailTransport;
   /** How often the scheduled mail is looked at (tests). */
   sendDueIntervalMs?: number;
   /** Replaces the contacts file next to mail.sqlite3 (tests). */
@@ -123,6 +125,11 @@ export interface MailboxRouteDeps {
   people: People;
   /** Discord ID of an account (the trial list names Discord accounts). */
   discordUserIdOf: (userId: string) => string | null;
+  /**
+   * This process's own request as a member (an AI connection's tool, discord-auth's readAs): no device is left open there,
+   * so the idle limit below does not ask for the password again (docs/mcp.md §1). Absent: no such request.
+   */
+  inProcess?: (request: FastifyRequest) => boolean;
   clock: () => string;
   now?: () => number;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
@@ -245,6 +252,7 @@ const sendBody = z.strictObject({
   replyDue: dueDay.nullable().optional(),
   // A scheduled send (2026-12-31), optional: absent or null sends at once.
   sendAt: sendAtBody.nullable().optional(),
+  privateSend: privateSendBody.nullable().optional(),
 });
 const dueBody = z
   .strictObject({ expectedVersion: z.number().int().min(1), responseDue: dueDay.nullable().optional(), replyDue: dueDay.nullable().optional() })
@@ -260,7 +268,13 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
   const ehloHost = deps.publicOrigin ? new URL(deps.publicOrigin).hostname : undefined;
-  const sender = sendConfig ? new MailSender(rt.store, rt.addresses, { ...rt.config, send: sendConfig }, rt.transport ?? smtpTransport({ ...sendConfig.smtp, ...(ehloHost ? { ehloHost } : {}) }), service) : null;
+  const smtp = (server: Partial<SmtpSettings>) => (sendConfig ? smtpTransport({ ...sendConfig.smtp, ...server, ...(ehloHost ? { ehloHost } : {}) }) : null);
+  // 個人情報送信モード (mail-private.json, 2026-12-31): the same account through a server that keeps no copy in it.
+  const privateServer = sendConfig ? (rt.config.mailPrivate ?? null) : null;
+  const sender = sendConfig
+    ? new MailSender(rt.store, rt.addresses, { ...rt.config, send: sendConfig }, rt.transport ?? smtp({})!, service, privateServer ? (rt.privateTransport ?? smtp(privateServer)) : null)
+    : null;
+  if (privateServer) rt.features?.started('mailPrivate');
   // Approval before sending (2026-11-11): exists with sending.
   const approvals = sender ? new MailApprovals(rt.store, rt.addresses, deps.people, service, sender, deps.approvalNotifier ?? null) : null;
   const now = deps.now ?? Date.now;
@@ -616,6 +630,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   function reader(request: FastifyRequest, use: boolean): User {
     const { user, session } = signedIn(request);
     if (!opens(session.discordUserId)) throw notFound();
+    if (deps.inProcess?.(request)) return user;
     const at = now();
     if (idle(session, at)) {
       throw new HttpError(401, { error: REAUTH_REQUIRED, message: `メールを開くには、もう一度本人確認をしてください（この端末で ${rt.config.idleHours} 時間メールを使っていなかったため）。` });

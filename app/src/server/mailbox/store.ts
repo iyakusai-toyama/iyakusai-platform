@@ -6,8 +6,9 @@ import type { Address, HandlingStatus } from '../../shared/api.js';
 import { APPROVAL_SCHEMA } from './approval-store.js';
 import { DUE_SCHEMA, dueFilterSql, nearestDueSql } from './due.js';
 import type { ParsedMail } from './parse.js';
+import { PRIVATE_SEND_SCHEMA, writePrivateFacts, type PrivateSendFacts } from './private-send.js';
 import { isSignInMail } from './restricted.js';
-import { openWal } from '../sqlite-wal.js';
+import { openWal, truncateWal } from '../sqlite-wal.js';
 
 // The committee mailbox: one SQLite file (mail.sqlite3) and the attachment files, stored once per
 // content (attachments/<2 hex>/<sha256>). One message is stored once, keyed by its Message-ID, and
@@ -198,6 +199,7 @@ CREATE TABLE IF NOT EXISTS reply_targets(message_id TEXT PRIMARY KEY, reply_to_j
 // Sending and department grants (2026-10-26) only added tables: an older version of the app still opens the file (schema 1).
 // Deadlines (2026-11-03, DUE_SCHEMA in due.ts) add one more table the same way; no column of an existing table changes.
 // Approval before sending (2026-11-11, APPROVAL_SCHEMA in approval-store.ts) adds its tables the same way.
+// 個人情報送信モード (2026-12-31, PRIVATE_SEND_SCHEMA in private-send.ts) adds its table the same way.
 // Reply targets (2026-11-27): Reply-To and X-Original-From of a message, in a table of their own the same way. Mail
 // stored before has none (only a copy that comes in from another source, such as a backfill, fills them in).
 
@@ -217,6 +219,8 @@ function searchText(p: ParsedMail): string {
   return normalizeForSearch([p.subject, ...people([p.from]), ...people(p.to), ...people(p.cc), p.text, ...p.attachments.map((a) => a.filename)].join('\n'));
 }
 
+const BUSY_TIMEOUT_MS = 5000;
+
 export class MailboxStore {
   readonly db: DatabaseSync;
   readonly attachmentDir: string;
@@ -233,11 +237,12 @@ export class MailboxStore {
     this.attachmentDir = path.join(root, 'attachments');
     mkdirSync(this.attachmentDir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path.join(root, 'mail.sqlite3'));
-    openWal(this.db, { busyTimeoutMs: 5000, foreignKeys: true });
+    // secure_delete: what is deleted is written over in the file too (the text and files of a request in 個人情報送信モード).
+    openWal(this.db, { busyTimeoutMs: BUSY_TIMEOUT_MS, foreignKeys: true, secureDelete: true });
     // Decided when read, not stored: a changed rule or sender list applies to the mail already kept. Not deterministic
     // since 2026-12-11: the sender list may change while the app runs (setSignInSenders); nothing indexes on it.
     this.db.function('sign_in_mail', (subject, from, text) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders) ? 1 : 0));
-    this.db.exec(SCHEMA + DUE_SCHEMA + APPROVAL_SCHEMA);
+    this.db.exec(SCHEMA + DUE_SCHEMA + APPROVAL_SCHEMA + PRIVATE_SEND_SCHEMA);
     const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
     if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
     else if (version.value !== SCHEMA_VERSION) {
@@ -248,6 +253,11 @@ export class MailboxStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** After something was deleted for good: nothing of it is left in the -wal file either (unless a reader holds it back now). */
+  emptyWal(): void {
+    truncateWal(this.db, BUSY_TIMEOUT_MS);
   }
 
   /** The senders whose every message is sign-in mail from now on (decided when read, so the mail already kept follows). */
@@ -692,11 +702,13 @@ export class MailboxStore {
   /**
    * Claims a send for the browser's token: a new row, or a failed one again (the server never took it).
    * Null when the token is already sending, sent or unknown (the caller answers from the row).
+   * `facts`: what is kept of a mail sent in 個人情報送信モード, written with the claim (before anything goes out).
    */
-  claimOutgoing(row: Omit<OutgoingRow, 'status' | 'error' | 'message_id' | 'finished_at'>): OutgoingRow | null {
+  claimOutgoing(row: Omit<OutgoingRow, 'status' | 'error' | 'message_id' | 'finished_at'>, facts: PrivateSendFacts | null = null): OutgoingRow | null {
     return this.tx(() => {
       const known = this.outgoingByToken(row.client_token);
       if (known && known.status !== 'failed') return null;
+      writePrivateFacts(this, known?.id ?? row.id, row.internet_message_id, facts);
       if (known) {
         this.db
           .prepare("UPDATE outgoing SET user_id=?, mailbox_id=?, internet_message_id=?, reply_to_id=?, recipients=?, bcc_json=?, size=?, status='sending', error=NULL, created_at=? WHERE id=?")

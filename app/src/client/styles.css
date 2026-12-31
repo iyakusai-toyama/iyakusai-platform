@@ -1818,6 +1818,30 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .rows li.grant-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .grant-person { display: flex; flex-direction: column; flex: 1 1 12em; min-width: 0; }
 .grant-row .checkbox { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-height: 44px; }
+/* 個人情報送信モード (2026-12-31): the switch at the top of the compose form (what it does shows while it is on), and the
+   record of a mail sent with it, in 送信箱 and in the thread it answers. */
+.private-mode { display: grid; gap: 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.mail-compose .private-mode .confirm-check { min-height: 32px; justify-self: start; }
+.private-mode.is-on { border: 1px solid var(--blue); border-radius: 6px; padding: 4px 12px 10px; background: var(--surface-sunken); }
+.private-mode-details summary { cursor: pointer; font-size: 14px; padding: 4px 0; }
+.private-mode-facts { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 4px 10px; margin: 4px 0; font-size: 14px; line-height: 1.6; }
+.private-mode-facts dt { color: var(--muted); font-weight: 700; }
+.private-mode-facts dd { margin: 0; overflow-wrap: anywhere; }
+.private-mode > label:not(.confirm-check) { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+.private-memo-text { white-space: pre-wrap; }
+.sent-private .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip.private-send { background: var(--violet-bg); color: var(--violet); }
+.thread .row-meta.private-people { display: grid; gap: 0; }
+.thread .row-meta.private-people > span { white-space: normal; overflow-wrap: anywhere; }
+.private-memo { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread-private { margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; }
+@media (max-width: 480px) {
+  .private-mode-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .private-mode-facts dd { margin-bottom: 6px; }
+}
+@media (max-width: 480px), (pointer: coarse) {
+  .mail-compose .private-mode .confirm-check { min-height: 44px; }
+}
 /* Checks before sending (fixed rules) and the Bot's proofreading; the Bot drafts <-> the mailbox. */
 .compose-screen { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--surface); }
 .compose-screen h5 { margin: 0 0 4px; font-size: 14px; color: var(--navy); }

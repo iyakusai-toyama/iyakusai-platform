@@ -86,6 +86,33 @@ test('mail merge can leave an empty sheet tab, and sends only the selected previ
   await expect(page.getByTestId('batch-progress-text')).toContainText('送信済み');
 });
 
+test('a merge and 個人情報送信モード are not used together, and each says why', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  const mode = compose.getByTestId('compose-private-toggle');
+  await mode.check();
+  await compose.getByText('シートから選ぶ', { exact: true }).click();
+  await compose.getByTestId('sheet-how-paste').check();
+  await compose.getByTestId('sheet-paste').fill('団体名\tメール\n合成商店\tshop@partner.example\n合成書店\tbooks@partner.example');
+  await compose.getByTestId('sheet-read-pasted').click();
+  // The rows can still be the recipients of the one mail.
+  await expect(compose.getByTestId('sheet-private')).toContainText('差し込み送信は使えません');
+  await expect(compose.getByTestId('sheet-merge')).toHaveCount(0);
+  await compose.getByTestId('sheet-add').click();
+  await expect(compose.getByTestId('compose-bcc')).toHaveValue(/shop@partner\.example/);
+  await compose.getByTestId('sheet-added').getByRole('button', { name: '取り消す' }).click();
+
+  await mode.uncheck();
+  await expect(compose.getByTestId('sheet-private')).toHaveCount(0);
+  await compose.getByTestId('sheet-merge').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 2 行に');
+  await expect(mode).toBeDisabled();
+  await expect(compose.getByTestId('compose-private')).toContainText('差し込み送信では使えません');
+  await compose.getByTestId('merge-stop').click();
+  await expect(mode).toBeEnabled();
+});
+
 test('a merge that needs an approval is returned, asked for again, and goes out only once it is approved', async ({ page }) => {
   await loginAs(page, 'u-editor-a');
   await page.getByTestId('compose-new').click();

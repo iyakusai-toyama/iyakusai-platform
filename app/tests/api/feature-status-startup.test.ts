@@ -114,6 +114,7 @@ describe('the optional features at the start', () => {
       tagManager: 'on',
       siteStats: 'off',
       mcp: 'off',
+      mailPrivate: 'off',
     });
     expect(view.items.find((i) => i.key === 'vault')?.reason).toMatch(/vault\.sqlite3/);
     expect(view.items.find((i) => i.key === 'line')?.reason).toMatch(/receiver\.pullTokenFile/);

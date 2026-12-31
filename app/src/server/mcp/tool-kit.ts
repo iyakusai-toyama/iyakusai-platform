@@ -1,4 +1,5 @@
 import type { MailDraftView } from '../../shared/mailDrafts.js';
+import { DomainError } from '../domain/types.js';
 
 // What the files of an assistant's tools share (tools.ts and one file a part, 2026-12-31).
 
@@ -20,3 +21,18 @@ export const DRAFT_MARK = 'mcp_';
 export const madeByAssistant = (d: MailDraftView) => d.content.clientToken.startsWith(DRAFT_MARK);
 
 export const clip = (text: string, max: number) => (text.length > max ? { text: `${text.slice(0, max)}\n…（${text.length - max} 文字を省略）`, truncated: true } : { text, truncated: false });
+
+/** An address of this app's own routes, with the query's given parts. */
+export const urlOf = (path: string, query: Record<string, string | number | undefined>): string => {
+  const qs = new URLSearchParams(Object.entries(query).flatMap(([k, v]): [string, string][] => (v === undefined || v === '' ? [] : [[k, String(v)]]))).toString();
+  return qs ? `${path}?${qs}` : path;
+};
+
+/** What a route said when it refused, as the error the assistant reads (the route's own words, and the field). */
+export function refusalOf(res: { status: number; body: unknown }, fallback: string, hint = ''): DomainError {
+  const said = res.body as { message?: unknown; details?: { field?: unknown } } | null;
+  const message = typeof said?.message === 'string' ? said.message : fallback;
+  const field = typeof said?.details?.field === 'string' ? `（項目: ${said.details.field}）` : '';
+  const code = res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : res.status === 409 ? 'conflict' : 'validation';
+  return new DomainError(code, `${message}${field}${res.status === 403 ? hint : ''}`);
+}

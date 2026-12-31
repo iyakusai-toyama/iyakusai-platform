@@ -19,7 +19,7 @@ import {
   type MailDraftView,
 } from '../../shared/mailDrafts.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
-import { openWal } from '../sqlite-wal.js';
+import { openWal, truncateWal } from '../sqlite-wal.js';
 
 // Drafts of mail (2026-12-04, shared/mailDrafts.ts): one SQLite file beside mail.sqlite3, apart from it so the
 // mailbox's own file (and the deploy's check of its tables) is not changed, and so a draft that cannot be saved never
@@ -29,6 +29,7 @@ import { openWal } from '../sqlite-wal.js';
 
 export const MAIL_DRAFTS_FILE = 'mail-drafts.sqlite3';
 const SCHEMA_VERSION = '1';
+const BUSY_TIMEOUT_MS = 5000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -63,7 +64,9 @@ export class MailDraftStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, MAIL_DRAFTS_FILE));
     try {
-      openWal(this.db, { busyTimeoutMs: 5000 });
+      // secure_delete: what a deleted draft said is written over in the file (個人情報送信モード deletes the draft of its
+      // mail); the -wal file, which may still have it, is emptied by each deletion.
+      openWal(this.db, { busyTimeoutMs: BUSY_TIMEOUT_MS, secureDelete: true });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
@@ -123,11 +126,14 @@ export class MailDraftStore {
     const rows = this.db.prepare('SELECT id, content_json FROM drafts WHERE author_id=?').all(authorId) as { id: string; content_json: string }[];
     const ids = rows.filter((r) => (JSON.parse(r.content_json) as MailDraftContent).clientToken === clientToken).map((r) => r.id);
     for (const id of ids) this.db.prepare('DELETE FROM drafts WHERE id=? AND author_id=?').run(id, authorId);
+    if (ids.length > 0) truncateWal(this.db, BUSY_TIMEOUT_MS);
     return ids.length;
   }
 
   delete(authorId: string, id: string): boolean {
-    return Number(this.db.prepare('DELETE FROM drafts WHERE id=? AND author_id=?').run(id, authorId).changes) > 0;
+    const deleted = Number(this.db.prepare('DELETE FROM drafts WHERE id=? AND author_id=?').run(id, authorId).changes) > 0;
+    if (deleted) truncateWal(this.db, BUSY_TIMEOUT_MS);
+    return deleted;
   }
 }
 
