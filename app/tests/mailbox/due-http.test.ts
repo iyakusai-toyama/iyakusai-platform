@@ -187,16 +187,13 @@ describe('a reply deadline on a sent mail', () => {
     expect(cleared).toMatchObject({ actorName: '自動（返信の受信）', from: '11月10日（火）まで', to: null });
   });
 
-  it('needs the mailbox edit grant, a real day from today; a refused send sends nothing', async () => {
+  it('needs the mailbox send or edit grant, a real day from today; a refused send sends nothing', async () => {
     const chair = await signIn(CHAIR, '21000001');
     const member = await signIn(MEMBER, '21000002');
     await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: member.id, mailboxId: 'sponsorship', send: true } });
 
-    // Only the send grant: the deadline is refused before anything is sent.
-    expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(message({ replyDue: '2026-11-10' })) })).status).toBe(403);
-    expect(sent).toHaveLength(0);
-    // With the edit grant, a past day and an impossible day are refused.
-    await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: member.id, mailboxId: 'sponsorship', edit: true } });
+    // The send grant is enough. A past day and an impossible day are refused.
+    expect((await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json.dueMailboxIds).toEqual(['sponsorship']);
     // A refused date is a validation answer (422, as the other fields); the message is not sent.
     expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(message({ replyDue: '2026-11-02' })) })).status).toBe(422);
     expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(message({ replyDue: '2026-02-30' })) })).status).toBe(422);
@@ -204,6 +201,7 @@ describe('a reply deadline on a sent mail', () => {
     // Without a deadline, the send is as before (an older screen sends nothing of it).
     const plain = await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(message()) });
     expect(plain.json).toMatchObject({ status: 'sent', replyWait: 'none' });
+    expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(message({ replyDue: '2026-11-10' })) })).json).toMatchObject({ status: 'sent', replyWait: 'set' });
   });
 
   it('changes the reply deadline of a sent mail by PATCH; a day already past is refused', async () => {

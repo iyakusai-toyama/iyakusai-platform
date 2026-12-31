@@ -5,7 +5,7 @@
 - 設定(app_url・key_file・forum_channel_id)のどれかが無ければ「この機能は設定されていません」と答えるだけ。
 - Discord の 3 秒の制限は defer で逃がし、アプリの応答は 15 秒まで待つ(HTTP はスレッドで回す)。
 - 確認は本人にだけ見えるメッセージ。ボタンの custom_id に consentId と本人の ID を入れる(DynamicItem)。
-  本文はメモリにだけ持つ(5 分)。Bot が再起動した後のボタンは「もう使えない」と答え、何も送らない。
+  本文はメモリにだけ持つ(確認の期限の 1 日まで)。Bot が再起動した後のボタンは「もう使えない」と答え、何も送らない。
 - 送ったら(受付済みのときだけ)スレッドに本文つきの記録を 1 件投稿する。メンションは鳴らさない。
 - 鍵・本文はログに出さない。
 """
@@ -29,7 +29,6 @@ from . import line_reply as L
 log = logging.getLogger("iyakusai.line_reply")
 
 NO_MENTIONS = discord.AllowedMentions.none()
-MAX_PENDING = 200
 
 
 @dataclass
@@ -105,11 +104,11 @@ class LineReply(commands.Cog):
             raise L.LineReplyTransportError("timeout") from None
 
     def _remember(self, consent_id: str, item: Pending) -> None:
+        """期限切れと、同じ人が同じスレッドで作り直した前の確認(アプリの側でも無効になる)は忘れる。"""
         now = time.monotonic()
-        for cid in [c for c, p in self.pending.items() if p.deadline <= now]:
+        for cid in [c for c, p in self.pending.items()
+                    if p.deadline <= now or (p.user_id, p.thread_id) == (item.user_id, item.thread_id)]:
             del self.pending[cid]
-        while len(self.pending) >= MAX_PENDING:
-            del self.pending[next(iter(self.pending))]
         self.pending[consent_id] = item
 
     # ---- /line返信 ----

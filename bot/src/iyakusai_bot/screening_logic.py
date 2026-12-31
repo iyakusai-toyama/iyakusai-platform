@@ -20,15 +20,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import org
-from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, department_key
+from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, TEXT_MAX, TITLE_MAX, department_key
 
 JST = timezone(timedelta(hours=9), "Asia/Tokyo")
 
-TITLE_MAX = 120          # task_domain.TITLE_MAX と同じ
-TEXT_MAX = 2000          # task_domain.TEXT_MAX と同じ
-DISCORD_CHARS = 700      # 1 メッセージあたり AI に渡す上限
-MAIL_CHARS = 1200        # 1 通あたり AI に渡す上限
+MAIL_CHARS = 60_000      # 1 通あたり AI に渡す上限。これより長い 1 通だけは、切ったことを書いて渡す(1 回の量に収めるため)
 QUOTE_MIN = 6            # 抜粋の一致確認に使う最小の長さ(正規化後)
+DEADLINE_DAYS = 5 * 366  # これより先の期限は年の読み違いとみなして使わない(次の年度の準備の期限は通る長さ)
 DUP_THRESHOLD = 0.5      # タイトルの類似度(文字 2-gram の Jaccard)がこれ以上なら重複
 
 CONFIDENCES = ("high", "medium", "low")
@@ -60,7 +58,6 @@ DEPARTMENT_SCOPES = {
     "koho": "パンフレット・SNS・ポスター・看板・ホームページ",
     "shogai": "協賛・寄付・お礼・業者・外部への連絡",
 }
-MAX_CANDIDATE_TAGS = 3
 
 
 def department_lines() -> str:
@@ -69,7 +66,7 @@ def department_lines() -> str:
 
 
 def parse_tags(raw: dict) -> tuple[str, ...]:
-    """AI の出力の部局(tags の配列。古い形の dept 1 つも受ける)→ キーの組(並びは AI の順、最大 3)。"""
+    """AI の出力の部局(tags の配列。古い形の dept 1 つも受ける)→ キーの組(並びは AI の順)。"""
     values = raw.get("tags")
     if not isinstance(values, list):
         values = [raw.get("dept")]
@@ -78,7 +75,7 @@ def parse_tags(raw: dict) -> tuple[str, ...]:
         key = department_key(value)
         if key and key not in out:
             out.append(key)
-    return tuple(out[:MAX_CANDIDATE_TAGS])
+    return tuple(out)
 
 
 def route_for_tags(tags, routes: list[Route]) -> Route:
@@ -95,14 +92,21 @@ def tags_label(tags) -> str:
     return "・".join(ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS)
 
 
+# やめた設定(1 回の候補の数の上限)。設定ファイルに書いてあっても読み捨てる
+RETIRED_LIMITS = ("max_candidates_per_run",)
+
+
 @dataclass(frozen=True)
 class Limits:
     max_prompt_chars: int = 150_000
     max_auto_per_run: int = 5
-    max_candidates_per_run: int = 15
     initial_lookback_hours: int = 24
     context_messages: int = 3
     recent_candidate_days: int = 21
+
+    @classmethod
+    def from_config(cls, raw: dict | None) -> "Limits":
+        return cls(**{k: v for k, v in (raw or {}).items() if k not in RETIRED_LIMITS})
 
 
 @dataclass(frozen=True)
@@ -163,6 +167,14 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def clip_long(text: str, limit: int) -> str:
+    """AI に渡す本文。上限を超えるときは、切ったことと元の長さを本文に書く(黙って切らない)。"""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}\n(長いため、全 {len(text):,} 字のうち先頭 {limit:,} 字まで)"
+
+
 class NameBook:
     """Discord ID ⇔ 委員会での呼び名(_authors.json のサーバーニックネーム)。"""
 
@@ -219,7 +231,10 @@ class NameBook:
 def read_discord(raw_dir: Path, cursor: dict[str, str], rules: SourceRules, book: NameBook,
                  guild_id: int, now: datetime, limits: Limits) -> list[Message]:
     """前回以降の Discord メッセージ(+ 直前の文脈)を古い順に返す。"""
-    floor = now - timedelta(hours=limits.initial_lookback_hours)
+    # まだ読んだことのない場所(前回のあとにできたスレッドなど)は、前回読んだ所からさかのぼる。今からさかのぼると、
+    # 間を空けて抽出したときに、前回と今の間の発言を読み落とす
+    seen = [t for t in map(parse_ts, cursor.values()) if t is not None]
+    floor = min([now, *([max(seen)] if seen else [])]) - timedelta(hours=limits.initial_lookback_hours)
     out: list[Message] = []
     for path in sorted(raw_dir.glob("*.jsonl")):
         if path.name.startswith("_"):
@@ -267,7 +282,7 @@ def read_discord(raw_dir: Path, cursor: dict[str, str], rules: SourceRules, book
                 author = book.display(author_id, author)
             out.append(Message(
                 ref="", kind="discord", source=f"#{label}", trusted=rules.trusted(label), ts=ts,
-                author=author, text=_clip(text, DISCORD_CHARS),
+                author=author, text=text,
                 link=f"https://discord.com/channels/{guild_id}/{cid}/{rec.get('id', '')}",
                 file_key=path.stem, context=i < new_idx[0], author_id="" if rec.get("bot") else author_id))
     return out
@@ -289,11 +304,15 @@ def _mail_body(body: str) -> str:
 def read_mail(mail_dir: Path, cursor: dict[str, str], rules: SourceRules, now: datetime,
               limits: Limits) -> list[Message]:
     since = parse_ts(cursor.get("mail", "")) or now - timedelta(hours=limits.initial_lookback_hours)
-    months = {since.astimezone(JST).strftime("%Y-%m"), now.astimezone(JST).strftime("%Y-%m")}
+    # 前回から今までの、間の月も全部読む
+    months, month, last = [], since.astimezone(JST).replace(day=1), now.astimezone(JST).strftime("%Y-%m")
+    while month.strftime("%Y-%m") <= last:
+        months.append(month.strftime("%Y-%m"))
+        month = (month + timedelta(days=32)).replace(day=1)
     out: list[Message] = []
     seen: set[str] = set()
-    for month in sorted(months):
-        path = mail_dir / f"mail_{month}.jsonl"
+    for name in months:
+        path = mail_dir / f"mail_{name}.jsonl"
         if not path.is_file():
             continue
         with path.open(encoding="utf-8") as fh:
@@ -315,7 +334,7 @@ def read_mail(mail_dir: Path, cursor: dict[str, str], rules: SourceRules, now: d
                     continue
                 # 外部の人のメールアドレスは渡さない(表示名だけ)
                 name = _ADDR.sub(" ", sender).strip().strip('"') or "(差出人不明)"
-                body = _clip(_mail_body(rec.get("body") or ""), MAIL_CHARS)
+                body = clip_long(_mail_body(rec.get("body") or ""), MAIL_CHARS)
                 files = rec.get("attachments") or []
                 text = f"件名: {subject}\n{body}" + (f"\n(添付 {len(files)} 件)" if files else "")
                 out.append(Message(ref="", kind="mail", source="委員会メール", trusted=False, ts=ts,
@@ -368,7 +387,7 @@ def read_inventory(path: Path, rel: str, doc_ts: datetime, include: tuple[str, .
                 headers = None
             continue
         out.append(Message(ref="", kind="inventory", source=f"棚卸し表 {sub or section}", trusted=True,
-                           ts=doc_ts, author="棚卸し表", text=_clip(text, 900),
+                           ts=doc_ts, author="棚卸し表", text=text,
                            link=f"{rel}（{key}）" if key else rel, file_key="inventory"))
     for i, m in enumerate(out, 1):
         m.ref = f"I{i}"
@@ -401,7 +420,9 @@ def select_batch(messages: list[Message], limits: Limits) -> list[Message]:
     used = 0
     for m in sorted(messages, key=lambda m: (m.ts, m.kind)):
         cost = len(m.text) + len(m.source) + len(m.author) + 40
-        if batch and used + cost > limits.max_prompt_chars:
+        # カーソルは時刻で進むので、同じ場所・同じ時刻のもの(同じ秒に届いたメールなど)は分けない
+        same = bool(batch) and (batch[-1].file_key, batch[-1].ts) == (m.file_key, m.ts)
+        if batch and not same and used + cost > limits.max_prompt_chars:
             break
         batch.append(m)
         used += cost
@@ -457,7 +478,7 @@ _INVENTORY_RULES = """【拾う基準(棚卸し表)】
 - 担当: 担当の列に名前が明示されていればその 1 人(複数なら最初の人。他は description に)。「候補」「未定」と書かれていれば assignee は書いてよいが explicit は false。
 - 期限: 期限の列の日付(10/15 など)は、年が無ければ今日以降で最も近いその日付として YYYY-MM-DD(今日の日付は上の「現在」)。「即時」は今日の日付。日付が無ければ null。
 - explicit: 担当が「候補」でなく明示され、仕事の中身もはっきりしているなら true。
-- 最大 {max} 件。"""
+- 件数の上限は無い。残っている仕事は全部出す。"""
 
 
 def build_prompt(batch: list[Message], routes: list[Route], known: list[KnownTask], now: datetime,
@@ -486,16 +507,16 @@ def build_prompt(batch: list[Message], routes: list[Route], known: list[KnownTas
     material = "\n\n".join(blocks)
     if mode == "inventory":
         intro = _INVENTORY_INTRO
-        criteria = _INVENTORY_RULES.format(max=limits.max_candidates_per_run)
+        criteria = _INVENTORY_RULES
     else:
         intro = """下の【資料】は委員会の Discord・委員会メールに前回の確認以降に届いたものです。
 ここから、委員会の誰かが**これから実行しなければならない具体的な仕事**を拾い、候補として JSON で返してください。"""
-        criteria = f"""【拾う基準】
+        criteria = """【拾う基準】
 - 拾う: 依頼された・引き受けた・決まったのに未実施の行動(連絡する・発注する・作る・決める・受け取る・確認する等)。
 - 拾わない: 感想・雑談・報告だけのもの・すでに「やりました」「送りました」と完了が書かれているもの・質問への回答そのもの・ [ID|文脈] だけに出てくる古い話。
 - 同じ仕事が複数のメッセージに出ていたら 1 件にまとめ、refs に全部の番号を書く。
 - 既存のタスク・候補と同じ仕事は出さない。期限や担当が変わったなど既存の更新は kind を "update"、完了したらしい動きは "done" にする。
-- 最大 {limits.max_candidates_per_run} 件。重要・急ぐものから。"""
+- 件数の上限は無い。当てはまるものは全部出し、重要・急ぐものから並べる。"""
     return f"""あなたは{org.name()}(医薬祭)の「タスク拾い係」です。
 {intro}
 
@@ -511,8 +532,8 @@ def build_prompt(batch: list[Message], routes: list[Route], known: list[KnownTas
 {criteria}
 
 【各項目の書き方】
-- title: 「〇〇を△△する」の形。120 文字以内、改行なし。
-- tags: この仕事に関係する部局のキー 1〜3 個(主な部局を先頭に)。課で決まるなら課、部全体なら部。迷ったら yakuin。
+- title: 「〇〇を△△する」の形で短く、改行なし。
+- tags: この仕事に関係する部局のキー(1 つ以上。主な部局を先頭に。関係の薄い部局は付けない)。課で決まるなら課、部全体なら部。迷ったら yakuin。
 - description / purpose / deliverable / completion_criteria / open_questions: 分かる範囲で簡潔に(不明なら空文字)。原文に無いことを作らない。
 - assignee: 原文で**名前が明示された**担当者の呼び名(1 人)。書かれていなければ null。推測しない。
 - deadline: 原文の日付表現から一意に決まる場合だけ YYYY-MM-DD。曖昧なら null。
@@ -644,7 +665,7 @@ def _deadline(value, today: date) -> str | None:
     except ValueError:
         return None
     # 過去すぎる・遠すぎる日付は誤読とみなして使わない
-    if d < today - timedelta(days=1) or d > today + timedelta(days=365):
+    if d < today - timedelta(days=1) or d > today + timedelta(days=DEADLINE_DAYS):
         return None
     return value
 
@@ -677,16 +698,16 @@ def validate(data: dict, batch: list[Message], routes: list[Route], book: NameBo
         tags = parse_tags(raw) or ("yakuin",)
         cand = Candidate(
             title=title, route=route_for_tags(tags, routes), kind=kind, tags=tags,
-            description=_text(raw.get("description"), 1200),
-            purpose=_text(raw.get("purpose"), 600),
-            deliverable=_text(raw.get("deliverable"), 600),
-            completion_criteria=_text(raw.get("completion_criteria"), 600),
-            open_questions=_text(raw.get("open_questions"), 600),
-            assignee_name=_text(assignee_name, 40) or None,
+            description=_text(raw.get("description"), TEXT_MAX),
+            purpose=_text(raw.get("purpose"), TEXT_MAX),
+            deliverable=_text(raw.get("deliverable"), TEXT_MAX),
+            completion_criteria=_text(raw.get("completion_criteria"), TEXT_MAX),
+            open_questions=_text(raw.get("open_questions"), TEXT_MAX),
+            assignee_name=_text(assignee_name, 100) or None,
             assignee_id=book.resolve(assignee_name),
             deadline=_deadline(raw.get("deadline"), today),
             explicit=raw.get("explicit") is True, confidence=conf, refs=refs, quote=quote,
-            quote_verified=verified, reason=_text(raw.get("reason"), 300), raci_raw=raw.get("raci"))
+            quote_verified=verified, reason=_text(raw.get("reason"), TEXT_MAX), raci_raw=raw.get("raci"))
         cand.fp = fingerprint(cand.route.key, cand.title)
         out.append(cand)
     return out, notes
@@ -703,7 +724,7 @@ def decide(cands: list[Candidate], known: list[KnownTask], limits: Limits, now: 
     - 抜粋が原文と一致(quote_verified)
     - 根拠に委員会内部のチャンネル(または棚卸し表)が含まれる(メール・雑談・外部の転送だけでは不可)
     - 期限(今日以降)か担当者(一意に特定)のどちらかがある。根拠が棚卸し表だけなら両方
-    - 1 回あたり max_auto_per_run 件まで(auto_budget を渡せばその件数まで)
+    - 1 回あたり max_auto_per_run 件まで(auto_budget を渡せばその件数まで)。超えた分は承認待ちに回る
     """
     today = now.astimezone(JST).date().isoformat()
     cap = limits.max_auto_per_run if auto_budget is None else max(0, auto_budget)
@@ -755,15 +776,11 @@ def decide(cands: list[Candidate], known: list[KnownTask], limits: Limits, now: 
             c.decision, c.decision_note = "auto", "原文で依頼・引受が明示され、期限か担当が特定できた"
             auto += 1
         accepted.append(c)
-    kept = [c for c in accepted if c.decision != "drop"]
-    for c in kept[limits.max_candidates_per_run:]:
-        c.decision, c.decision_note = "drop", "1 回の候補数の上限を超えた"
     return accepted
 
 
 # ---------------------------------------------------------------- 差し戻しの修正版
 
-MAX_SPLIT = 3
 SOURCE_TAIL = "\n\n出典:\n"
 
 
@@ -829,11 +846,11 @@ def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: dat
 {route_lines}
 
 【直し方】
-- コメントの指示を最優先で反映する(タイトル・中身・期限・担当・部局・分割など)。部局は tags に 1〜3 個。
-- コメントで分けるよう求められたら複数件にしてよい(1 件の差し戻しにつき最大 {MAX_SPLIT} 件)。それ以外は 1 件。
+- コメントの指示を最優先で反映する(タイトル・中身・期限・担当・部局・分割など)。部局は tags に 1 つ以上。
+- コメントで分けるよう求められたら、求められた数に分ける。それ以外は 1 件。
 - コメントで触れられていない部分は元の候補のまま保つ。
 - 根拠とコメントに無いことを作らない。コメントに書かれた事実(日付・担当・数量など)は使ってよい。
-- title: 「〇〇を△△する」の形。120 文字以内、改行なし。
+- title: 「〇〇を△△する」の形で短く、改行なし。
 - assignee: 担当者の呼び名 1 人か null。deadline: YYYY-MM-DD か null(年が無ければ、今日以降で最も近いその日付。今日の日付は上の「現在」)。
 - description / purpose / deliverable / completion_criteria / open_questions: 簡潔に(不明なら空文字)。
 - note: どう直したかを 1 文で。
@@ -868,7 +885,7 @@ def parse_revisions(data: dict, items: list[ReturnItem], routes: list[Route], bo
         if it is None or it.cid in out or not isinstance(rev.get("items"), list):
             continue
         cands: list[Candidate] = []
-        for i, raw in enumerate(rev["items"][:MAX_SPLIT], 1):
+        for i, raw in enumerate(rev["items"], 1):
             if not isinstance(raw, dict):
                 continue
             title = _text(raw.get("title"), TITLE_MAX).replace("\n", " ")
@@ -878,26 +895,41 @@ def parse_revisions(data: dict, items: list[ReturnItem], routes: list[Route], bo
             c = Candidate(
                 title=title, route=route_for_tags(parse_tags(raw) or it.tags, routes), kind="new",
                 tags=parse_tags(raw) or it.tags,
-                description=_text(raw.get("description"), 1200), purpose=_text(raw.get("purpose"), 600),
-                deliverable=_text(raw.get("deliverable"), 600),
-                completion_criteria=_text(raw.get("completion_criteria"), 600),
-                open_questions=_text(raw.get("open_questions"), 600),
-                assignee_name=_text(name, 40) or None, assignee_id=book.resolve(name),
+                description=_text(raw.get("description"), TEXT_MAX), purpose=_text(raw.get("purpose"), TEXT_MAX),
+                deliverable=_text(raw.get("deliverable"), TEXT_MAX),
+                completion_criteria=_text(raw.get("completion_criteria"), TEXT_MAX),
+                open_questions=_text(raw.get("open_questions"), TEXT_MAX),
+                assignee_name=_text(name, 100) or None, assignee_id=book.resolve(name),
                 deadline=_deadline(raw.get("deadline"), today), explicit=False, confidence="revised",
-                refs=it.refs, quote="", quote_verified=False, reason=_text(rev.get("note"), 300),
+                refs=it.refs, quote="", quote_verified=False, reason=_text(rev.get("note"), TEXT_MAX),
                 decision="review",
-                decision_note=_text(f"差し戻しを反映（{it.commenter}: {it.comment}）", 300), raci_raw=raw.get("raci"))
+                decision_note=_text(f"差し戻しを反映（{it.commenter}: {it.comment}）", TEXT_MAX), raci_raw=raw.get("raci"))
             c.fp = fingerprint(c.route.key, f"{title}#rev{it.cid}-{i}")
             cands.append(c)
         if cands:
-            out[it.cid] = (cands, _text(rev.get("note"), 300))
+            out[it.cid] = (cands, _text(rev.get("note"), TEXT_MAX))
     return out
+
+
+def chunk_returns(items: list[ReturnItem], max_chars: int) -> list[list[ReturnItem]]:
+    """差し戻された候補を、1 回に AI へ渡せる量ごとに分ける。"""
+    chunks: list[list[ReturnItem]] = []
+    used = 0
+    for it in items:
+        cost = 500 + len(it.comment) + sum(len(m.text) + 100 for m in it.refs) + sum(
+            map(len, (it.title, it.description, it.purpose, it.deliverable, it.completion_criteria, it.open_questions)))
+        if not chunks or used + cost > max_chars:
+            chunks.append([])
+            used = 0
+        chunks[-1].append(it)
+        used += cost
+    return chunks
 
 
 def task_description(c: Candidate) -> str:
     """起票するタスクの「説明」。出典を必ず残す(後から根拠をたどれるように)。"""
     src = []
-    for m in c.refs[:4]:
+    for m in c.refs:
         if m.kind == "inventory":
             src.append(f"- {m.source}: _目録/{m.link}")
             continue

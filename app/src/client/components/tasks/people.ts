@@ -1,5 +1,5 @@
 // With extensions, so that the unit tests (Node's module resolution) can import this file too.
-import { RACI_ROLES, type RaciRole, type TaskMember, type TaskView } from '../../../shared/tasks.js';
+import { isUnassigned, RACI_ROLES, type RaciRole, type TaskMember, type TaskView } from '../../../shared/tasks.js';
 import { addDays } from '../../../task-service/shared/dates.js';
 
 // The people view (人ごと, 2026-11-03): who holds which open tasks, from the list already loaded and the
@@ -112,7 +112,7 @@ export function byDue(a: TaskView, b: TaskView): number {
 
 /** Open tasks with no main assignee, earliest deadline first. */
 export function unassignedTasks(scoped: TaskView[]): TaskView[] {
-  return scoped.filter((t) => isOpen(t) && t.assigneeId === null).sort(byDue);
+  return scoped.filter((t) => isOpen(t) && isUnassigned(t)).sort(byDue);
 }
 
 export interface PersonTaskLists {

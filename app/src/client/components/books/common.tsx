@@ -1,7 +1,8 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { BOOKS_LIMITS, yen, type BooksHistoryView, type ClaimView, type ReceiptView } from '../../../shared/books';
-import { api, apiForm, fmtDate } from '../../api';
+import { api, fmtDate } from '../../api';
 import { failureOf, yearChoices, yearLabel } from '../payments/common';
+import { addPicked, RECEIPT_MB, sendReceipts } from './receiptFiles';
 import { yenDigits } from './yenText';
 
 // Small pieces the 会計 screens share: amounts, badges, the receipts of a claim or a journal, the history, a year.
@@ -58,13 +59,39 @@ export function History({ items }: { items: BooksHistoryView[] }) {
   );
 }
 
+/** On a claim's row for 会計課: its member added receipts after the approval (2026-12-31). */
+export function LateReceipts({ claim }: { claim: ClaimView }) {
+  const late = claim.receipts.filter((r) => r.addedAfterApproval).length;
+  return late > 0 ? (
+    <span className="pay-badge" data-testid="claim-row-added-later">
+      承認のあとに領収書 {late} 枚追加
+    </span>
+  ) : null;
+}
+
 const kb = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 /**
  * The receipts of a claim or a journal: each opens in a new tab; who may change them adds a photo or a PDF (on a phone
  * the picker offers the camera) and takes one off. Nothing is deleted: a receipt taken off stays in the history.
+ * `canAdd`: who may only add one (the member of a claim already approved, 2026-12-31). What did not go on is said.
  */
-export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '領収書' }: { receipts: ReceiptView[]; uploadUrl: string; canChange: boolean; onChanged: () => void; /** A transaction's: bills go on it too. */ title?: string }) {
+export function Receipts({
+  receipts,
+  uploadUrl,
+  canChange,
+  canAdd = canChange,
+  onChanged,
+  title = '領収書',
+}: {
+  receipts: ReceiptView[];
+  uploadUrl: string;
+  canChange: boolean;
+  canAdd?: boolean;
+  onChanged: (notice: string) => void;
+  /** A transaction's: bills go on it too. */
+  title?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -73,22 +100,15 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
 
   const add = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    const { files: going, left } = addPicked<File>([], files, BOOKS_LIMITS.receipts - receipts.length);
+    if (input.current) input.current.value = '';
     setBusy(true);
     setError(null);
-    try {
-      for (const file of [...files].slice(0, BOOKS_LIMITS.receipts - receipts.length)) {
-        const form = new FormData();
-        form.append('file', file, file.name);
-        await apiForm(uploadUrl, form);
-      }
-      onChanged();
-    } catch (err) {
-      setError(failureOf(err).message);
-      onChanged();
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = '';
-    }
+    const { sent, error: failed } = await sendReceipts(uploadUrl, going);
+    const text = [left, failed && `添付できませんでした（${failed}）`].filter(Boolean).join('');
+    setBusy(false);
+    if (sent > 0) onChanged(text ? `${sent} 枚を追加しました。${text}` : '');
+    else setError(text || null);
   };
 
   const remove = async (id: string) => {
@@ -97,7 +117,7 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
     try {
       await api('POST', `/api/books/receipts/${encodeURIComponent(id)}/remove`, {});
       setRemoving(null);
-      onChanged();
+      onChanged('');
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -109,7 +129,7 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
     <section className="pay-section" aria-label={title}>
       <h3>{title}</h3>
       {receipts.length === 0 ? (
-        <p className="hint">{canChange ? 'まだ付いていません。' : '付いていません。'}</p>
+        <p className="hint">{canAdd ? 'まだ付いていません。' : '付いていません。'}</p>
       ) : (
         <ul className="books-receipts">
           {receipts.map((r) => (
@@ -124,6 +144,11 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
                 {r.type === 'application/pdf' ? `${r.name}（PDF）` : r.name}
               </a>
               <span className="hint">{kb(r.bytes)}</span>
+              {r.addedAfterApproval && (
+                <span className="pay-badge" data-testid="receipt-added-later">
+                  承認のあとに本人が追加（{fmtDate(r.uploadedAt)}）
+                </span>
+              )}
               {canChange &&
                 (removing === r.id ? (
                   <span className="actions">
@@ -143,13 +168,13 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
           ))}
         </ul>
       )}
-      {canChange && (
+      {canAdd && (
         <div className="books-upload">
           <label className={`button secondary ${busy || full ? 'disabled' : ''}`}>
             {busy ? '送信中…' : '写真・PDF を添付'}
             <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple disabled={busy || full} onChange={(e) => void add(e.target.files)} className="sr-only" />
           </label>
-          <span className="hint">{full ? `${BOOKS_LIMITS.receipts} 枚まで付いています。` : `JPEG・PNG・WebP・PDF、1 枚 ${BOOKS_LIMITS.receiptBytes / 1024 / 1024} MB まで・${BOOKS_LIMITS.receipts} 枚まで`}</span>
+          <span className="hint">{full ? `${receipts.length} 枚付いています。1 件に付けられるのは ${BOOKS_LIMITS.receipts} 枚までです。` : `JPEG・PNG・WebP・PDF、1 枚 ${RECEIPT_MB} MB まで`}</span>
         </div>
       )}
       {error && (
@@ -164,10 +189,11 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '�
 /**
  * The receipts chosen in a form before it is sent (2026-12-03): the same button as on an opened claim, and the files
  * listed by name, each with 外す. A second pick adds to the first (a phone's camera gives one photo a pick), up to the
- * limit; the native file box replaced the earlier pick and showed only "2 files".
+ * limit, and those left out are named; the native file box replaced the earlier pick and showed only "2 files".
  */
 export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: File[]; onFiles: (files: File[]) => void; max: number; hint?: string; testId?: string }) {
   const input = useRef<HTMLInputElement>(null);
+  const [left, setLeft] = useState<string | null>(null);
   const full = files.length >= max;
   return (
     <fieldset className="books-picker">
@@ -178,7 +204,15 @@ export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: Fi
             <li key={`${f.name}:${f.size}:${f.lastModified}:${i}`}>
               <span className="books-picked-name">{f.name}</span>
               <span className="hint">{kb(f.size)}</span>
-              <button type="button" className="secondary" onClick={() => onFiles(files.filter((_, j) => j !== i))} aria-label={`${f.name} を削除`}>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setLeft(null);
+                  onFiles(files.filter((_, j) => j !== i));
+                }}
+                aria-label={`${f.name} を削除`}
+              >
                 削除
               </button>
             </li>
@@ -195,15 +229,22 @@ export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: Fi
             multiple
             disabled={full}
             onChange={(e) => {
-              onFiles([...files, ...(e.target.files ?? [])].slice(0, max));
+              const added = addPicked(files, e.target.files, max);
+              setLeft(added.left);
+              onFiles(added.files);
               if (input.current) input.current.value = '';
             }}
             className="sr-only"
             data-testid={testId}
           />
         </label>
-        <span className="hint">{max === 0 ? `領収書はもう ${BOOKS_LIMITS.receipts} 枚付いています。` : full ? `${max} 枚まで選んでいます。` : (hint ?? `${max} 枚まで。あとから付けることもできます。`)}</span>
+        <span className="hint">{full ? `1 件に付けられるのは ${BOOKS_LIMITS.receipts} 枚までです。` : (hint ?? 'あとから付けることもできます。')}</span>
       </div>
+      {left && (
+        <p className="status warning" role="alert" data-testid="picked-left-out">
+          {left}
+        </p>
+      )}
     </fieldset>
   );
 }

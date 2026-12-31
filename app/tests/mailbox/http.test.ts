@@ -232,7 +232,7 @@ describe('reading and handling mail', () => {
     const settled = (await call('GET', `/api/mail/label-recipients?label=${encodeURIComponent('飲食')}&label=${encodeURIComponent('確定')}`, { cookie: member.cookie })).json;
     expect(settled.items).toEqual([{ name: '取引先 一', address: 'one@partner.example', messages: 1, latestAt: new Date(base).toISOString() }]);
 
-    expect((await call('GET', `/api/mail/label-recipients?label=${'あ'.repeat(21)}`, { cookie: member.cookie })).status).toBe(400);
+    expect((await call('GET', `/api/mail/label-recipients?label=${'あ'.repeat(101)}`, { cookie: member.cookie })).status).toBe(400);
     expect((await call('GET', '/api/mail/label-recipients')).status).toBe(401);
   });
 
@@ -368,7 +368,7 @@ describe('reading and handling mail', () => {
     // The status in a refused request is not saved either.
     expect((await patch({ expectedVersion: 1, assigneeId: 'iy-999999', labels: ['混在'], status: 'done' })).status).toBe(422);
     expect((await patch({ expectedVersion: 1, assigneeId: 'iy-999999', labels: ['混在'] })).status).toBe(422);
-    expect((await patch({ expectedVersion: 1, labels: ['あ'.repeat(21)] })).status).toBe(422);
+    expect((await patch({ expectedVersion: 1, labels: ['あ'.repeat(101)] })).status).toBe(422);
     expect((await call('POST', `${url}/notes`, { cookie: member.cookie, body: { body: '権限なし' } })).status).toBe(403);
     expect((await call('PATCH', `${url}/triage`, { body: { expectedVersion: 1, labels: ['未ログイン'] } })).status).toBe(401);
     expect((await call('GET', `${url}/assignees`)).status).toBe(401);

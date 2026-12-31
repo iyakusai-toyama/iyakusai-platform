@@ -313,9 +313,9 @@ export function judge(ctx: BooksRouteContext, user: User, reading: BackupReading
       what: onCash ? '現金の出し入れとして登録します。' : move ? '口座の移動として登録します。' : '新しい取引として登録します。',
       notes: [
         ...(move && w.accrualDate !== '' && w.accrualDate !== w.date ? ['振替の発生日は使いません。'] : []),
-        ...(watched ? [`${yen(checkYen)}以上なので、立ち会った人の確認を待つ記録になります。`] : []),
+        ...(watched ? [`${yen(checkYen)}以上なので、ほかの人の確認を待つ記録になります（「会計を見る」の権限がある人が確認します）。`] : []),
       ],
-      witness: onCash ? (watched ? 'required' : 'optional') : 'none',
+      witness: onCash ? 'optional' : 'none',
       act: onCash ? { kind: 'cash', input: common, accrualDate } : { kind: 'tx', input: { ...common, accrualDate, toCategoryId: null } },
     };
   };
@@ -487,7 +487,7 @@ export function judge(ctx: BooksRouteContext, user: User, reading: BackupReading
       const usable = r.number !== '' && r.problem === null;
       const choices: BackupChoice[] = !usable ? [] : willTry && j.act ? ['import', 'same', 'skip'] : ['same', 'skip'];
       if (was?.result === 'skipped' && sameWritten(was.content, r.written)) add(r, was, { ...j, state: 'skipped', message: null, go: null }, choices);
-      else if (was?.result === 'skipped') add(r, was, { ...j, notes: [...j.notes, `前は「取り込まない」にしていました（${was.reason}）。そのあと書き換えられています。`] }, choices);
+      else if (was?.result === 'skipped') add(r, was, { ...j, notes: [...j.notes, `前は「取り込まない」にしていました${was.reason ? `（${was.reason}）` : ''}。そのあと書き換えられています。`] }, choices);
       else if (was) add(r, was, { ...j, state: 'voided', message: `取り込んだ取引 ${inBook?.number ?? ''} は取り消されています。もう一度取り込むか、取り込まないかを選んでください。${j.act ? '' : `もう一度は取り込めません：${j.message ?? ''}`}` }, choices);
       else add(r, was, j, choices);
     }

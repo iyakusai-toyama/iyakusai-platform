@@ -108,6 +108,7 @@ export function registerYayoiLedgerRoutes(app: FastifyInstance, ctx: BooksRouteC
       planHash: plan.hash,
       missingBridges: plan.missing.map((p) => ({ txId: p.state.tx.id, number: p.state.tx.number, piece: p.piece, date: p.entry.date, role: p.role!, roleLabel: BRIDGE_ROLE_LABELS[p.role!] })),
       unencodable: plan.unencodable,
+      shortened: plan.shortened,
       toFix: fixList(store, r).map(fixView),
       exports: ledgerExports(store).map((x) => ({ id: x.id, at: x.at, actorName: ctx.nameOf(x.actorId), fiscalYear: x.fiscalYear, journals: x.journals, from: x.from, to: x.to })),
       bridges: bridgeSettings(store),

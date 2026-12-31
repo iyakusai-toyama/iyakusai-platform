@@ -608,7 +608,7 @@ test('on a phone the children stay indented under their project without sideways
   await shot(page, 'tasks-nested-375');
 });
 
-test('helpers in the detail: they wait for an assignee, save with it, and leave when made the assignee', async ({ page }) => {
+test('helpers in the detail: they save without an assignee and with one, and leave when made the assignee', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const world = await installWorld(page, { helping: true });
   const task = () => world.tasks.find((t) => t.id === 'T-121')!;
@@ -617,12 +617,13 @@ test('helpers in the detail: they wait for an assignee, save with it, and leave 
   await page.goto('/#/tasks?ws=dept-gaimu&task=T-121');
   const detail = page.getByRole('region', { name: 'タスク詳細', exact: true });
   await expect(detail.locator('.facts')).toContainText('主担当');
-  await expect(detail.locator('#task-helpers')).toBeDisabled();
-  await expect(detail.locator('#task-helpers-hint')).toHaveText('副担当は、主担当を決めると付けられます。');
+  await detail.locator('#task-helpers').selectOption({ label: '見本 さくら' });
+  await detail.getByRole('button', { name: '担当を保存' }).click();
+  await expect.poll(() => [task().assigneeId, task().helpers?.map((h) => h.displayName)]).toEqual([null, ['見本 さくら']]);
+  await expect(taskRow(page, 'T-121')).toContainText('主担当なし（副 見本 さくら）');
   await detail.locator('#task-assignee').selectOption({ label: '試験 一郎' });
   // The assignee is not offered as a helper.
   await expect(detail.locator('#task-helpers option', { hasText: '試験 一郎' })).toHaveCount(0);
-  await detail.locator('#task-helpers').selectOption({ label: '見本 さくら' });
   await detail.locator('#task-helpers').selectOption({ label: '例示 美咲' });
   await expect(detail.getByRole('list', { name: '副担当' }).locator('li')).toHaveText([/見本 さくら/, /例示 美咲/]);
   await detail.getByRole('button', { name: '担当を保存' }).click();
@@ -659,19 +660,24 @@ test('my own tasks include the ones I help on, and the row names the helpers', a
   await expect(page.getByTestId('department-overview')).toContainText('副担当のタスクも数えています。');
 });
 
-test('a new task can start with helpers once it has an assignee', async ({ page }) => {
+test('a new task can start with helpers, with or without an assignee', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const world = await installWorld(page, { persona: 'officer', helping: true });
   await page.goto('/#/tasks?ws=dept-koho');
   await taskList(page).getByRole('button', { name: '＋ 新しいタスク' }).click();
   const form = page.getByRole('form', { name: '新しいタスク' });
   await form.getByLabel(/^タイトル/).fill('合成の分担タスク');
-  await expect(form.locator('#create-helpers')).toBeDisabled();
-  await form.locator('#create-assignee').selectOption({ label: '仮名 次郎' });
   await form.locator('#create-helpers').selectOption({ label: '模擬 結衣' });
+  await form.locator('#create-assignee').selectOption({ label: '仮名 次郎' });
   await form.getByRole('button', { name: '作成する' }).click();
   await expect(page).toHaveURL(/task=T-153/);
   expect([world.tasks[0]!.assignee?.displayName, world.tasks[0]!.helpers?.map((h) => h.displayName)]).toEqual(['仮名 次郎', ['模擬 結衣']]);
+  await taskList(page).getByRole('button', { name: '＋ 新しいタスク' }).click();
+  await form.getByLabel(/^タイトル/).fill('主担当がまだのタスク');
+  await form.locator('#create-helpers').selectOption({ label: '模擬 結衣' });
+  await form.getByRole('button', { name: '作成する' }).click();
+  await expect(page).toHaveURL(/task=T-154/);
+  expect([world.tasks[0]!.assigneeId, world.tasks[0]!.helpers?.map((h) => h.displayName)]).toEqual([null, ['模擬 結衣']]);
 });
 
 test('a Task API without helpers keeps the single assignee', async ({ page }) => {

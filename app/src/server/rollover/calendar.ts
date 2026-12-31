@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CALENDAR_KIND_LABELS, CALENDAR_LIMITS, dateLabel, validateCalendarEvent, type CalendarEventInput } from '../../shared/calendar.js';
+import { CALENDAR_KIND_LABELS, dateLabel, validateCalendarEvent, type CalendarEventInput } from '../../shared/calendar.js';
 import { DATE_CHECK_MARK, shiftByRule, weekdayOfMonthLabel, yearWindow, type CalendarPlanItem, type CalendarPreviewRequest, type DateRule, type RolloverApplyResponse, type RolloverUndoResponse } from '../../shared/rollover.js';
 import type { CalendarEventRow, CalendarStore } from '../calendar/store.js';
 import type { RolloverStore, RunItem, RunRow } from './store.js';
@@ -22,12 +22,10 @@ export interface CalendarPlan {
   planToken: string;
 }
 
-/** The memo of a copy: the mark and the original date first, then the original memo (cut to the calendar's limit). */
+/** The memo of a copy: the mark and the original date first, then the original memo, whole. */
 export function markedMemo(memo: string, fromDate: string): string {
   const head = `${DATE_CHECK_MARK}元の日付は${dateLabel(fromDate)}。日付を確かめたら、この行を消してください。`;
-  const text = memo ? `${head}\n${memo}` : head;
-  const chars = [...text];
-  return chars.length <= CALENDAR_LIMITS.memoMax ? text : chars.slice(0, CALENDAR_LIMITS.memoMax).join('');
+  return memo ? `${head}\n${memo}` : head;
 }
 
 export function planCalendar(store: CalendarStore, req: CalendarPreviewRequest, today: string): CalendarPlan {
@@ -116,7 +114,10 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
     }
     let madeId: string | null = null;
     if (!copy.flipOnly) {
-      const data: CalendarEventInput = validateCalendarEvent({ ...original.data, date: copy.toDate, memo: markedMemo(original.data.memo, original.data.date), yearly: true });
+      // The mark goes in front after the check: a memo as long as the calendar takes keeps its end (the mark's line is
+      // taken off before the copy is saved from the screen).
+      const checked = validateCalendarEvent({ ...original.data, date: copy.toDate, yearly: true });
+      const data: CalendarEventInput = { ...checked, memo: markedMemo(checked.memo, original.data.date) };
       madeId = store.create(data, actorId, now, original.id).id;
     }
     const flipped = store.update(original.id, original.version, { ...original.data, yearly: false }, actorId, now);

@@ -169,13 +169,13 @@ class RaciApprove(unittest.TestCase):
         self.assertEqual((task.assignee_id, task.helpers), (OTHER, (USER,)))
         self.assertIn("副担当 合成 花子", text)
 
-    def test_a_helper_needs_a_lead(self):
+    def test_a_helper_goes_in_without_a_lead_too(self):
         cid = self.posted("r10", "追加で電話する")
         self.store.put_raci(cid, {**SUGGESTION, "R": None, "H": [self.HELPER], "C": [], "I": []})
         text = self.approve(cid, {"skip": []})
         task = self.task(1)
-        self.assertEqual((task.assignee_id, task.helpers), (None, ()))
-        self.assertIn("主担当がいないため入れなかった副担当 合成 花子", text)
+        self.assertEqual((task.assignee_id, task.helpers), (None, (USER,)))
+        self.assertIn("副担当 合成 花子", text)
         absent = {**self.HELPER, "ref": f"discord-{ABSENT}", "name": "合成 次郎"}
         cid = self.posted("r11", "追加で訪ねる", assignee_id=OTHER)
         self.store.put_raci(cid, {**SUGGESTION, "R": None, "H": [absent, self.HELPER], "C": [], "I": []})

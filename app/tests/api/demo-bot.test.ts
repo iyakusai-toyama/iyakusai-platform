@@ -164,9 +164,11 @@ describe('the Bot tab in the demo with its full data', () => {
       expect(created.status, JSON.stringify(created.json())).toBe(200);
       const reminder = created.json().job.result.reminder;
       expect(reminder).toMatchObject({ text: '看板を受け取る', target: { name: '編集担当A' }, canDelete: true });
-      const editorList = (await call(runtime, EDITOR_A, 'GET', '/api/assistant/reminders?scope=mine')).json().reminders;
-      expect(editorList.some((r: { id: number; canDelete: boolean }) => r.id === reminder.id && !r.canDelete)).toBe(true);
-      expect((await call(runtime, EDITOR_A, 'POST', `/api/assistant/reminders/${reminder.id}/delete`, { clientOperationId: op() })).status).toBe(403);
+      // Any committee member may finish or delete any reminder, as on Discord (2026-12-31).
+      const editorList = (await call(runtime, EDITOR_A, 'GET', '/api/assistant/reminders?scope=all')).json().reminders as { id: number; canComplete: boolean; canDelete: boolean; creator: { name: string }; target: { name: string } }[];
+      expect(editorList.every((r) => r.canComplete && r.canDelete)).toBe(true);
+      const others = editorList.find((r) => r.creator.name !== '編集担当A' && r.target.name !== '編集担当A')!;
+      expect((await call(runtime, EDITOR_A, 'POST', `/api/assistant/reminders/${others.id}/delete`, { clientOperationId: op() })).json().job.result.message).toBe('削除しました。');
       const done = await call(runtime, EDITOR_A, 'POST', `/api/assistant/reminders/${reminder.id}/done`, { clientOperationId: op() });
       expect(done.json().job.result.message).toBe('完了にしました。');
 
@@ -231,6 +233,14 @@ describe('the mock Bot host', () => {
       headers: { 'x-svc-actor': 'user-a', ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+
+  it('takes any number of requests from one person at once, a long mail included', async () => {
+    const now = Date.parse('2026-12-16T03:00:00Z');
+    const host = new DemoBotHost({ now: new Date(now).toISOString(), bridge, people: () => people, clock: () => now });
+    for (let i = 0; i < 8; i += 1) expect((await send(host, 'POST', '/jobs', { clientOperationId: `ui-m${i}`, kind: 'ask', input: { question: `質問 ${i}` } })).status).toBe(202);
+    const overview = Array.from({ length: 12 }, (_, i) => `仕事 ${i + 1}`).join('、');
+    expect(taskDraftFor({ overview, tags: ['kikaku', 'kaijo', 'koho', 'naimu', 'soumu', 'shogai'] }, now)).toMatchObject({ items: Array.from({ length: 11 }, (_, i) => ({ title: `仕事 ${i + 2}`, tags: { length: 6 } })) });
+  });
 
   it('moves a job on by time alone (the lists do not count as looks), and lets the owner cancel it only while queued', async () => {
     let now = Date.parse('2026-12-16T03:00:00Z');

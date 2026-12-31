@@ -223,7 +223,7 @@ describe('the request', () => {
 });
 
 describe('今すぐ確かめる', () => {
-  it('writes refresh.json for a master administrator without the password typed again, once a minute', async () => {
+  it('writes refresh.json for a master administrator without the password typed again, as often as the host takes it', async () => {
     await start();
     mkdirSync(dir);
     put('available', available({ refreshRequests: true }));
@@ -239,11 +239,9 @@ describe('今すぐ確かめる', () => {
     expect(written).toMatchObject({ version: 1, requestedBy: { name: '合成 委員長' } });
     expect(ok.json).toMatchObject({ refreshPending: true, canRefresh: false });
     expect(existsSync(requestFile())).toBe(false);
-    // Again before the host took it, then within the minute.
+    // Again before the host took it, then right after it did.
     expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(409);
     rmSync(file);
-    expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(409);
-    ctx.clock.now += 61_000;
     expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(200);
   });
 

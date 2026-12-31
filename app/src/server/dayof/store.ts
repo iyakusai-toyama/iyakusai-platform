@@ -72,6 +72,8 @@ export interface DayOfPostRow {
   status: DayOfPostStatus;
   input: DayOfPostInput;
   edited: boolean;
+  /** Who corrected it last, or null. */
+  editedBy: string | null;
   version: number;
   createdAt: string;
   createdBy: string;
@@ -90,6 +92,7 @@ interface RawPost {
   departments_json: string;
   staff_visible: number;
   edited: number;
+  edited_by: string | null;
   version: number;
   created_at: string;
   created_by: string;
@@ -118,6 +121,9 @@ export interface AdminHistoryRow {
 const SAME_TOKEN_OTHER_CONTENT = '同じ送信が別の内容ですでに保存されています。連絡板で内容を確認してください。';
 
 const newId = () => `dp_${randomBytes(8).toString('hex')}`;
+
+/** A notice with the person who corrected it last (kept in its history). */
+const SELECT_POST = "SELECT posts.*, (SELECT actor_id FROM post_history h WHERE h.post_id=posts.id AND h.action='edited' ORDER BY h.id DESC LIMIT 1) AS edited_by FROM posts";
 
 const INPUT_KEYS = ['body', 'priority', 'place', 'departments', 'staffVisible'] as const;
 
@@ -229,8 +235,8 @@ export class DayOfStore {
     this.db.prepare('INSERT INTO admin_history(at,actor_id,action,target,before_json,after_json) VALUES(?,?,?,?,?,?)').run(at, actorId, action, target, JSON.stringify(before), JSON.stringify(after));
   }
 
-  adminHistory(limit = 30): AdminHistoryRow[] {
-    const rows = this.db.prepare('SELECT at, actor_id, action, target, before_json, after_json FROM admin_history ORDER BY id DESC LIMIT ?').all(limit) as {
+  adminHistory(): AdminHistoryRow[] {
+    const rows = this.db.prepare('SELECT at, actor_id, action, target, before_json, after_json FROM admin_history ORDER BY id DESC').all() as {
       at: string;
       actor_id: string;
       action: string;
@@ -255,6 +261,7 @@ export class DayOfStore {
         staffVisible: Number(raw.staff_visible) === 1,
       },
       edited: Number(raw.edited) === 1,
+      editedBy: raw.edited_by,
       version: Number(raw.version),
       createdAt: raw.created_at,
       createdBy: raw.created_by,
@@ -271,12 +278,12 @@ export class DayOfStore {
   }
 
   get(id: string): DayOfPostRow | null {
-    const raw = this.db.prepare('SELECT * FROM posts WHERE id=?').get(id) as unknown as RawPost | undefined;
+    const raw = this.db.prepare(`${SELECT_POST} WHERE id=?`).get(id) as unknown as RawPost | undefined;
     return raw ? DayOfStore.row(raw) : null;
   }
 
   private byToken(token: string): DayOfPostRow | null {
-    const raw = this.db.prepare('SELECT * FROM posts WHERE client_token=?').get(token) as unknown as RawPost | undefined;
+    const raw = this.db.prepare(`${SELECT_POST} WHERE client_token=?`).get(token) as unknown as RawPost | undefined;
     return raw ? DayOfStore.row(raw) : null;
   }
 
@@ -289,16 +296,16 @@ export class DayOfStore {
    * last year's festival, stays in the file but is not carried into this one): the open ones, the ones resolved since
    * `dayStart`, and, for the posters, the ones withdrawn since then (they can be put back).
    */
-  board(range: { dayStart: string; periodStart: string }, limit: number): { posts: DayOfPostRow[]; withdrawn: DayOfPostRow[] } {
+  board(range: { dayStart: string; periodStart: string }): { posts: DayOfPostRow[]; withdrawn: DayOfPostRow[] } {
     const { dayStart, periodStart } = range;
-    const open = this.db.prepare("SELECT * FROM posts WHERE status='open' AND created_at >= ? ORDER BY created_at DESC, id DESC").all(periodStart) as unknown as RawPost[];
-    const resolved = this.db.prepare("SELECT * FROM posts WHERE status='resolved' AND resolved_at >= ? AND created_at >= ? ORDER BY resolved_at DESC, id DESC LIMIT ?").all(dayStart, periodStart, limit) as unknown as RawPost[];
-    const withdrawn = this.db.prepare("SELECT * FROM posts WHERE status='withdrawn' AND updated_at >= ? AND created_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?").all(dayStart, periodStart, limit) as unknown as RawPost[];
+    const open = this.db.prepare(`${SELECT_POST} WHERE status='open' AND created_at >= ? ORDER BY created_at DESC, id DESC`).all(periodStart) as unknown as RawPost[];
+    const resolved = this.db.prepare(`${SELECT_POST} WHERE status='resolved' AND resolved_at >= ? AND created_at >= ? ORDER BY resolved_at DESC, id DESC`).all(dayStart, periodStart) as unknown as RawPost[];
+    const withdrawn = this.db.prepare(`${SELECT_POST} WHERE status='withdrawn' AND updated_at >= ? AND created_at >= ? ORDER BY updated_at DESC, id DESC`).all(dayStart, periodStart) as unknown as RawPost[];
     return { posts: [...open, ...resolved].map(DayOfStore.row), withdrawn: withdrawn.map(DayOfStore.row) };
   }
 
-  history(id: string, limit = 50): { at: string; actorId: string; action: PostAction; changed: string[] }[] {
-    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM post_history WHERE post_id=? ORDER BY id DESC LIMIT ?').all(id, limit) as { at: string; actor_id: string; action: string; changed_json: string }[];
+  history(id: string): { at: string; actorId: string; action: PostAction; changed: string[] }[] {
+    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM post_history WHERE post_id=? ORDER BY id DESC').all(id) as { at: string; actor_id: string; action: string; changed_json: string }[];
     return rows.map((r) => ({ at: r.at, actorId: r.actor_id, action: r.action as PostAction, changed: JSON.parse(r.changed_json) as string[] }));
   }
 

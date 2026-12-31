@@ -25,7 +25,6 @@ export interface NotInBooks {
   inYen: number;
   outCount: number;
   outYen: number;
-  unsure: number;
 }
 
 /** The book's transactions tied to no bank line that no 未処理 line waits to be tied to, and their part in the difference. */

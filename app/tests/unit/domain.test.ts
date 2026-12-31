@@ -306,11 +306,13 @@ describe('triage mutations', () => {
     const state = await seedState();
     const a = memberOf(state, EDITOR_A);
     expect(code(() => normalizeLabels(['']))).toBe('validation');
-    expect(code(() => normalizeLabels(['x'.repeat(21)]))).toBe('validation');
+    expect(code(() => normalizeLabels(['x'.repeat(101)]))).toBe('validation');
     expect(code(() => normalizeLabels(['a\u0007']))).toBe('validation');
-    expect(code(() => normalizeLabels(['1', '2', '3', '4', '5', '6', '7', '8', '9']))).toBe('validation');
+    // As many as are needed, and as long as a name is.
+    const many = Array.from({ length: 30 }, (_, i) => `分担 ${i + 1}`);
+    expect(normalizeLabels([...many, 'あ'.repeat(100)])).toEqual([...many, 'あ'.repeat(100)]);
     expect(code(() => addNote(state, a, R.salesQuote, '   ', T0))).toBe('validation');
-    expect(code(() => addNote(state, a, R.salesQuote, 'x'.repeat(2001), T0))).toBe('validation');
+    expect(code(() => addNote(state, a, R.salesQuote, 'x'.repeat(10_001), T0))).toBe('validation');
     const note = addNote(state, a, R.salesQuote, '  合成メモ  ', T0);
     expect(note.body).toBe('合成メモ');
     const view = getReceipt(state, a, R.salesQuote);

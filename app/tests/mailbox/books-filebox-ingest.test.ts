@@ -211,6 +211,11 @@ describe('証憑の取り込み: a key bound to a member', () => {
     expect(stored.uploadedByName).not.toMatch(/自動取り込み/);
     const c = (await intake(FILEBOX_INGEST_PATHS.candidates, { id: stored.id }, { key: 'chair' })).json;
     expect(c).toMatchObject({ basis: 'amount', candidates: [{ memo: '養生テープ' }] });
+    // How many there are, and as many as asked for (2026-12-31).
+    expect(c.total).toBe(c.candidates.length);
+    const one = (await intake(FILEBOX_INGEST_PATHS.candidates, { id: stored.id, q: '合成', limit: 1 }, { key: 'chair' })).json;
+    expect(one.candidates).toHaveLength(1);
+    expect(one.total).toBeGreaterThan(1);
     // The intake attaches to journals and transactions only: the demo's claim (受付用のペンとクリップ) is not offered.
     const searched = (await intake(FILEBOX_INGEST_PATHS.candidates, { id: stored.id, q: '受付用' }, { key: 'chair' })).json;
     expect(searched.candidates.filter((x: { kind: string }) => x.kind === 'claim')).toEqual([]);

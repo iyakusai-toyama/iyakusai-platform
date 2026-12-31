@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { lineSignature, mailSignature, SIGNATURE_LIMITS, type SignatureView } from '../../shared/signature';
+import { lineSignature, mailSignature, type SignatureView } from '../../shared/signature';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
@@ -93,7 +93,6 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
           id={`${id}-title`}
           type="text"
           value={title}
-          maxLength={SIGNATURE_LIMITS.title}
           placeholder={view.defaultTitle || '例：委員長'}
           aria-describedby={`${id}-title-hint`}
           onChange={(e) => setTitle(e.target.value)}
@@ -107,7 +106,6 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
           id={`${id}-email`}
           type="email"
           value={personalEmail}
-          maxLength={SIGNATURE_LIMITS.email}
           autoComplete="email"
           aria-describedby={`${id}-email-hint`}
           onChange={(e) => setPersonalEmail(e.target.value)}
@@ -132,7 +130,6 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
             id={`${id}-address`}
             type="text"
             value={address}
-            maxLength={SIGNATURE_LIMITS.address}
             placeholder="〒"
             onChange={(e) => setAddress(e.target.value)}
             data-testid="signature-address"
@@ -142,7 +139,6 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
             id={`${id}-contact`}
             type="email"
             value={contactEmail}
-            maxLength={SIGNATURE_LIMITS.email}
             aria-describedby={`${id}-contact-hint`}
             onChange={(e) => setContactEmail(e.target.value)}
             data-testid="signature-contact-email"

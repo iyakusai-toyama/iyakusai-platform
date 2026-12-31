@@ -18,8 +18,10 @@ import {
   type TaskView,
 } from '../../../shared/tasks';
 import { api, fmtDate } from '../../api';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import { OverLimit } from '../OverLimit';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
 import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentNames, failureText, HelperPicker, newOperationId, sinceText, StatusChip, TagChips, tasksToday, useMembers, without } from './common';
 import { childOrder, openCount, parentChoices } from './nesting';
@@ -466,10 +468,10 @@ function TaskFields({
   // Helpers (2026-10-28), only from a Task API that has them; edited and saved with the assignee.
   const helping = task.helperIds !== undefined;
   const [helpers, setHelpers] = useState<string[]>(task.helperIds ?? []);
-  // A helper chosen as the assignee leaves the helpers; no assignee, no helpers (the Task API's rules).
+  // A helper chosen as the assignee leaves the helpers.
   const chooseAssignee = (value: string | null) => {
     setAssignee(value);
-    setHelpers((h) => (value === null ? [] : h.filter((v) => v !== value)));
+    setHelpers((h) => h.filter((v) => v !== value));
   };
   const [deadline, setDeadline] = useState(task.deadline ?? '');
   const [reqs, setReqs] = useState(task.requirements);
@@ -541,13 +543,14 @@ function TaskFields({
             wide
             label={<label htmlFor="task-title">タイトル</label>}
             dirty={dirty.title!}
-            disabled={disabled('title') || title.trim() === ''}
+            disabled={disabled('title') || title.trim() === '' || overLimit('タイトル', title.trim(), TASK_LIMITS.titleMax) !== null}
             {...state('title')}
             saveLabel="タイトルを保存"
             onSave={() => void onSave('title', { title }, 'タイトル')}
             onReset={() => setTitle(task.title)}
           >
-            <input id="task-title" value={title} maxLength={TASK_LIMITS.titleMax} disabled={!editable} onChange={(e) => setTitle(e.target.value)} />
+            <input id="task-title" value={title} disabled={!editable} onChange={(e) => setTitle(e.target.value)} />
+            <OverLimit label="タイトル" value={title.trim()} max={TASK_LIMITS.titleMax} />
           </Field>
           {helping ? (
             <Field
@@ -572,7 +575,7 @@ function TaskFields({
                   <AvailabilityHint taskUserId={assignee} deadline={deadline} />
                 </div>
                 <div>
-                  <label htmlFor="task-helpers">副担当（任意・{TASK_LIMITS.helpersMax} 人まで）</label>
+                  <label htmlFor="task-helpers">副担当（任意）</label>
                   <HelperPicker id="task-helpers" members={members} assignee={assignee} value={helpers} disabled={!editable} known={task.helpers} onChange={setHelpers} />
                 </div>
               </div>
@@ -684,13 +687,14 @@ function TaskFields({
               key={field}
               label={<label htmlFor={`task-${field}`}>{REQUIREMENT_LABELS[field]}</label>}
               dirty={dirty[field]!}
-              disabled={disabled(field)}
+              disabled={disabled(field) || overLimit(REQUIREMENT_LABELS[field], reqs[field].trim(), TASK_LIMITS.textMax) !== null}
               {...state(field)}
               saveLabel={`${REQUIREMENT_LABELS[field]}を保存`}
               onSave={() => void onSave(field, { [field]: reqs[field] }, REQUIREMENT_LABELS[field])}
               onReset={() => setReqs({ ...reqs, [field]: task.requirements[field] })}
             >
-              <textarea id={`task-${field}`} rows={3} maxLength={TASK_LIMITS.textMax} value={reqs[field]} disabled={!editable} onChange={(e) => setReqs({ ...reqs, [field]: e.target.value })} />
+              <textarea id={`task-${field}`} rows={3} value={reqs[field]} disabled={!editable} onChange={(e) => setReqs({ ...reqs, [field]: e.target.value })} />
+              <OverLimit label={REQUIREMENT_LABELS[field]} value={reqs[field].trim()} max={TASK_LIMITS.textMax} />
             </Field>
           ))}
         </div>

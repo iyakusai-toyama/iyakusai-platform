@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { ASSISTANT_LIMITS, cleanText, IMAGE_ASPECTS, type AssistantJob, type AssistantMeta } from '../../../shared/assistant';
 import { api, toFailure, type ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import type { BotSection } from './BotView';
 import { ErrorLine, operationFor, type OperationSlots, settleOperation } from './common';
 import { JobPanel } from './JobPanel';
@@ -38,8 +39,9 @@ export function ImageView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jo
       setFormMessage('どんな画像か説明を入力してください。');
       return;
     }
-    if (text.length > ASSISTANT_LIMITS.imagePromptMax) {
-      setFormMessage(`説明は ${ASSISTANT_LIMITS.imagePromptMax} 字までです。短くしてから送信してください。`);
+    const tooLong = overLimit('説明', text, ASSISTANT_LIMITS.imagePromptMax);
+    if (tooLong) {
+      setFormMessage(tooLong);
       return;
     }
     setFormMessage(null);
@@ -77,9 +79,9 @@ export function ImageView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jo
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={submitting}>
             <label htmlFor="image-prompt">どんな画像か</label>
-            <textarea id="image-prompt" rows={4} maxLength={ASSISTANT_LIMITS.imagePromptMax} value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-describedby="image-count" data-testid="image-prompt" />
-            <p id="image-count" className={`counter ${prompt.length >= ASSISTANT_LIMITS.imagePromptMax ? 'over' : ''}`}>
-              {prompt.length}／{ASSISTANT_LIMITS.imagePromptMax}字
+            <textarea id="image-prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-describedby="image-count" data-testid="image-prompt" />
+            <p id="image-count" className={`counter ${prompt.length > ASSISTANT_LIMITS.imagePromptMax ? 'over' : ''}`}>
+              {prompt.length.toLocaleString('ja-JP')}／{ASSISTANT_LIMITS.imagePromptMax.toLocaleString('ja-JP')}字
             </p>
             <label htmlFor="image-aspect">縦横比</label>
             <select id="image-aspect" value={aspect} onChange={(e) => setAspect(e.target.value as (typeof IMAGE_ASPECTS)[number])}>

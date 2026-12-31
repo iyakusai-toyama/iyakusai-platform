@@ -55,14 +55,16 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
       const { text, encoding } = decodeCsvBytes(bytes);
       const all = parseCsvRecords(text);
       if (all.length < 2) throw new CsvError('見出しの行のほかに、取り込む行が 1 行以上必要です。');
-      if (all.length - 1 > meta.limits.importRows) throw new CsvError(`一度に取り込めるのは ${meta.limits.importRows} 行までです。ファイルを分けてください。`);
+      if (all.length - 1 > meta.limits.importRows) {
+        throw new CsvError(`一度に取り込めるのは ${meta.limits.importRows.toLocaleString('ja-JP')} 行までです（このファイルは ${(all.length - 1).toLocaleString('ja-JP')} 行）。ファイルを分けてください。`);
+      }
       const headers = (all[0]?.cells ?? []).map((h) => h.trim());
       const body = all.slice(1);
       setTable({
         fileName: file.name,
         encoding,
         headers,
-        rows: body.map((r) => r.cells.slice(0, 60)),
+        rows: body.map((r) => r.cells),
         lines: body.map((r) => r.line),
       });
       setMapping(guessMapping(headers));
@@ -72,7 +74,14 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
     }
   };
 
-  const wire = () => Object.fromEntries(IMPORT_FIELDS.map((f) => [f, mapping[f] ?? null]));
+  /** What is sent: the columns in use only, numbered again (a sheet may be much wider than what is taken from it). */
+  const wire = (rows: string[][]) => {
+    const used = IMPORT_FIELDS.flatMap((field) => {
+      const column = mapping[field];
+      return typeof column === 'number' ? [{ field, column }] : [];
+    });
+    return { mapping: Object.fromEntries(used.map((u, i) => [u.field, i])), rows: rows.map((cells) => used.map((u) => cells[u.column] ?? '')) };
+  };
 
   const send = async (dryRun: boolean) => {
     if (!table || busy) return;
@@ -83,9 +92,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
     setBusy(true);
     setError(null);
     try {
-      const body = dryRun
-        ? { dryRun, fiscalYear: year, defaultKind, mapping: wire(), rows: table.rows, lines: table.lines }
-        : { dryRun, fiscalYear: year, defaultKind, mapping: wire(), rows: table.rows, lines: table.lines, planToken: plan?.planToken };
+      const body = { dryRun, fiscalYear: year, defaultKind, ...wire(table.rows), lines: table.lines, ...(dryRun ? {} : { planToken: plan?.planToken }) };
       const answer = await api<OrgImportResponse>('POST', '/api/organizations/import', body);
       if (dryRun) setPlan(answer);
       else setResult(answer);

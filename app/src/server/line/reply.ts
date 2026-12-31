@@ -12,7 +12,7 @@ import { nextLineId, type AttemptOutcome, type LineAccount, type LineConversatio
 
 // Manual reply state machine (the mock connector, or the Messaging API since 2026-10-28).
 //
-//   draft (versioned, per author) --preview--> consent (hashed token, 5 min, single use,
+//   draft (versioned, per author) --preview--> consent (hashed token, one day, single use,
 //   bound to actor + draft version + account + target fingerprint + body hash)
 //   --send--> immutable outbox intent persisted BEFORE the connector is called
 //   pending --> accepted (platform accepted; NOT delivered/read)
@@ -24,14 +24,14 @@ import { nextLineId, type AttemptOutcome, type LineAccount, type LineConversatio
 // Nothing here retries automatically, falls back to another method or channel,
 // stores a reply token, or accepts a recipient from the client.
 
-export const CONSENT_TTL_MS = 5 * 60 * 1000;
-/** Global bound on live (unexpired) consent records, consumed or not. */
-export const MAX_CONSENTS = 100;
 /**
- * Provisional (LN09): live, unconsumed consents one actor may hold at once, so a single
- * replier cannot occupy the global capacity. Never evicts anyone's active confirmation.
+ * A day: a confirmation may be left open while someone else looks at it. Waiting long is safe because the send checks
+ * again what was confirmed (the text, images, files and target) and what may have changed since (the right to send,
+ * whether the person can be sent to, the month's limit).
  */
-export const MAX_CONSENTS_PER_ACTOR = 10;
+export const CONSENT_TTL_MS = 24 * 60 * 60 * 1000;
+/** A used confirmation only answers a second press of the same button ("already used"); then it goes. */
+export const USED_CONSENT_KEEP_MS = 5 * 60 * 1000;
 /** Push is allowed to a user who sent a 1:1 message within this window (when not a known friend). */
 export const RECENT_DM_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Retry keys deduplicate for 24 hours; keep a 10-minute safety margin for clock skew. */
@@ -42,11 +42,12 @@ const RETRYABLE: ReadonlySet<AttemptOutcome> = new Set(['not_sent', 'rate_limite
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
-export function normalizeReplyBody(raw: string): string {
+/** `withAttachment`: an image or a file goes too, so the text may be empty. */
+export function normalizeReplyBody(raw: string, withAttachment = false): string {
   const text = raw.replace(/\r\n?/g, '\n').normalize('NFC').trim();
-  if (text.length === 0) throw new DomainError('validation', '返信本文を入力してください。', { field: 'body' });
+  if (text.length === 0 && !withAttachment) throw new DomainError('validation', '本文を入力するか、画像かファイルを付けてください。', { field: 'body' });
   if (text.length > LINE_LIMITS.replyMaxLength) {
-    throw new DomainError('validation', `返信本文は ${LINE_LIMITS.replyMaxLength} 文字以内で入力してください。`, { field: 'body' });
+    throw new DomainError('validation', `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。`, { field: 'body' });
   }
   if (CONTROL.test(text)) throw new DomainError('validation', '返信本文に制御文字は使えません。', { field: 'body' });
   return text;
@@ -150,8 +151,8 @@ export function imageOf(state: LineState, user: User, accountId: string, imageId
   return publicImage(usableMedia(state, user, accountId, imageId, nowMs), ctx.imageBaseUrl);
 }
 
-// Several images and files (2026-11-10): a draft, a confirmation and a send record name up to four images and
-// three files. Older records name one image (imageId / image) and are read as a list of that one.
+// Several images and files (2026-11-10): a draft, a confirmation and a send record name them in order. Older records
+// name one image (imageId / image) and are read as a list of that one.
 export const draftImageIds = (d: { imageId?: string | null | undefined; imageIds?: string[] | undefined }): string[] => d.imageIds ?? (d.imageId ? [d.imageId] : []);
 export const draftFileIds = (d: { fileIds?: string[] | undefined }): string[] => d.fileIds ?? [];
 export const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -187,13 +188,13 @@ export function attachedText(body: string, images: readonly OutboxImage[], files
   return { text, until };
 }
 
-/** What the confirmation says about the images and the file links. */
-export function attachmentNotices(images: number, files: number, until: string | null, nowMs: number): string[] {
+/** What the confirmation says about the images and the file links. `body`: the person's own text (without the links). */
+export function attachmentNotices(images: number, files: number, until: string | null, nowMs: number, body: string): string[] {
   if (!until) return [];
   const day = japaneseDay(jstDay(until), jstDay(nowMs));
   const out: string[] = [];
-  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（通数は 1 人 1 通です）。画像は少なくとも${day}まで公開されます。`);
-  if (files > 0) out.push(`本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも${day}まで開けます。`);
+  if (images > 0) out.push(`${body || files > 0 ? '文字のあとに画像を' : '文字は付けず、画像だけを'} ${images} 枚送信します（通数は 1 人 1 通です）。画像は少なくとも${day}まで公開されます。`);
+  if (files > 0) out.push(`${body ? `本文の末尾にファイルのリンク（${files} 個）を付けます。` : `本文は付けず、ファイルのリンク（${files} 個）を送信します。`}リンクを知っている人は誰でも${day}まで開けます。`);
   return out;
 }
 
@@ -237,6 +238,7 @@ export function targetView(conv: LineConversation): LineTargetView {
   };
 }
 
+/** Drops the confirmations past their time (used ones soon after, see USED_CONSENT_KEEP_MS). */
 function pruneConsents(state: LineState, nowMs: number): void {
   state.consents = state.consents.filter((c) => Date.parse(c.expiresAt) > nowMs);
 }
@@ -271,9 +273,9 @@ export function saveDraft(
   const check = evaluateTarget(state, conv, Date.parse(now));
   // A group's member count is read just before the preview, so a draft may be written before it is known.
   if (!check.ok && !check.countPending) throw new DomainError('validation', check.reason);
-  const body = normalizeReplyBody(input.body);
   const imageIds = input.imageIds ?? (input.imageId ? [input.imageId] : []);
   const fileIds = input.fileIds ?? [];
+  const body = normalizeReplyBody(input.body, imageIds.length + fileIds.length > 0);
   imagesOf(state, user, conv.accountId, imageIds, Date.parse(now), ctx);
   filesOf(state, user, conv.accountId, fileIds, Date.parse(now), ctx);
   // The first image is also kept as imageId, so an older app (a rollback) still reads the draft.
@@ -349,11 +351,6 @@ export function previewReply(
 
   pruneConsents(state, nowMs);
   state.consents = state.consents.filter((c) => !(c.draftId === draft.id && c.actorId === user.id && c.consumedByIntentId === null));
-  const held = state.consents.filter((c) => c.actorId === user.id && c.consumedByIntentId === null).length;
-  if (held >= MAX_CONSENTS_PER_ACTOR) {
-    throw new DomainError('conflict', `確認待ちの送信が多すぎます（1 人あたり ${MAX_CONSENTS_PER_ACTOR} 件まで）。確認済みの返信を送信するか、期限切れ（5 分）を待ってからやり直してください。`);
-  }
-  if (state.consents.length >= MAX_CONSENTS) throw new DomainError('conflict', '確認待ちの送信が多すぎます。しばらくしてからやり直してください。');
 
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(nowMs + CONSENT_TTL_MS).toISOString();
@@ -393,7 +390,7 @@ export function previewReply(
           ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面から送信した分も含みます。`
           : 'LINE 側の今月の残り通数は読み取れませんでした。',
       ];
-  notices.push(...attachmentNotices(images.length, files.length, until, nowMs));
+  notices.push(...attachmentNotices(images.length, files.length, until, nowMs, draft.body));
   if (check.unconfirmed) {
     notices.unshift('この相手が友だちかどうかは確認できません。友だちでなければ、「受付済み」になっても相手には届きません。');
   }
@@ -426,6 +423,9 @@ export function previewReply(
 
 // ---- 3/4. confirm: atomic single-consume and immutable intent
 
+/** When a confirmation that was just used goes: soon, and never later than it would have. */
+export const usedUntil = (expiresAt: string, nowMs: number) => new Date(Math.min(Date.parse(expiresAt), nowMs + USED_CONSENT_KEEP_MS)).toISOString();
+
 export interface SendInput {
   consentId: string;
   operationId: string;
@@ -444,7 +444,8 @@ const INVALID_CONSENT = '送信の確認が無効か、有効期限が切れて�
 export function beginSend(state: LineState, user: User, conversationId: string, input: SendInput, now: string, ctx?: SendContext): { intentId: string; attemptNo: number; replay: boolean } {
   const nowMs = Date.parse(now);
   const via = channelOf(ctx);
-  const body = normalizeReplyBody(input.body);
+  // An empty text is refused below unless it is what was confirmed (images alone).
+  const body = normalizeReplyBody(input.body, true);
   const bodyHash = sha256(body);
 
   const prior = state.outbox.find((o) => o.operationId === input.operationId);
@@ -484,7 +485,7 @@ export function beginSend(state: LineState, user: User, conversationId: string, 
   if (targetFingerprint(account, conv) !== consent.targetFingerprint || conv.target.kind !== 'messaging_api') {
     throw new DomainError('conflict', '確認した後に送信先の設定が変わりました。もう一度内容を確認してください。');
   }
-  // Re-checked here: someone else may have sent in the five minutes since the preview.
+  // Re-checked here: someone else may have sent since the preview.
   checkMonthlyLimit(state, account, check.billableRecipients, nowMs);
   const live = account.outbound === 'push';
 
@@ -515,6 +516,7 @@ export function beginSend(state: LineState, user: User, conversationId: string, 
   };
   state.outbox.push(intent);
   consent.consumedByIntentId = intent.id;
+  consent.expiresAt = usedUntil(consent.expiresAt, nowMs);
   state.drafts = state.drafts.filter((d) => d.id !== draft.id);
   if (until) {
     extendMedia(state, imageIds, until);

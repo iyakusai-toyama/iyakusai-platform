@@ -32,26 +32,27 @@ const UNIT_ID = /^du_[0-9a-f]{12}$/;
 const POSITION_ID = /^dp_[0-9a-f]{12}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
-const name = (max: number) =>
+/** How long a name may be is said by the store; this only bounds the text it looks at. */
+const name = () =>
   z
     .string()
-    .max(max * 2)
+    .max(1000)
     .refine((s) => !CONTROL.test(s), { message: '使えない文字が入っています。' });
 const version = z.number().int().min(1);
 const move = z.union([z.literal(-1), z.literal(1)]);
 const unitId = z.string().regex(UNIT_ID);
 const positionId = z.string().regex(POSITION_ID);
 
-const createUnitBody = z.strictObject({ name: name(ASSIGNMENT_LIMITS.unitName), parentId: unitId.nullable(), expectedVersion: version });
-const updateUnitBody = z.strictObject({ name: name(ASSIGNMENT_LIMITS.unitName).optional(), parentId: unitId.nullable().optional(), move: move.optional(), retired: z.boolean().optional(), expectedVersion: version });
-const createPositionBody = z.strictObject({ name: name(ASSIGNMENT_LIMITS.positionName), unitId: unitId.nullable(), expectedVersion: version });
-const updatePositionBody = z.strictObject({ name: name(ASSIGNMENT_LIMITS.positionName).optional(), unitId: unitId.nullable().optional(), move: move.optional(), retired: z.boolean().optional(), expectedVersion: version });
+const createUnitBody = z.strictObject({ name: name(), parentId: unitId.nullable(), expectedVersion: version });
+const updateUnitBody = z.strictObject({ name: name().optional(), parentId: unitId.nullable().optional(), move: move.optional(), retired: z.boolean().optional(), expectedVersion: version });
+const createPositionBody = z.strictObject({ name: name(), unitId: unitId.nullable(), expectedVersion: version });
+const updatePositionBody = z.strictObject({ name: name().optional(), unitId: unitId.nullable().optional(), move: move.optional(), retired: z.boolean().optional(), expectedVersion: version });
 const unitParams = z.strictObject({ unitId });
 const positionParams = z.strictObject({ positionId });
 const personParams = z.strictObject({ userId: z.string().min(1).max(200) });
 const personBody = z.strictObject({
-  unitIds: z.array(unitId).max(ASSIGNMENT_LIMITS.perPerson * 2),
-  positionIds: z.array(positionId).max(ASSIGNMENT_LIMITS.positionsPerPerson * 2),
+  unitIds: z.array(unitId).max(ASSIGNMENT_LIMITS.units),
+  positionIds: z.array(positionId).max(ASSIGNMENT_LIMITS.positions),
   expectedVersion: version,
 });
 const versionBody = z.strictObject({ expectedVersion: version });

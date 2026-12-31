@@ -205,7 +205,8 @@ export function registerSignatureRoutes(app: FastifyInstance, store: SignatureSt
     return s.view(user, deps.organization);
   });
 
-  app.put('/api/signature/presets', async (request): Promise<SignatureView> => {
+  // All of them come in one request, so it is larger than the app's 64 KB.
+  app.put('/api/signature/presets', { bodyLimit: 4 * 1024 * 1024 }, async (request): Promise<SignatureView> => {
     const user = deps.signedIn(request);
     const body = deps.parse(signaturePresetsBody, request.body);
     const s = opened();

@@ -343,8 +343,8 @@ export class BooksStore {
     this.db.prepare('INSERT INTO history(subject,subject_id,at,actor_id,action,detail_json) VALUES(?,?,?,?,?,?)').run(subject, subjectId, now, actor, action, detail ? JSON.stringify(detail) : null);
   }
 
-  history(subject: string, subjectId: string, limit = 60): HistoryRow[] {
-    const rows = this.db.prepare('SELECT * FROM history WHERE subject=? AND subject_id=? ORDER BY id DESC LIMIT ?').all(subject, subjectId, limit) as Record<string, unknown>[];
+  history(subject: string, subjectId: string): HistoryRow[] {
+    const rows = this.db.prepare('SELECT * FROM history WHERE subject=? AND subject_id=? ORDER BY id DESC').all(subject, subjectId) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: Number(r.id),
       subject: String(r.subject),

@@ -24,6 +24,7 @@ import { matchTotp, newTotpSecret, otpauthUri, base32Encode } from './mfa/totp.j
 import { SUPPORTED_ALGORITHMS, verifyAssertion, verifyRegistration, WebAuthnError, type AssertionResponse, type RegistrationResponse } from './mfa/webauthn.js';
 import { backupCodeDigest, normalizeBackupCode, openSecret, sealSecret } from './mfa/secrets.js';
 import { formatStaffNumber, isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId, temporaryStaffDisabled } from './temporary-staff.js';
+import { EMAIL_SEND_GAP_MS, EMAIL_SENDS_PER_HOUR } from './rate-limits.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
 import { DepartmentRoleConflict, DepartmentRoleTable, type DepartmentRoleTableState } from './department-roles.js';
 import type { SharedLoginEmailCheck } from './shared-email.js';
@@ -69,7 +70,11 @@ import { MFA_REMEMBER_DAYS, type MfaFactorKind, type PasskeyCreationOptions, typ
 const UID = /^[1-9]\d{16,19}$/;
 export const STUDENT_ID = /^[0-9A-Z]{5,12}$/;
 const SESSION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const MAX_SESSIONS_PER_ACCOUNT = 10;
+/** Signed-in devices of one account; past it the oldest signs out, so it is more than one person comes to while a sign-in lasts. */
+const MAX_SESSIONS_PER_ACCOUNT = 100;
+/** Login cards of one person, and devices they verified themselves on. */
+const MAX_CARDS_PER_ACCOUNT = 100;
+const MAX_CARD_DEVICES_PER_ACCOUNT = 100;
 const DAY_MS = 86_400_000;
 /** Tries per account in 10 minutes (sign-in and password re-entry). */
 export const ACCOUNT_TRIES_PER_10_MIN = 5;
@@ -81,9 +86,11 @@ export const BULK_CODE_MAX_MS = 8 * DAY_MS;
 /** A code sent by e-mail works for 10 minutes and takes 5 tries. */
 export const EMAIL_CODE_MS = 10 * 60_000;
 export const EMAIL_CODE_TRIES = 5;
-/** An account gets at most one code mail a minute and 5 an hour. */
-export const EMAIL_SEND_GAP_MS = 60_000;
-export const EMAIL_SENDS_PER_HOUR = 5;
+/** A code of the person's own `/register` (the Bot host's registration.py refuses a longer one). */
+export const REGISTER_CODE_MS = 30 * 60_000;
+/** Codes of one account in 10 minutes, and the time between two (a double press of the button). */
+const REGISTER_ISSUES_PER_10_MIN = 10;
+const REGISTER_ISSUE_GAP_MS = 5_000;
 /**
  * The last access of an account is written at most this often (2026-12-05): every request with a session is checked,
  * and the state file is rewritten as a whole, so the record may be up to this much behind.
@@ -100,7 +107,11 @@ const EMAIL_CHALLENGES_MAX = 2000;
 const EMAIL_CHALLENGE_ID = /^ec_[a-f0-9]{32}$/;
 
 export class AccountError extends Error {
-  constructor(readonly code: 'REJECTED' | 'RATE_LIMITED' | 'DEPENDENCY_UNAVAILABLE' | 'STUDENT_ID_TAKEN' | 'STUDENT_ID_REQUIRED') {
+  /** `limit`: which one held it back, when it is not the account's own tries. */
+  constructor(
+    readonly code: 'REJECTED' | 'RATE_LIMITED' | 'DEPENDENCY_UNAVAILABLE' | 'STUDENT_ID_TAKEN' | 'STUDENT_ID_REQUIRED',
+    readonly limit?: 'code_mail',
+  ) {
     super(code);
   }
 }
@@ -918,14 +929,14 @@ export class DiscordAccountService {
         code = String(randomInt(0, 100_000_000)).padStart(8, '0');
       }
       account.issueTimes = trimWindow(account.issueTimes, now);
-      if (account.issueTimes.length >= 3 || account.issueTimes.some((t) => now - t < 30_000)) throw new AccountError('RATE_LIMITED');
+      if (account.issueTimes.length >= REGISTER_ISSUES_PER_10_MIN || account.issueTimes.some((t) => now - t < REGISTER_ISSUE_GAP_MS)) throw new AccountError('RATE_LIMITED');
       account.issueTimes.push(now);
       account.joinEpochMs = m.joinEpochMs!;
       account.status = 'pending';
       account.version += 1;
       account.password = null;
       account.registrationFailures = [];
-      account.pending = { purpose: 'password_setup', deliveryId, codeHash: this.digest('registration-code', uid, String(account.version), deliveryId, code), expiresAt: now + 300_000, attempts: 0, state: 'waiting_ack' };
+      account.pending = { purpose: 'password_setup', deliveryId, codeHash: this.digest('registration-code', uid, String(account.version), deliveryId, code), expiresAt: now + REGISTER_CODE_MS, attempts: 0, state: 'waiting_ack' };
       return account;
     });
     const audience = this.config.registrationAudience;
@@ -937,7 +948,7 @@ export class DiscordAccountService {
       audience,
       recipient: { discordUserId: uid, linkId: m.linkId!, linkVersion: m.joinEpochMs! },
       code,
-      expiresAt: new Date(now + 300_000).toISOString(),
+      expiresAt: new Date(now + REGISTER_CODE_MS).toISOString(),
       context: { serviceLabel: '医薬祭', requestedAt: new Date(now).toISOString(), initialLoginId: a.initialLoginId, registrationUrl: `${audience}/register` },
     };
     try {
@@ -983,7 +994,7 @@ export class DiscordAccountService {
       if (account.status === 'active') return null;
       if (account.status === 'retired' && account.joinEpochMs === m.joinEpochMs) reject();
       account.issueTimes = trimWindow(account.issueTimes, now);
-      if (account.issueTimes.length >= 3 || account.issueTimes.some((t) => now - t < 30_000)) throw new AccountError('RATE_LIMITED');
+      if (account.issueTimes.length >= REGISTER_ISSUES_PER_10_MIN || account.issueTimes.some((t) => now - t < REGISTER_ISSUE_GAP_MS)) throw new AccountError('RATE_LIMITED');
       account.issueTimes.push(now);
       account.joinEpochMs = m.joinEpochMs!;
       account.status = 'pending';
@@ -1214,7 +1225,7 @@ export class DiscordAccountService {
     if (this.o.sharedLoginEmail?.(email!)) throw new OwnEmailError('shared');
     if (state.taken) throw new OwnEmailError('taken');
     const now = this.now();
-    if (!this.takeEmailSend(uid)) throw new AccountError('RATE_LIMITED');
+    if (!this.takeEmailSend(uid)) throw new AccountError('RATE_LIMITED', 'code_mail');
     for (const [id, c] of this.ownEmailChallenges) if (c.expiresAt <= now || c.uid === uid) this.ownEmailChallenges.delete(id);
     if (this.ownEmailChallenges.size >= EMAIL_CHALLENGES_MAX) throw new AccountError('RATE_LIMITED');
     const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
@@ -1638,7 +1649,7 @@ export class DiscordAccountService {
   }
 
   /**
-   * A master opens the committee's bulk issue until `until` (epoch ms), at most AUTH_SETTINGS_LIMITS.bulkHours from now,
+   * A master opens the committee's bulk issue until `until` (epoch ms), at most AUTH_SETTINGS_LIMITS.bulkDays from now,
    * or closes it (null). It applies to the next request of the Bot host.
    */
   setBulkRegistration(actor: string, until: number | null, expectedVersion: number): AuthSettingsState {
@@ -1646,7 +1657,7 @@ export class DiscordAccountService {
     if (until !== null) {
       const now = this.now();
       if (!Number.isSafeInteger(until) || until <= now) throw new AuthSettingsError('invalid', '期限は今より後の日時にしてください。');
-      if (until > now + AUTH_SETTINGS_LIMITS.bulkHours * 3_600_000) throw new AuthSettingsError('invalid', `一括登録を開けておけるのは、今から ${AUTH_SETTINGS_LIMITS.bulkHours} 時間までです。`);
+      if (until > now + AUTH_SETTINGS_LIMITS.bulkDays * DAY_MS) throw new AuthSettingsError('invalid', `一括登録を受け付けられるのは、今から ${AUTH_SETTINGS_LIMITS.bulkDays} 日後までです。`);
     }
     return this.saveAuthSettings({ kind: 'bulk', until }, actor, expectedVersion);
   }
@@ -1968,7 +1979,7 @@ export class DiscordAccountService {
       const state = this.cardState(s);
       const key = this.digest('card-device', secret);
       const count = Object.values(state.devices).filter(d => d.expiresAt > this.now() && d.grants[a.discordUserId] === a.version).length;
-      if (count >= 10 && state.devices[key]?.grants[a.discordUserId] !== a.version) throw new CardAuthError('card_limit');
+      if (count >= MAX_CARD_DEVICES_PER_ACCOUNT && state.devices[key]?.grants[a.discordUserId] !== a.version) throw new CardAuthError('card_limit');
       const d = state.devices[key] ?? { id: randomBytes(16).toString('hex'), label: label.trim(), expiresAt: 0, grants: {} };
       d.label = label.trim();
       d.expiresAt = this.now() + DEVICE_DAYS * DAY_MS;
@@ -2003,7 +2014,7 @@ export class DiscordAccountService {
       const target = Object.values(s.accounts).find(a => a.initialLoginId === account && a.status === 'active');
       if (!target) reject();
       const state = this.cardState(s);
-      if (Object.values(state.cards).filter(c => c.discordUserId === target!.discordUserId && c.revokedAt === null && c.version === target!.version && c.expiresAt > this.now()).length >= 3) throw new CardAuthError('card_limit');
+      if (Object.values(state.cards).filter(c => c.discordUserId === target!.discordUserId && c.revokedAt === null && c.version === target!.version && c.expiresAt > this.now()).length >= MAX_CARDS_PER_ACCOUNT) throw new CardAuthError('card_limit');
       state.cards[id] = { id, tokenHash: this.digest('login-card', secret), discordUserId: target!.discordUserId, version: target!.version, label: label.trim(), createdAt: this.now(), expiresAt: this.now() + 600_000, lastUsedAt: null, activatedAt: null, revokedAt: null };
       this.cardEvent(s, 'card_issued_pending', actor.discordUserId, target!.discordUserId, id);
     });
@@ -2151,7 +2162,7 @@ export class DiscordAccountService {
     if (!a || a.status !== 'active' || !this.emailFactorAvailable(a, via)) throw new MfaError('email_unavailable');
     if (!this.takeEmailSend(uid)) {
       this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'account_limit' });
-      throw new AccountError('RATE_LIMITED');
+      throw new AccountError('RATE_LIMITED', 'code_mail');
     }
     // Before the mail is awaited: the earlier code stops working even when this one then fails to go.
     forget();
@@ -2546,7 +2557,7 @@ export class DiscordAccountService {
     }
     if (!this.emailLoginEnabled || !account.loginEmail) throw new MfaError('email_required');
     const sends = (this.emailSends.get(uid) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
-    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) throw new AccountError('RATE_LIMITED');
+    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) throw new AccountError('RATE_LIMITED', 'code_mail');
     this.emailSends.set(uid, [...sends, now]);
     const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
     try {

@@ -36,7 +36,6 @@ DOC_TYPES = (
     ("request", "依頼文(対外)"), ("notice", "お知らせ(学内・委員向け)"), ("report", "報告書"),
     ("minutes", "議事録たたき台"), ("mail", "メール文面"), ("free", "自由"),
 )
-DEFAULT_MAX_ACTIVE = 3
 DEFAULT_LIMIT = 20
 ONLINE_WINDOW_SEC = 30       # Bot の生存記録がこの秒数より古ければ「応答していません」
 WAIT_POLL_SEC = 0.25
@@ -289,16 +288,11 @@ class AssistantGateway:
 
     def _require_feature(self, caps: dict, kind: str) -> None:
         # Bot が無効と言っている機能の依頼は受け付けない。受け付けると Bot が取らない
-        # ジョブが queued のまま残り、利用者の同時受付枠(3 件)を塞いでしまう。
+        # ジョブが queued のまま残り、利用者は終わらない依頼を待ち続ける。
         # 400 にする(MODEL_UNAVAILABLE と同じく「いまの設定では受け付けない」依頼の形)。
         # 503 にすると Pi の接続失敗と見分けがつかず、アプリが「Bot に届かない」と出してしまう。
         if not self._features(caps)[kind]:
             raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
-
-    @staticmethod
-    def _max_active(caps: dict) -> int:
-        value = caps.get("maxActivePerUser")
-        return value if type(value) is int and 1 <= value <= 100 else DEFAULT_MAX_ACTIVE
 
     @staticmethod
     def _named(value) -> dict | None:
@@ -390,13 +384,13 @@ class AssistantGateway:
             raise AssistantError(503, "LOAD_FAILED", "リマインドの情報を読めませんでした。") from None
         return taken_at, rows
 
-    def _reminder_out(self, row: dict, actor: int, is_admin: bool) -> dict:
-        rem = {"creator_id": row["creatorId"], "target_id": row["targetId"]}
+    @staticmethod
+    def _reminder_out(row: dict) -> dict:
         return {
             "id": row["id"], "text": row["text"], "due": row["due"], "repeat": row["repeat"],
             "creator": row["creator"], "target": row["target"], "channel": row["channel"],
-            "canComplete": self.logic.may_complete(actor, is_admin, rem),
-            "canDelete": self.logic.may_delete(actor, is_admin, rem),
+            # 完了・削除は委員なら誰でもできる。項目は 1 つ前のアプリが読むので残す
+            "canComplete": True, "canDelete": True,
         }
 
     def _ledger(self):
@@ -529,17 +523,17 @@ class AssistantGateway:
                 return None
             return {"key": f"{role}:{item['kind']}:{ref}", "kind": item["kind"], "id": ref,
                     "name": _text(item.get("name")), "facts": _text(item.get("facts")) or None,
-                    "basis": [b for b in item.get("basis") or [] if isinstance(b, str)][:8],
-                    **({"details": [d[:160] for d in item["details"] if isinstance(d, str)][:8]}
+                    "basis": [b for b in item.get("basis") or [] if isinstance(b, str)],
+                    **({"details": [d for d in item["details"] if isinstance(d, str)]}
                        if isinstance(item.get("details"), list) else {})}
 
         out = {"responsible": one("R", stored.get("R")) if stored.get("R") else None}
         for role, field in ((("H", "helpers"),) if helpers else ()) + \
                 (("A", "accountable"), ("C", "consulted"), ("I", "informed")):
             items = stored.get(role) if isinstance(stored.get(role), list) else []
-            out[field] = [x for x in (one(role, item) for item in items[:10]) if x is not None]
+            out[field] = [x for x in (one(role, item) for item in items) if x is not None]
         alt = stored.get("alt") if picks and isinstance(stored.get("alt"), dict) else {}
-        others = {field: [x for x in (one(role, item) for item in (alt.get(role) or [])[:5]) if x is not None]
+        others = {field: [x for x in (one(role, item) for item in alt.get(role) or []) if x is not None]
                   for role, field in (("R", "responsible"), *((("H", "helpers"),) if helpers else ()),
                                       ("A", "accountable"), ("C", "consulted"), ("I", "informed"))
                   if isinstance(alt.get(role) or [], list)}
@@ -547,8 +541,8 @@ class AssistantGateway:
             out["alternatives"] = {field: others.get(field, []) for field in
                                    ("responsible", *(("helpers",) if helpers else ()),
                                     "accountable", "consulted", "informed")}
-        missed = [{"role": m["role"], "name": _text(m.get("name"))[:40], "why": "many" if m.get("why") == "many" else "none"}
-                  for m in (stored.get("missed") if helpers and isinstance(stored.get("missed"), list) else [])[:5]
+        missed = [{"role": m["role"], "name": _text(m.get("name")), "why": "many" if m.get("why") == "many" else "none"}
+                  for m in (stored.get("missed") if helpers and isinstance(stored.get("missed"), list) else [])
                   if isinstance(m, dict) and m.get("role") in ("R", "H", "A", "C", "I")]
         if missed:
             out["missed"] = missed
@@ -585,13 +579,9 @@ class AssistantGateway:
             return entry
         return dict(entry, url=f"{PUBLIC_FILES}/{job_id}/{urllib.parse.quote(entry['name'], safe='')}")
 
-    def _enqueue(self, context, client_op: str, kind: str, op, validated: dict, *, max_active=None):
+    def _enqueue(self, context, client_op: str, kind: str, op, validated: dict):
         name = context.name(self._actor_int(context))
-        try:
-            job, replayed = self.store.enqueue(context.actor_id, name, client_op, kind, op, validated,
-                                               max_active=max_active)
-        except self.jobs.TooManyJobs as error:
-            raise AssistantError(429, "TOO_MANY_JOBS", str(error)) from None
+        job, replayed = self.store.enqueue(context.actor_id, name, client_op, kind, op, validated)
         # 同じ依頼番号で中身が違う送信に、前の依頼の結果を黙って返さない(task API の IDEMPOTENCY_CONFLICT と同じ)。
         if replayed and (job.kind, job.op, job.input) != (kind, op, validated):
             raise AssistantError(409, "CONFLICT", "同じ依頼番号で別の内容が送られました。")
@@ -807,7 +797,7 @@ class AssistantGateway:
         caps = self._capabilities()
         self._require_feature(caps, kind)
         validated = self._validate_file_job(kind, raw_input, caps)
-        job = self._enqueue(context, client_op, kind, None, validated, max_active=self._max_active(caps))
+        job = self._enqueue(context, client_op, kind, None, validated)
         return 202, {"job": self._job_json(job)}
 
     def _route_get_job(self, context, raw, payload, job_id: str):
@@ -929,10 +919,9 @@ class AssistantGateway:
             return 200, {"reminders": [], "snapshotAt": None}  # 写しが無いのは未取得であって、0 件ではない
         taken_at, rows = loaded
         actor = self._actor_int(context)
-        is_admin = self._manages_guild(context)
         picked = [row for row in rows if scope == "all" or actor in (row["creatorId"], row["targetId"])]
         picked.sort(key=lambda row: row["dueAt"])
-        return 200, {"reminders": [self._reminder_out(row, actor, is_admin) for row in picked],
+        return 200, {"reminders": [self._reminder_out(row) for row in picked],
                      "snapshotAt": taken_at}
 
     def _route_create_reminder(self, context, raw, payload):
@@ -980,6 +969,8 @@ class AssistantGateway:
             raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
         with self._input_guard():
             validated = self.logic.notice_input({key: body[key] for key in ("targetIds", "text") if key in body})
+        if len(validated["targetIds"]) > 5:
+            context.load_member_list(self.guild_id)   # 1 人ずつ Discord に聞かず、名簿を 1 回読んで確かめる
         # サーバーを抜けた人が 1 人混じっても、残りの人への知らせは止めない(全員だめなら 400)。
         validated["targetIds"] = [target for target in validated["targetIds"]
                                   if context.committee_role(target) is not None]

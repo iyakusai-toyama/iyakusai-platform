@@ -8,15 +8,15 @@
 import { ACCOUNT_ID, BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine } from './books.js';
 
 export const LEDGER_LIMITS = {
-  /** The reason of a change (訂正の理由, 細則草案 第10条). */
-  reason: 200,
+  /** The reason of a change (訂正の理由). */
+  reason: 2000,
   sourceRef: 80,
   ownerRef: 80,
-  /** Items paid or received together in one action. */
-  settleMax: 50,
+  /** Items paid or received together in one action: as many as fit in a request's body (64 KB). */
+  settleMax: 1000,
   lineId: 80,
   lineKey: 400,
-  note: 200,
+  note: 2000,
   /** Days of one daily balance list. */
   dailyDays: 732,
 } as const;
@@ -284,10 +284,15 @@ export function validateItemInput(input: unknown): ItemInput {
   };
 }
 
-/** The reason of a change: required (細則草案 第10条: 訂正の内容・理由・訂正者・訂正日 を残す). */
+/** The reason of a change, when one was written: what it was before, who and when are kept without it. */
+export function optionalReason(value: unknown): string {
+  return oneLine(value, LEDGER_LIMITS.reason, '理由', 'reason');
+}
+
+/** The reason of a withdrawal (取り消し): required, as nothing else of the record says why it no longer counts. */
 export function validateReason(value: unknown): string {
-  const reason = oneLine(value, LEDGER_LIMITS.reason, '理由', 'reason');
-  if (!reason) return fail('reason', '変更する・取り消す理由を書いてください。');
+  const reason = optionalReason(value);
+  if (!reason) return fail('reason', '取り消す理由を書いてください。');
   return reason;
 }
 

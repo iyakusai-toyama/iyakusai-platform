@@ -5,8 +5,19 @@
 
 import { cleanText } from './assistant.js';
 
-/** Per-field limits. With the labels, the largest request stays within the /doc content limit (2000). */
-export const MAIL_LIMITS = { toMax: 100, senderMax: 60, purposeMax: 900, receivedMax: 800 } as const;
+/** Per-field limits. With the labels, the largest request stays within the /doc content limit. */
+export const MAIL_LIMITS = { toMax: 500, senderMax: 300, purposeMax: 10_000, receivedMax: 30_000 } as const;
+
+/** The names in one line; when they are longer than `max`, whole names only and how many are left out. */
+export function namesWithin(names: string[], max: number): string {
+  const all = names.join('、');
+  if (all.length <= max) return all;
+  for (let n = names.length - 1; n > 0; n -= 1) {
+    const some = `${names.slice(0, n).join('、')} ほか ${names.length - n} 名`;
+    if (some.length <= max) return some;
+  }
+  return '';
+}
 
 export const MAIL_RELATIONS = { first: '初めて連絡する', ongoing: '以前からやりとりがある' } as const;
 export type MailRelation = keyof typeof MAIL_RELATIONS;

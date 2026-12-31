@@ -215,14 +215,20 @@ function Draft({ candidate: c, canReturn, onChanged }: { candidate: BoardCandida
   const actions = useRef<HTMLDivElement>(null);
   const returnButton = useRef<HTMLButtonElement>(null);
   const pending = isBoardReturnPending(c.returned);
+  /** Where the keyboard goes on once the answer is on the screen (the button pressed is gone by then). */
+  const focusNext = useRef<(() => HTMLElement | null | undefined) | null>(null);
+  useEffect(() => {
+    if (busy || !focusNext.current) return;
+    focusNext.current()?.focus({ preventScroll: true });
+    focusNext.current = null;
+  }, [busy]);
 
   async function decide(action: 'dismiss' | 'reopen') {
     setBusy(true);
     setError(null);
     try {
       onChanged((await bulletinApi.decideCandidate(c.id, action)).candidate);
-      // The button pressed is gone: the keyboard goes on from the one in its place.
-      requestAnimationFrame(() => actions.current?.querySelector<HTMLElement>('button, a')?.focus({ preventScroll: true }));
+      focusNext.current = () => actions.current?.querySelector<HTMLElement>('button, a');
     } catch (err) {
       setError(toFailure(err).message);
     } finally {
@@ -240,7 +246,7 @@ function Draft({ candidate: c, canReturn, onChanged }: { candidate: BoardCandida
     try {
       onChanged((await bulletinApi.returnCandidate(c.id, text)).candidate);
       setComment(null);
-      requestAnimationFrame(() => document.getElementById(`${id}-returned`)?.focus({ preventScroll: true }));
+      focusNext.current = () => document.getElementById(`${id}-returned`);
     } catch (err) {
       setError(toFailure(err).message);
     } finally {

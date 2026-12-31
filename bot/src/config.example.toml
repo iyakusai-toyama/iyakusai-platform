@@ -143,7 +143,6 @@ share_channel_id = 1000000000000000001           # #bottest。アプリ発の as
 reminder_channel_ids = [1000000000000000001, 1000000000000000002]   # アプリのリマインドの通知先の候補(先頭が既定・合成ID)
 poll_sec = 2
 image_enabled = false                            # 画像の作成(既定は無効)。true にすると起動で止める
-max_active_per_user = 3                          # 受付中＋実行中の ask/doc/image の上限(1 人あたり)
 # post_to_discord = false                        # (2026-11-21)アプリ発の ask/doc/image を share_channel_id に投稿しない。
 #                                                #  結果はアプリの「最近の依頼」と history_dir に残る。既定 true。
 #                                                #  share_channel_id は依頼者の権限の判定に使うので、false でも書いておく

@@ -1,7 +1,7 @@
 // 設定 › 期限と見張り (2026-12-11, ../../docs/watch.md): things that break silently on a date or without a sign —
 // the Bot's AI (Claude), the TLS certificates of the Bot host's internal routes, the committee mail's intake, the app's
-// backups, the bank connection, the official LINE's intake, and deadlines outside the app (domains, contracts) that a
-// master administrator enters. Each check says one of four levels. Nothing is ever shown as 正常 that was not seen:
+// backups, the bank connection, the official LINE's intake, and deadlines outside the app (domains, contracts) that the
+// access administrators enter. Each check says one of four levels. Nothing is ever shown as 正常 that was not seen:
 // a check that cannot tell says 分からない. No host name, address, certificate subject, token or path is sent.
 
 import type { FeatureConfigView } from './feature-config.js';
@@ -21,7 +21,8 @@ export const DEADLINE_ALERT_DAYS = 7;
 /** The notices of a deadline: 30 days before, 7 days before, and from the day itself (then once a day while it lasts). */
 export type DeadlineStage = '30' | '7' | '0';
 
-export const EXTERNAL_DEADLINE_LIMITS = { items: 50, name: 60, note: 200, history: 50 } as const;
+/** The name goes into the notices on Discord too, so it stays a line. */
+export const EXTERNAL_DEADLINE_LIMITS = { name: 200, note: 2_000, history: 1000 } as const;
 
 /** A deadline outside the app, entered on the screen (a domain, the VPS contract). */
 export interface ExternalDeadline {
@@ -69,8 +70,6 @@ export interface WatchResponse {
     updatedByName: string | null;
     /** The saved file could not be read: why (the list is empty until saved again). */
     unreadable: string | null;
-    /** A master administrator: may add, edit and delete. */
-    canEdit: boolean;
   };
   /**
    * The optional features (2026-12-11, ./feature-config.ts): on, not set up, or stopped and why, as the server's start

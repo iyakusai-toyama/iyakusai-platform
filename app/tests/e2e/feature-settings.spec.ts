@@ -35,11 +35,11 @@ async function serve(page: Page, options: { absent?: boolean; noMail?: boolean; 
     canEdit: true,
     unreadable: null,
     line: {
-      monthlyLimit: { source: limit === null ? 'file' : 'saved', value: limit ?? 200, file: 200, saved: limit, max: 200, problem: null, ...stamp(limit !== null) },
+      monthlyLimit: { source: limit === null ? 'file' : 'saved', value: limit ?? 200, file: 200, saved: limit, problem: null, ...stamp(limit !== null) },
       groups: { source: stopped ? 'saved' : 'file', allowed: !stopped, file: true, problem: null, ...stamp(stopped) },
     },
     minutes: { retention: { source: days === null ? 'file' : 'saved', value: days ?? 14, file: 14, saved: days, min: 1, max: 14, problem: null, ...stamp(days !== null) } },
-    restrictedSenders: { file: ['bank.example.jp'], added: [...added], own: ['committee.example'], max: 50, problem: null, ...stamp(added.length > 0) },
+    restrictedSenders: { file: ['bank.example.jp'], added: [...added], own: ['committee.example'], problem: null, ...stamp(added.length > 0) },
     availability: { serviceAccount: 'iyakusai-test@synthetic-project.iam.gserviceaccount.com' },
     history: [],
   });
@@ -70,6 +70,7 @@ async function serve(page: Page, options: { absent?: boolean; noMail?: boolean; 
       else if (path.endsWith('/line-groups')) stopped = body.stopped === true;
       else if (path.endsWith('/minutes-retention')) days = body.value as number | null;
       else if (path.endsWith('/restricted-senders')) added.push(String(body.domain));
+      else if (path.endsWith('/restricted-senders/remove')) added.splice(added.indexOf(String(body.domain)), 1);
       version += 1;
       return route.fulfill({ json: view() });
     }
@@ -78,7 +79,7 @@ async function serve(page: Page, options: { absent?: boolean; noMail?: boolean; 
   return sent;
 }
 
-test('the official LINE: the monthly limit is only lowered, and groups are stopped and started again', async ({ page }) => {
+test('the official LINE: the monthly limit goes down and up, saying what may cost, and groups are stopped and started again', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const sent = await serve(page);
   await page.goto('/#/settings/featureconfig');
@@ -88,10 +89,16 @@ test('the official LINE: the monthly limit is only lowered, and groups are stopp
   await expect(limit).toContainText('設定ファイルの値（まだ変更していません）');
   await expect(limit.getByRole('button', { name: '保存' })).toBeDisabled();
   const field = limit.getByLabel('上限（通）');
-  await field.fill('250');
-  await expect(limit).toContainText('1〜200 通');
+  await field.fill('0');
+  await expect(limit).toContainText('1〜100,000 通');
   await expect(limit.getByRole('button', { name: '保存' })).toBeDisabled();
+  // Above the file's: it can be saved, and the screen says that it may cost.
+  await expect(page.getByTestId('feature-line-limit-cost')).toHaveCount(0);
+  await field.fill('250');
+  await expect(page.getByTestId('feature-line-limit-cost')).toContainText('料金がかかることがあります');
+  await expect(limit.getByRole('button', { name: '保存' })).toBeEnabled();
   await field.fill('150');
+  await expect(page.getByTestId('feature-line-limit-cost')).toHaveCount(0);
   await limit.getByRole('button', { name: '保存' }).click();
   await expect(page.getByTestId('feature-line-limit-state')).toHaveText('今の上限：150 通／月');
   expect(sent.at(-1)).toEqual({ method: 'PUT', path: '/api/feature-settings/line-monthly-limit', body: { value: 150, expectedVersion: 0 } });
@@ -103,7 +110,7 @@ test('the official LINE: the monthly limit is only lowered, and groups are stopp
   await groups.getByRole('button', { name: 'グループへの送信を停止' }).click();
   await expect(page.getByTestId('feature-line-groups-state')).toContainText('停止しています');
   expect(sent.at(-1)!.body).toEqual({ stopped: true, expectedVersion: 2 });
-  await groups.getByRole('button', { name: '停止を解除' }).click();
+  await groups.getByRole('button', { name: 'グループへの送信を許可' }).click();
   await expect(page.getByTestId('feature-line-groups-state')).toContainText('送信できます');
 });
 
@@ -127,7 +134,7 @@ test('fewer days for the recordings say how many go first, and nothing is sent o
   expect(sent).toEqual([{ method: 'PUT', path: '/api/feature-settings/minutes-retention', body: { value: 7, expectedVersion: 0 } }]);
 });
 
-test('a sender is added on a phone after saying how much mail it hides; one the server refuses says why', async ({ page }) => {
+test('a sender is added and removed on a phone after saying how much mail it hides or shows; one the server refuses says why', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   const sent = await serve(page);
   await page.goto('/#/settings/featureconfig');
@@ -146,9 +153,15 @@ test('a sender is added on a phone after saying how much mail it hides; one the 
   await confirm.getByRole('button', { name: '追加する' }).click();
   await expect(part.locator('li[data-domain="pay.example.net"]')).toContainText('この画面で追加');
   expect(sent).toEqual([{ method: 'POST', path: '/api/feature-settings/restricted-senders', body: { domain: 'pay.example.net', expectedVersion: 0 } }]);
-  // Nothing on the screen removes a sender.
-  await expect(part.getByRole('button', { name: /削除/ })).toHaveCount(0);
+  // The one added here can be removed (not the file's), after saying who sees its mail then.
+  await expect(part.getByRole('button', { name: /削除/ })).toHaveCount(1);
+  await part.getByRole('button', { name: 'pay.example.net を削除' }).click();
+  await expect(confirm).toContainText('委員全員');
+  await expect(confirm).toContainText('2 通');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await confirm.getByRole('button', { name: '削除する' }).click();
+  await expect(part.locator('li[data-domain="pay.example.net"]')).toHaveCount(0);
+  expect(sent.at(-1)).toEqual({ method: 'POST', path: '/api/feature-settings/restricted-senders/remove', body: { domain: 'pay.example.net', expectedVersion: 1 } });
 });
 
 test('the calendar check answers in words', async ({ page }) => {
@@ -192,7 +205,7 @@ test('期限と見張り says when the values saved on the screen cannot be read
         json: {
           checkedAt: '2026-12-11T03:00:00.000Z',
           items: [],
-          deadlines: { available: true, version: 0, items: [], updatedAt: null, updatedByName: null, unreadable: null, canEdit: false },
+          deadlines: { available: true, version: 0, items: [], updatedAt: null, updatedByName: null, unreadable: null },
           features: { readAt: '2026-12-11T02:00:00.000Z', items: [], screen: { file: 'feature-settings.json', unreadable: 'JSON として読めません。', problems: [] } },
           notices: { botSeenAt: null, posting: null, pending: [], lastSent: null },
         },

@@ -1,8 +1,9 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { DAYOF_LIMITS, DAYOF_PRIORITIES, DAYOF_PRIORITY_LABELS, dayofEditDrift, type DayOfPostInput, type DayOfPostView, type DayOfPriority } from '../../../shared/dayof';
+import { DAYOF_PRIORITIES, DAYOF_PRIORITY_LABELS, dayofEditDrift, dayofLengthProblem, type DayOfPostInput, type DayOfPostView, type DayOfPriority } from '../../../shared/dayof';
 import { toFailure } from '../../api';
 import { newOperationId } from '../tasks/common';
 import { dayofApi } from './dayofApi';
+import { FoldedText } from './FoldedText';
 
 /**
  * Writing a notice (or correcting one). Few fields on purpose: the text and the level are what matter on the day; the
@@ -47,7 +48,7 @@ export function PostForm({
   const sent = useRef<{ key: string; token: string } | null>(null);
 
   const options = [...departments, ...picked.filter((d) => !departments.includes(d))];
-  const length = [...body.trim()].length;
+  const tooLong = dayofLengthProblem('body', body.trim());
   const drift = editing ? dayofEditDrift(baseVersion, latest ?? null) : ({ kind: 'none' } as const);
 
   function takeLatest(post: DayOfPostView) {
@@ -69,8 +70,9 @@ export function PostForm({
       setError('連絡の本文を入力してください。');
       return;
     }
-    if (length > DAYOF_LIMITS.body) {
-      setError(`本文は ${DAYOF_LIMITS.body} 字までにしてください。`);
+    const problem = tooLong ?? dayofLengthProblem('place', input.place);
+    if (problem) {
+      setError(problem);
       return;
     }
     setBusy(true);
@@ -111,7 +113,7 @@ export function PostForm({
             いまの内容（{DAYOF_PRIORITY_LABELS[drift.latest.priority]}
             {drift.latest.place && `・${drift.latest.place}`}）：
           </p>
-          <p className="dayof-drift-body">{drift.latest.body}</p>
+          <FoldedText className="dayof-drift-body" text={drift.latest.body} />
           <div className="dayof-form-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => takeLatest(drift.latest)}>
               いまの内容に入れ替える
@@ -133,10 +135,12 @@ export function PostForm({
         </div>
       )}
       <label htmlFor={`${id}-body`}>連絡の本文</label>
-      <textarea id={`${id}-body`} value={body} rows={3} maxLength={DAYOF_LIMITS.body * 2} onChange={(e) => setBody(e.target.value)} aria-describedby={`${id}-count`} required />
-      <span id={`${id}-count`} className={`hint ${length > DAYOF_LIMITS.body ? 'dayof-over' : ''}`}>
-        {length}／{DAYOF_LIMITS.body} 字
-      </span>
+      <textarea id={`${id}-body`} value={body} rows={3} onChange={(e) => setBody(e.target.value)} aria-describedby={tooLong ? `${id}-over` : undefined} required />
+      {tooLong && (
+        <span id={`${id}-over`} className="hint dayof-over">
+          {tooLong}
+        </span>
+      )}
       <fieldset className="dayof-priority">
         <legend>重要度</legend>
         {DAYOF_PRIORITIES.slice()
@@ -150,13 +154,13 @@ export function PostForm({
       </fieldset>
       {priority === 'urgent' && <p className="hint">至急は連絡板のいちばん上に固定され、開いている人の画面で目立って知らされます。</p>}
       <label htmlFor={`${id}-place`}>対象の場所（任意）</label>
-      <input id={`${id}-place`} type="text" value={place} maxLength={DAYOF_LIMITS.place} onChange={(e) => setPlace(e.target.value)} />
+      <input id={`${id}-place`} type="text" value={place} onChange={(e) => setPlace(e.target.value)} />
       {options.length > 0 && (
         <fieldset className="dayof-departments">
           <legend>対象の部局（任意）</legend>
           {options.map((d) => (
             <label key={d} className="status-option">
-              <input type="checkbox" checked={picked.includes(d)} onChange={() => toggle(d)} disabled={!picked.includes(d) && picked.length >= DAYOF_LIMITS.departments} />
+              <input type="checkbox" checked={picked.includes(d)} onChange={() => toggle(d)} />
               {d}
             </label>
           ))}

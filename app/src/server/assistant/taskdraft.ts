@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ASSIGNMENT_LIMITS, type AssignmentPosition, type AssignmentUnit } from '../../shared/assignments.js';
+import type { AssignmentPosition, AssignmentUnit } from '../../shared/assignments.js';
 import { departmentsOfLabel } from '../../shared/mailbox.js';
 import { TASK_DRAFT_LIMITS, type TaskDraft } from '../../shared/assistant.js';
 import { departmentKey, hasRaciPerson, isAssignedTo, RACI_ROLES, TASK_LIMITS, type RaciRole, type TaskContextResponse, type TaskMember, type TaskView } from '../../shared/tasks.js';
@@ -32,6 +32,8 @@ export interface OpenTaskEntry {
 
 const isOpen = (t: TaskView) => t.status !== 'done';
 const cap = (n: number) => Math.min(n, 9999);
+/** The longest name the Bot host takes, for a person and for a post (contract §9-2). */
+const NAME_MAX = 100;
 
 /** Department label (the workspace name, "企画課") to key ("kikaku"), from the Task service's own departments. */
 export function departmentKeysByLabel(memberships: TaskContextResponse['memberships']): Map<string, string> {
@@ -63,17 +65,17 @@ export function buildRoster(input: {
     const keys = departmentsOfLabel(person.roleLabel)
       .map((label) => input.labels.get(label))
       .filter((k): k is string => k !== undefined);
-    departmentsOf.set(taskUser, [...new Set(keys)].slice(0, 10));
+    departmentsOf.set(taskUser, [...new Set(keys)]);
   }
   return input.members
     .filter((m) => m.active && m.role !== 'viewer')
     .map((m) => {
       const held = input.tasks.filter((t) => isAssignedTo(t, m.userId));
       const open = held.filter(isOpen);
-      const history = [...new Set(held.flatMap((t) => t.tags ?? []))].slice(0, 10);
+      const history = [...new Set(held.flatMap((t) => t.tags ?? []))];
       return {
         id: m.userId,
-        name: m.displayName.slice(0, 40) || '（名前なし）',
+        name: m.displayName.slice(0, NAME_MAX) || '（名前なし）',
         departments: departmentsOf.get(m.userId) ?? [],
         lead: cap(open.filter((t) => t.assigneeId === m.userId).length),
         helper: cap(open.filter((t) => t.assigneeId !== m.userId).length),
@@ -99,7 +101,7 @@ export function withRaciHistory(roster: RosterEntry[], tasks: TaskView[]): Scree
   return roster.map((person) => ({
     ...person,
     raciHistory: Object.fromEntries(
-      RACI_ROLES.map((role) => [role, [...new Set(tasks.filter((t) => hasRaciPerson(t, role, person.id)).flatMap((t) => t.tags ?? []))].slice(0, 10)]),
+      RACI_ROLES.map((role) => [role, [...new Set(tasks.filter((t) => hasRaciPerson(t, role, person.id)).flatMap((t) => t.tags ?? []))]]),
     ) as Record<RaciRole, string[]>,
   }));
 }
@@ -123,13 +125,13 @@ export function postsByTaskUser(input: {
     if (p.retired) continue;
     const key = p.unitId === null ? null : inUse.has(p.unitId) ? input.unitKeys.get(p.unitId) : undefined;
     if (key === undefined || (key !== null && !input.known.has(key))) continue;
-    posts.set(p.id, { name: p.name.slice(0, 30), department: key });
+    posts.set(p.id, { name: p.name.slice(0, NAME_MAX), department: key });
   }
   const out = new Map<string, RosterPost[]>();
   for (const [principalId, person] of input.people) {
     const taskUser = input.taskUserFor(principalId);
     const held = person.positionIds.map((id) => posts.get(id)).filter((p): p is RosterPost => p !== undefined);
-    if (taskUser && held.length > 0) out.set(taskUser, held.slice(0, ASSIGNMENT_LIMITS.positionsPerPerson));
+    if (taskUser && held.length > 0) out.set(taskUser, held);
   }
   return out;
 }
@@ -143,7 +145,7 @@ export function openTasksFor(tasks: TaskView[], hint: string[], roster: Set<stri
     .slice(0, TASK_DRAFT_LIMITS.openTasksMax)
     .map((t) => ({
       title: t.title.slice(0, TASK_LIMITS.titleMax),
-      tags: (t.tags ?? []).slice(0, TASK_LIMITS.tagsMax),
+      tags: t.tags ?? [],
       // Someone outside the roster is sent as "assigned" without a name the Bot could propose.
       assigneeId: t.assigneeId !== null && roster.has(t.assigneeId) ? t.assigneeId : null,
       deadline: t.deadline,
@@ -154,34 +156,35 @@ export function openTasksFor(tasks: TaskView[], hint: string[], roster: Set<stri
 
 const id = z.string().regex(/^[a-z0-9-]{1,64}$/);
 const key = z.string().regex(/^[a-z]{2,16}$/);
+// One field of an unexpected shape drops the whole draft, so the lengths here are well above what the Bot writes.
 const line = (max: number) => z.string().max(max);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
-const person = z.object({ id, name: line(80), facts: line(200) });
+const person = z.object({ id, name: line(200), facts: line(1000) });
 const item = z.object({
   title: line(TASK_LIMITS.titleMax).min(1),
-  tags: z.array(key).min(1).max(TASK_LIMITS.tagsMax),
+  tags: z.array(key).min(1),
   deadline: date,
   purpose: line(TASK_LIMITS.textMax),
   deliverable: line(TASK_LIMITS.textMax),
   completionCriteria: line(TASK_LIMITS.textMax),
   openQuestions: line(TASK_LIMITS.textMax),
   assigneeId: id.nullable(),
-  assigneeName: line(80).nullable(),
+  assigneeName: line(200).nullable(),
   assigneeBy: z.enum(['ai', 'rule']).nullable(),
-  assigneeFacts: line(200),
-  reason: line(400),
-  helperIds: z.array(id).max(TASK_LIMITS.helpersMax),
-  helperNames: z.array(line(80)).max(TASK_LIMITS.helpersMax),
-  alternatives: z.array(person).max(5),
+  assigneeFacts: line(1000),
+  reason: line(TASK_LIMITS.textMax),
+  helperIds: z.array(id),
+  helperNames: z.array(line(200)),
+  alternatives: z.array(person),
 });
 const draftSchema = z.object({
   parent: item.nullable(),
-  items: z.array(item).min(1).max(TASK_DRAFT_LIMITS.itemsMax),
-  notes: line(1200),
-  questions: z.array(line(400)).max(10),
+  items: z.array(item).min(1),
+  notes: line(TASK_LIMITS.textMax),
+  questions: z.array(line(TASK_LIMITS.textMax)),
   parentTask: z.object({ id, title: line(TASK_LIMITS.titleMax) }).nullable(),
-  sources: z.array(z.object({ label: line(300), excerpt: line(400) })).max(10),
-  model: line(80).optional(),
+  sources: z.array(z.object({ label: line(1000), excerpt: line(4000) })),
+  model: line(200).optional(),
 });
 
 /** The Bot's draft, checked and stripped to the known fields; null when it does not have the expected shape. */

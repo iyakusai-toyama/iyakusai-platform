@@ -7,6 +7,7 @@ import {
   DAYOF_STAFF_AUTHOR,
   DAYOF_TOKEN,
   DAYOF_VENUE_NAME,
+  dayofLengthProblem,
   dayOfPeriodDay,
   jstDayStartIso,
   periodProblem,
@@ -63,14 +64,15 @@ const CONTROL_LINE = /[\u0000-\u001f\u007f]/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_TEXT = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/;
 
-const oneLine = (max: number) => z.string().max(max).refine((s) => !CONTROL_LINE.test(s), { message: '1行で、使えない文字を入れないでください。' });
+const line = z.string().refine((s) => !CONTROL_LINE.test(s), { message: '1行で、使えない文字を入れないでください。' });
+const oneLine = (max: number) => line.max(max);
 const postParams = z.strictObject({ postId: z.string().regex(/^dp_[0-9a-f]{16}$/) });
 const statusParams = z.strictObject({ postId: z.string().regex(/^dp_[0-9a-f]{16}$/), change: z.enum(['resolve', 'reopen', 'withdraw', 'restore']) });
 const postShape = {
-  body: z.string().max(DAYOF_LIMITS.body * 2).refine((s) => !CONTROL_TEXT.test(s), { message: '使えない文字が入っています。' }),
+  body: z.string().refine((s) => !CONTROL_TEXT.test(s), { message: '使えない文字が入っています。' }),
   priority: z.enum(DAYOF_PRIORITIES),
-  place: oneLine(DAYOF_LIMITS.place),
-  departments: z.array(oneLine(DAYOF_LIMITS.department)).max(DAYOF_LIMITS.departments),
+  place: line,
+  departments: z.array(oneLine(DAYOF_LIMITS.department)),
   staffVisible: z.boolean(),
 };
 const createPostBody = z.strictObject({ ...postShape, clientToken: z.string().regex(DAYOF_TOKEN) });
@@ -78,14 +80,14 @@ const updatePostBody = z.strictObject({ ...postShape, expectedVersion: z.number(
 const versionBody = z.strictObject({ expectedVersion: z.number().int().min(1) });
 const decisionBody = z.strictObject({
   title: oneLine(DECISION_LIMITS.title),
-  place: oneLine(DAYOF_LIMITS.decisionPlace),
-  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1).max(DECISION_LIMITS.departments),
+  place: line,
+  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1),
   clientToken: z.string().regex(DAYOF_TOKEN),
 });
 const settingsBody = z.strictObject({
   startDate: z.string().max(10).nullable(),
   endDate: z.string().max(10).nullable(),
-  rules: z.string().max(DAYOF_LIMITS.rules * 2),
+  rules: z.string(),
   expectedVersion: z.number().int().min(1),
 });
 const posterBody = z.union([
@@ -97,21 +99,27 @@ const invalid = (message: string, field: string): never => {
   throw new DomainError('validation', message, { field });
 };
 
-/** A notice as sent, trimmed and checked for what zod cannot state (lengths after trimming, lines, duplicates). */
+function checkLength(what: 'body' | 'place' | 'rules', text: string): void {
+  const problem = dayofLengthProblem(what, text);
+  if (problem) invalid(problem, what);
+}
+
+/** A notice as sent, trimmed and checked for what zod cannot state (lengths after trimming, duplicates). */
 export function normalizePostInput(raw: z.infer<z.ZodObject<typeof postShape>>): DayOfPostInput {
   const body = raw.body.replace(/\r\n?/g, '\n').trim();
   if (!body) invalid('連絡の本文を入力してください。', 'body');
-  if ([...body].length > DAYOF_LIMITS.body) invalid(`本文は ${DAYOF_LIMITS.body} 字までにしてください。`, 'body');
-  if (body.split('\n').length > DAYOF_LIMITS.bodyLines) invalid(`本文は ${DAYOF_LIMITS.bodyLines} 行までにしてください。`, 'body');
+  checkLength('body', body);
+  const place = raw.place.trim();
+  checkLength('place', place);
   const departments = [...new Set(raw.departments.map((d) => d.trim()).filter(Boolean))];
-  return { body, priority: raw.priority, place: raw.place.trim(), departments, staffVisible: raw.staffVisible };
+  return { body, priority: raw.priority, place, departments, staffVisible: raw.staffVisible };
 }
 
-/** The rules text: line breaks kept (no other control characters), at most DAYOF_LIMITS.rules characters. */
+/** The rules text: line breaks kept (no other control characters). */
 function normalizeRules(text: string): string {
   const rules = text.replace(/\r\n?/g, '\n').trimEnd();
   if (CONTROL_TEXT.test(rules)) invalid('決め方の文に使えない文字が入っています。', 'rules');
-  if ([...rules].length > DAYOF_LIMITS.rules) invalid(`決め方の文は ${DAYOF_LIMITS.rules} 字までにしてください。`, 'rules');
+  checkLength('rules', rules);
   return rules;
 }
 
@@ -163,8 +171,6 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     return user;
   }
 
-  const canEdit = (user: User, row: DayOfPostRow) => canPost(user) && (user.canManageAccess || row.createdBy === user.id);
-
   const now = () => deps.clock();
   const todayOf = (iso: string) => jstDate(new Date(iso));
 
@@ -181,7 +187,7 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
 
   /** The notices of today's board: those written since the period began (open, and today's resolved and withdrawn). */
   function boardRows(today: string, p: DayOfPeriod) {
-    return store!.board({ dayStart: jstDayStartIso(today), periodStart: jstDayStartIso(p.startDate) }, DAYOF_LIMITS.closedShown);
+    return store!.board({ dayStart: jstDayStartIso(today), periodStart: jstDayStartIso(p.startDate) });
   }
 
   function requireActive(): string {
@@ -190,7 +196,8 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     return today;
   }
 
-  const view = (row: DayOfPostRow, user: User | null, staff: boolean): DayOfPostView => ({
+  /** `mayPost`: whether the reader is a poster (every poster may correct, withdraw and put back any notice). */
+  const view = (row: DayOfPostRow, mayPost: boolean, staff: boolean): DayOfPostView => ({
     ...row.input,
     id: row.id,
     status: row.status,
@@ -198,10 +205,11 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     authorName: staff ? DAYOF_STAFF_AUTHOR : deps.nameOf(row.createdBy),
     updatedAt: row.updatedAt,
     edited: row.edited,
+    editedByName: staff || row.editedBy === null || row.editedBy === row.createdBy ? null : deps.nameOf(row.editedBy),
     resolvedAt: row.resolvedAt,
     resolvedByName: row.resolvedBy === null ? null : staff ? DAYOF_STAFF_AUTHOR : deps.nameOf(row.resolvedBy),
     version: row.version,
-    canEdit: !!user && !staff && canEdit(user, row),
+    canEdit: mayPost,
   });
 
   /** Department names of the committee members (the choices of the notice form and of the poster grants). */
@@ -291,8 +299,8 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     return {
       ...base,
       rules: s.rules,
-      posts: sortDayOfPosts(notices.posts.map((r) => view(r, user, false))),
-      withdrawn: mayPost ? notices.withdrawn.map((r) => view(r, user, false)) : [],
+      posts: sortDayOfPosts(notices.posts.map((r) => view(r, mayPost, false))),
+      withdrawn: mayPost ? notices.withdrawn.map((r) => view(r, true, false)) : [],
       decisions: todaysDecisions(today),
       events: todaysEvents(today),
       supplies: suppliesOf(user),
@@ -309,7 +317,8 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     const answer: DayOfNoticesResponse = { active: day !== null, today, day, revision: store.revision(), staff: v.staff, posts: [] };
     if (!day || !p) return answer;
     const rows = boardRows(today, p).posts.filter((r) => r.status === 'open' && (!v.staff || r.input.staffVisible));
-    return { ...answer, posts: sortDayOfPosts(rows.map((r) => view(r, v.staff ? null : v.user, v.staff))) };
+    const mayPost = !v.staff && canPost(v.user);
+    return { ...answer, posts: sortDayOfPosts(rows.map((r) => view(r, mayPost, v.staff))) };
   });
 
   // ---- notices (the posters)
@@ -321,30 +330,23 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     const input = normalizePostInput(rest);
     requireActive();
     const result = store.create(input, user.id, now(), clientToken);
-    return reply.code(result.replayed ? 200 : 201).send({ post: view(result.row, user, false), replayed: result.replayed, revision: store.revision() });
+    return reply.code(result.replayed ? 200 : 201).send({ post: view(result.row, true, false), replayed: result.replayed, revision: store.revision() });
   });
 
   app.put('/api/dayof/posts/:postId', async (request) => {
     const user = poster(request);
     const { postId } = deps.parse(postParams, request.params);
     const { expectedVersion, ...rest } = deps.parse(updatePostBody, request.body);
-    const current = store.get(postId);
-    if (!current) throw notFound();
-    if (!canEdit(user, current)) throw new DomainError('forbidden', '連絡を編集できるのは、書いた人と権限の管理者だけです。');
     const row = settled(store.update(postId, expectedVersion, normalizePostInput(rest), user.id, now()));
-    return { post: view(row, user, false), revision: store.revision() };
+    return { post: view(row, true, false), revision: store.revision() };
   });
 
-  // 済 and back are for every poster (the headquarters share the board); withdrawing and restoring for its poster and the administrators.
   app.post('/api/dayof/posts/:postId/:change', async (request) => {
     const user = poster(request);
     const { postId, change } = deps.parse(statusParams, request.params);
     const { expectedVersion } = deps.parse(versionBody, request.body);
-    const current = store.get(postId);
-    if (!current) throw notFound();
-    if ((change === 'withdraw' || change === 'restore') && !canEdit(user, current)) throw new DomainError('forbidden', '連絡を取り下げる・戻すのは、書いた人と権限の管理者だけです。');
     const row = settled(store.changeStatus(postId, change as StatusChange, expectedVersion, user.id, now()));
-    return { post: view(row, user, false), revision: store.revision() };
+    return { post: view(row, true, false), revision: store.revision() };
   });
 
   // ---- a decision on the spot: into the decision register, as decided today at 当日本部
@@ -355,6 +357,7 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     const body = deps.parse(decisionBody, request.body);
     const today = requireActive();
     const place = body.place.trim();
+    checkLength('place', place);
     const input = normalizeDecisionInput({
       title: body.title,
       body: place ? `関係する場所・人：${place}` : '',

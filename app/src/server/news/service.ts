@@ -88,7 +88,13 @@ export class NewsService {
     }
     return {
       day,
-      releases: batch.map(({ item }) => ({ id: item.id, at: item.at, target: item.target, title: item.title, detail: item.detail, prs: item.prs.slice(0, NEWS_LIMITS.batchPrs) })),
+      // One change with more pull requests than the Bot reads at a time: the titles of the rest go in its description, so
+      // that none is left out without a word.
+      releases: batch.map(({ item }) => {
+        const rest = item.prs.slice(NEWS_LIMITS.batchPrs);
+        const detail = rest.length === 0 ? item.detail : [item.detail, `ほかに入った変更：${rest.map((p) => p.title).join('／')}`].filter(Boolean).join('\n');
+        return { id: item.id, at: item.at, target: item.target, title: item.title, detail, prs: item.prs.slice(0, NEWS_LIMITS.batchPrs) };
+      }),
       problem: batch.map((w) => w.row?.problem).find((p) => !!p) ?? null,
       recent: this.store.list(NEWS_LIMITS.recent, true).map((n) => ({ day: dayOf(n.at), area: n.area, title: n.title })),
     };

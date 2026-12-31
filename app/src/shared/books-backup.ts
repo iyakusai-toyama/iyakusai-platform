@@ -13,9 +13,9 @@ export const BACKUP_IMPORT_SECTION = 'backup-import';
 export const BACKUP_LIMITS = {
   /** Rows of 「記帳」 read at most (the app makes 500). */
   rows: 2000,
-  /** The words of a cell that are kept. */
-  cell: 1000,
-  reason: 200,
+  /** The words of a cell that are kept: as many as a cell of a Google spreadsheet holds, so that none is cut in silence. */
+  cell: 50_000,
+  reason: 2000,
   /** A transaction this many days before or after the row is one it may be. */
   similarDays: 3,
 } as const;
@@ -45,7 +45,7 @@ export const backupDone = (state: BackupRowState) => state === 'taken' || state 
 
 /**
  * What a person can choose for a row: import (into the book), same (it is a transaction the book has), skip (leave it
- * out, with a reason), keep (it was written over since, and the book stays as it is).
+ * out), keep (it was written over since, and the book stays as it is).
  */
 export const BACKUP_CHOICES = ['import', 'same', 'skip', 'keep'] as const;
 export type BackupChoice = (typeof BACKUP_CHOICES)[number];
@@ -113,7 +113,7 @@ export interface BackupRowView {
   choices: BackupChoice[];
   similar: BackupTxView[];
   /** 立ち会った人 of a cash movement. */
-  witness: 'none' | 'optional' | 'required';
+  witness: 'none' | 'optional';
   /** What was done with it before. */
   done: {
     result: 'imported' | 'same' | 'skipped';
@@ -138,7 +138,7 @@ export interface BackupPlan {
   notes: string[];
   /** Who can be named as the person who watched. */
   people: CashPerson[];
-  /** From this amount on a cash movement needs that person. */
+  /** From this amount on a cash movement waits for the check of a second person. */
   checkYen: number;
 }
 
@@ -171,7 +171,7 @@ export interface BackupDecision {
   tx?: string | null;
   /** import, cash: 立ち会った人. */
   witnessId?: string | null;
-  /** skip: why. */
+  /** skip: why, if written. */
   reason?: string;
 }
 

@@ -139,8 +139,10 @@ export interface AccountMfa {
 
 /** How the second factor was last passed on a session (RFC 8176 values): a passkey (hwk / swk) or a one-time code. */
 export type MfaMethod = 'hwk' | 'swk' | 'otp';
-export const MFA_MAX_PASSKEYS = 10;
-export const MFA_MAX_DEVICES = 10;
+export const MFA_MAX_PASSKEYS = 100;
+export const MFA_MAX_DEVICES = 100;
+/** The versions before 2026-12-31 refuse the whole file, and so every sign-in, past ten of either in the places they read. */
+const MFA_READ_BY_OLDER = 10;
 
 /** How a session started when not with the login ID: a code sent to the login e-mail, or that address and the password. */
 export type SessionVia = 'email_code' | 'email_password';
@@ -240,6 +242,52 @@ export interface AccountState {
 }
 
 export class AccountStateError extends Error {}
+
+/**
+ * How a second factor is kept in the file: ten passkeys and the ten newest remembered browsers where the older versions
+ * read them (they keep the rest untouched), the others beside them.
+ */
+interface MfaInFile extends AccountMfa {
+  morePasskeys?: MfaPasskey[];
+  /** `next`: the oldest of `devices` when written. Another one there means an older version forgot some since: these go too. */
+  olderDevices?: { next: string; devices: MfaRememberedDevice[] };
+}
+
+function stateForFile(s: AccountState): AccountState {
+  const accounts = Object.fromEntries(
+    Object.entries(s.accounts).map(([uid, a]): [string, Account] => {
+      if (!a.mfa || (a.mfa.passkeys.length <= MFA_READ_BY_OLDER && a.mfa.devices.length <= MFA_READ_BY_OLDER)) return [uid, a];
+      const { passkeys, devices } = a.mfa;
+      const newest = devices.slice(-MFA_READ_BY_OLDER);
+      const mfa: MfaInFile = {
+        ...a.mfa,
+        passkeys: passkeys.slice(0, MFA_READ_BY_OLDER),
+        devices: newest,
+        ...(passkeys.length > MFA_READ_BY_OLDER ? { morePasskeys: passkeys.slice(MFA_READ_BY_OLDER) } : {}),
+        ...(devices.length > MFA_READ_BY_OLDER ? { olderDevices: { next: newest[0]!.hash, devices: devices.slice(0, -MFA_READ_BY_OLDER) } } : {}),
+      };
+      return [uid, { ...a, mfa }];
+    }),
+  );
+  return { ...s, accounts };
+}
+
+/** Puts what stateForFile set apart back in its place, in a document just read (checked afterwards). */
+function joinFromFile(value: unknown): void {
+  const accounts = (value as { accounts?: Record<string, { mfa?: MfaInFile | null } | null> } | null)?.accounts;
+  if (!accounts || typeof accounts !== 'object') return;
+  for (const a of Object.values(accounts)) {
+    const mfa = a?.mfa;
+    if (!mfa || typeof mfa !== 'object') continue;
+    if (Array.isArray(mfa.morePasskeys) && Array.isArray(mfa.passkeys)) {
+      const known = new Set(mfa.passkeys.map((p) => p?.id));
+      mfa.passkeys.push(...mfa.morePasskeys.filter((p) => !known.has(p?.id)));
+    }
+    if (mfa.olderDevices && Array.isArray(mfa.devices) && mfa.devices[0]?.hash === mfa.olderDevices.next) mfa.devices.unshift(...mfa.olderDevices.devices);
+    delete mfa.morePasskeys;
+    delete mfa.olderDevices;
+  }
+}
 
 const SNOWFLAKE = /^\d{17,20}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -440,6 +488,7 @@ export class AccountStore {
       return store;
     }
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    joinFromFile(parsed);
     validateAccountState(parsed);
     return new AccountStore(file, parsed);
   }
@@ -465,6 +514,6 @@ export class AccountStore {
   }
 
   private persist(next: AccountState): void {
-    if (this.file) writeFileDurable(this.file, `${JSON.stringify(next)}\n`);
+    if (this.file) writeFileDurable(this.file, `${JSON.stringify(stateForFile(next))}\n`);
   }
 }

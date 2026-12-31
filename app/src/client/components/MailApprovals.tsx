@@ -1,13 +1,19 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   MAIL_APPROVAL_COMMENT_MAX,
   MAIL_APPROVAL_FIELD_LABELS,
   MAIL_APPROVAL_STATE_LABELS,
+  MAIL_APPROVALS_DONE_STEP,
+  MAIL_ATTACHMENTS_MAX,
   MAIL_BODY_MAX,
   MAIL_SUBJECT_MAX,
+  MANY_RECIPIENTS,
   parseRecipient,
   SEND_UNKNOWN,
   splitRecipients,
+  tooManyRecipients,
+  toMissing,
+  toOrSender,
   type MailApprovalAction,
   type MailApprovalDetail,
   type MailApprovalEditRequest,
@@ -19,7 +25,7 @@ import {
 import { isDueDate, japaneseDay, jstDay } from '../../shared/mailDue';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
 import { screenMail, screenPrivateMail } from '../../shared/mailScreen';
-import { api, fmtDate, fmtListDate, toFailure } from '../api';
+import { api, apiForm, fmtDate, fmtListDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { RecipientInput } from './RecipientInput';
@@ -33,6 +39,12 @@ import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './S
 // once it is sent, withdrawn, or nobody knows whether it went out.
 
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** Why the words of a return or an approval are too long to keep; null when they fit. */
+const commentProblem = (text: string) => {
+  const length = text.trim().length;
+  return length > MAIL_APPROVAL_COMMENT_MAX ? `${MAIL_APPROVAL_COMMENT_MAX.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。` : null;
+};
 
 const ACTION_LABELS: Record<MailApprovalAction, string> = {
   submitted: '承認を依頼',
@@ -99,12 +111,13 @@ export function MailApprovalList({
   /** The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信). */
   mock?: boolean;
 }) {
+  const [doneCount, setDoneCount] = useState(MAIL_APPROVALS_DONE_STEP);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<MailApprovalsResponse>('GET', '/api/mail/approvals', undefined, signal);
+      return api<MailApprovalsResponse>('GET', `/api/mail/approvals?done=${doneCount}`, undefined, signal);
     },
-    [refresh],
+    [refresh, doneCount],
   );
   const list = useLoader(load);
   const data = list.data;
@@ -143,7 +156,14 @@ export function MailApprovalList({
           {!data.reviewer && scheduled.length === 0 && data.mine.length === 0 && data.done.length === 0 && (
             <p className="empty">依頼・予約したメールはまだありません。</p>
           )}
-          {data.done.length > 0 && section('done', '済んだもの', data.done, true, '新しい順・最近の 30 件')}
+          {data.done.length > 0 && section('done', '済んだもの', data.done, true, data.doneMore ? '新しい順・続きがあります' : '新しい順')}
+          {data.doneMore && (
+            <div className="actions">
+              <button type="button" className="secondary" disabled={list.loading} onClick={() => setDoneCount((n) => n + MAIL_APPROVALS_DONE_STEP)} data-testid="approval-done-more">
+                {list.loading ? '読み込み中…' : '続きを読む'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -153,17 +173,35 @@ export function MailApprovalList({
 // ---- one request
 
 const FIELDS = ['to', 'cc', 'bcc'] as const;
-type EditErrors = Partial<Record<'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'replyDue', string>>;
+type EditErrors = Partial<Record<'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'replyDue' | 'attachments', string>>;
 
 /** A reviewer's change of the mail, before approving. */
-function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailApprovalDetail; onSaved: (next: MailApprovalDetail) => void; onCancel: () => void; onConflict: (text: string) => void }) {
+function EditForm({
+  detail,
+  options,
+  onSaved,
+  onCancel,
+  onConflict,
+}: {
+  detail: MailApprovalDetail;
+  options: MailSendOptions | null;
+  onSaved: (next: MailApprovalDetail) => void;
+  onCancel: () => void;
+  onConflict: (text: string) => void;
+}) {
   const m = detail.message;
   const [draft, setDraft] = useState({ to: m.to.join(', '), cc: m.cc.join(', '), bcc: m.bcc.join(', '), subject: m.subject, body: m.body, replyTo: m.replyTo ?? '', replyDue: m.replyDue ?? '' });
+  // The files of the request that stay (all of them to start with), and those the reviewer adds.
+  const [kept, setKept] = useState(detail.attachments);
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [errors, setErrors] = useState<EditErrors>({});
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const today = jstDay(new Date());
   const set = <K extends keyof typeof draft>(key: K, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const size = kept.reduce((n, a) => n + a.size, 0) + files.reduce((n, f) => n + f.size, 0);
+  const fileCount = kept.length + files.length;
 
   async function save() {
     const next: EditErrors = {};
@@ -172,20 +210,33 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       const bad = lists[f].find((v) => !parseRecipient(v));
       if (bad) next[f] = `「${bad.slice(0, 60)}」はメールアドレスとして読めません。「名前 <アドレス>」かアドレスだけで書き、複数はカンマか改行で区切ります。`;
     }
-    if (lists.to.length === 0 && !next.to) next.to = '宛先を入力してください。';
+    const to = toOrSender(lists.to, lists.bcc, detail.mailbox.address, !!m.privateSend);
+    if (to.length === 0 && !next.to) next.to = toMissing(!!m.privateSend);
+    const count = new Set([...to, ...lists.cc, ...lists.bcc].map((v) => parseRecipient(v)?.address.toLowerCase())).size;
+    if (options && count > options.maxRecipients) next.to = tooManyRecipients(count, options.maxRecipients);
     const replyTo = draft.replyTo.trim();
     if (replyTo && (splitRecipients(replyTo).length !== 1 || !parseRecipient(replyTo))) next.replyTo = '返信先は、アドレス 1 件で書きます。';
     if (!draft.subject.trim()) next.subject = '件名を入力してください。';
-    if (draft.body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
+    else if (draft.subject.length > MAIL_SUBJECT_MAX) next.subject = `件名は ${MAIL_SUBJECT_MAX} 文字以内にしてください（いま ${draft.subject.length} 文字）。`;
+    if (draft.body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください（いま ${draft.body.length.toLocaleString('ja-JP')} 文字）。`;
+    if (fileCount > MAIL_ATTACHMENTS_MAX) next.attachments = `添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個までです。`;
+    else if (options && size > options.maxAttachmentBytes) next.attachments = `添付ファイルは合わせて ${fmtSize(options.maxAttachmentBytes)} までです（いま ${fmtSize(size)}）。`;
     if (draft.replyDue && !isDueDate(draft.replyDue)) next.replyDue = '回答期限は、実在する日付で入力してください。';
     else if (draft.replyDue && draft.replyDue !== m.replyDue && draft.replyDue < today) next.replyDue = '回答期限は今日以降の日付にしてください。';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     setBusy(true);
     setFailure(null);
-    const body: MailApprovalEditRequest = { expectedVersion: detail.version, ...lists, subject: draft.subject, body: draft.body, replyTo: replyTo || null, replyDue: draft.replyDue || null };
+    const body: MailApprovalEditRequest = { expectedVersion: detail.version, ...lists, subject: draft.subject, body: draft.body, replyTo: replyTo || null, replyDue: draft.replyDue || null, keepAttachments: kept.map((a) => a.idx) };
+    const url = `/api/mail/approvals/${detail.id}`;
     try {
-      onSaved(await api<MailApprovalDetail>('PATCH', `/api/mail/approvals/${detail.id}`, body));
+      if (files.length === 0) onSaved(await api<MailApprovalDetail>('PATCH', url, body));
+      else {
+        const form = new FormData();
+        form.append('message', JSON.stringify(body));
+        for (const f of files) form.append('attachments', f, f.name);
+        onSaved(await apiForm<MailApprovalDetail>(url, form, 'PATCH'));
+      }
     } catch (err) {
       const f = toFailure(err);
       if (f.status === 409) onConflict(f.message);
@@ -212,7 +263,7 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       }}
       data-testid="approval-edit"
     >
-      <p className="hint">修正した項目は書いた人にも表示されます。添付ファイルを変更するときは差し戻してください。</p>
+      <p className="hint">修正した項目は書いた人にも表示されます。</p>
       <label htmlFor="approval-edit-to">宛先</label>
       <RecipientInput id="approval-edit-to" rows={1} value={draft.to} onValueChange={(v) => set('to', v)} {...field('to')} />
       {errorOf('to')}
@@ -226,11 +277,52 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       <input id="approval-edit-reply-to" type="text" autoComplete="off" value={draft.replyTo} onChange={(e) => set('replyTo', e.target.value)} {...field('replyTo')} />
       {errorOf('replyTo')}
       <label htmlFor="approval-edit-subject">件名</label>
-      <input id="approval-edit-subject" type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => set('subject', e.target.value)} {...field('subject')} data-testid="approval-edit-subject" />
+      <input id="approval-edit-subject" type="text" value={draft.subject} onChange={(e) => set('subject', e.target.value)} {...field('subject')} data-testid="approval-edit-subject" />
       {errorOf('subject')}
       <label htmlFor="approval-edit-body">本文</label>
       <textarea id="approval-edit-body" rows={14} value={draft.body} onChange={(e) => set('body', e.target.value)} {...field('body')} data-testid="approval-edit-body" />
       {errorOf('body')}
+      <div className="compose-files" data-testid="approval-edit-files">
+        <span className="compose-files-label">添付ファイル</span>
+        {fileCount > 0 && (
+          <ul>
+            {kept.map((a) => (
+              <li key={`kept-${a.idx}`}>
+                <span className="compose-file-name">{a.filename}</span> <span className="hint">{fmtSize(a.size)}</span>
+                <button type="button" className="quiet" aria-label={`${a.filename} を削除`} disabled={busy} onClick={() => setKept((all) => all.filter((k) => k.idx !== a.idx))}>
+                  削除
+                </button>
+              </li>
+            ))}
+            {files.map((f, i) => (
+              <li key={`${f.name}-${i}`}>
+                <span className="compose-file-name">{f.name}</span> <span className="hint">{fmtSize(f.size)}・追加</span>
+                <button type="button" className="quiet" aria-label={`${f.name} を削除`} disabled={busy} onClick={() => setFiles((all) => all.filter((_, j) => j !== i))}>
+                  削除
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <label className="button secondary compose-file-button">
+          ファイルを選ぶ
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            className="sr-only"
+            disabled={busy}
+            onChange={(e) => {
+              // Copied first: clearing the input below empties the live FileList.
+              const picked = Array.from(e.target.files ?? []);
+              setFiles((all) => [...all, ...picked]);
+              if (fileInput.current) fileInput.current.value = '';
+            }}
+            data-testid="approval-edit-file-input"
+          />
+        </label>
+        {errorOf('attachments')}
+      </div>
       {(detail.canSetDue || m.replyDue) && (
         <>
           <label htmlFor="approval-edit-due">回答期限（任意）</label>
@@ -261,6 +353,7 @@ function Submitted({ detail }: { detail: MailApprovalDetail }) {
   const before = detail.submitted;
   if (!before) return null;
   const text = (field: (typeof detail.changedFields)[number], m: MailApprovalMessage) => {
+    if (field === 'attachments') return (m.attachments ?? []).map((a) => `${a.filename}（${fmtSize(a.size)}）`).join('、') || '（なし）';
     const value = m[field];
     return Array.isArray(value) ? value.join('、') || '（なし）' : value || '（なし）';
   };
@@ -393,6 +486,9 @@ export function MailApprovalDetailView({
       ]
     : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
+  const recipientCount = m.to.length + m.cc.length + m.bcc.length;
+  const commentTooLong = commentProblem(comment);
+  const handoverTooLong = commentProblem(handover);
   const waitingMine = detail.mine && detail.state === 'pending';
   // Mail that is back with its author: returned, or its scheduled send was cancelled or failed.
   const redoMine = detail.mine && (detail.state === 'returned' || detail.state === 'stopped');
@@ -405,12 +501,13 @@ export function MailApprovalDetailView({
   const whenProblem = when.at && when.local ? sendTimeProblem(when.local) : null;
   const choose = (next: { at: boolean; local: string }) => {
     setChoice(next);
-    // What was ticked names the time.
+    // What was ticked names the time (a tick is asked for only when the check found something).
     setConfirmed(false);
   };
   const scheduledLabel = detail.state === 'scheduled' && detail.sendAt ? sendAtLabel(detail.sendAt) : null;
   const overdue = !!scheduledLabel && hasPassed(detail.sendAt!);
   const newTimeProblem = newTime ? sendTimeProblem(newTime) : null;
+  const willGo = `この宛先と内容で、${whenIso ? `${sendAtLabel(whenIso)} に` : privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`;
 
   return (
     <div className="thread-detail approval-detail" data-testid="approval-detail">
@@ -429,6 +526,11 @@ export function MailApprovalDetailView({
       {message && (
         <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} data-testid="approval-message">
           {message.text}
+        </p>
+      )}
+      {detail.state === 'returned' && !detail.returnComment && (
+        <p className="status warning" role="status" data-testid="approval-return-plain">
+          {detail.decidedByName ?? '校閲者'} が差し戻しました{detail.decidedAt ? `（${fmtDate(detail.decidedAt)}）` : ''}。理由は書かれていません。
         </p>
       )}
       {detail.state === 'returned' && detail.returnComment && (
@@ -506,7 +608,7 @@ export function MailApprovalDetailView({
       <Submitted detail={detail} />
 
       {mode === 'edit' ? (
-        <EditForm detail={detail} onSaved={(next) => done(next, '修正を保存しました。')} onCancel={() => setMode('view')} onConflict={conflict} />
+        <EditForm detail={detail} options={options} onSaved={(next) => done(next, '修正を保存しました。')} onCancel={() => setMode('view')} onConflict={conflict} />
       ) : (
         <div className="compose-preview approval-mail">
           <dl>
@@ -616,6 +718,11 @@ export function MailApprovalDetailView({
               </ul>
             )}
           </section>
+          {recipientCount > MANY_RECIPIENTS && (
+            <p className="status warning" role="status" data-testid="approval-many">
+              宛先・CC・BCC を合わせて {recipientCount} 件に送信します。宛先に間違いがないか確認してください。
+            </p>
+          )}
           {mode === 'return' ? (
             <form
               className="compose-form"
@@ -624,11 +731,23 @@ export function MailApprovalDetailView({
                 void act('return', { comment }, '差し戻しました。');
               }}
             >
-              <label htmlFor="approval-return-comment">差し戻す理由（書いた人に見えます）</label>
-              <textarea id="approval-return-comment" rows={3} value={comment} maxLength={MAIL_APPROVAL_COMMENT_MAX} onChange={(e) => setComment(e.target.value)} data-testid="approval-return-text" />
-              <p className="field-hint">どこをどう修正してほしいかを書きます。</p>
+              <label htmlFor="approval-return-comment">差し戻す理由（任意・書いた人に見えます）</label>
+              <textarea
+                id="approval-return-comment"
+                rows={3}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                {...(commentTooLong ? { 'aria-invalid': true, 'aria-describedby': 'approval-return-comment-error' } : {})}
+                data-testid="approval-return-text"
+              />
+              {commentTooLong && (
+                <p className="field-error" id="approval-return-comment-error">
+                  差し戻す理由は {commentTooLong}
+                </p>
+              )}
+              <p className="field-hint">どこをどう修正してほしいかを書くと、書いた人が直しやすくなります。</p>
               <div className="actions">
-                <button type="submit" disabled={busy || !comment.trim()} data-testid="approval-return-send">
+                <button type="submit" disabled={busy || !!commentTooLong} data-testid="approval-return-send">
                   {busy ? '差し戻し中…' : '差し戻す'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
@@ -674,22 +793,28 @@ export function MailApprovalDetailView({
               )}
               <div className="approval-handover">
                 <label htmlFor="approval-handover-text">書いた人への申し送り（任意）</label>
-                <textarea id="approval-handover-text" rows={2} value={handover} maxLength={MAIL_APPROVAL_COMMENT_MAX} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="approval-handover-hint" data-testid="approval-handover-text" />
+                <textarea id="approval-handover-text" rows={2} value={handover} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-invalid={handoverTooLong ? true : undefined} aria-describedby={handoverTooLong ? 'approval-handover-error' : 'approval-handover-hint'} data-testid="approval-handover-text" />
+                {handoverTooLong && (
+                  <p className="field-error" id="approval-handover-error">
+                    書いた人への申し送りは {handoverTooLong}
+                  </p>
+                )}
                 <p className="field-hint" id="approval-handover-hint">
                   書いた人に伝えたいことがあれば書きます。書いた人とこの受信箱の校閲者に見えます。相手には送信されません。
                 </p>
               </div>
-              <label className="confirm-check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || (when.at && !whenIso)} data-testid="approval-confirm" />
-                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
-                {whenIso
-                  ? `この宛先と内容で、${sendAtLabel(whenIso)} に${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
-                  : `この宛先と内容で、${privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
-              </label>
+              {warnings > 0 ? (
+                <label className="confirm-check">
+                  <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || (when.at && !whenIso)} data-testid="approval-confirm" />
+                  注意 {warnings} 件を確認したうえで、{willGo}
+                </label>
+              ) : (
+                (!when.at || whenIso) && <p className="hint">{willGo}。</p>
+              )}
               <div className="actions">
                 <button
                   type="button"
-                  disabled={!confirmed || busy || (when.at && !whenIso)}
+                  disabled={(warnings > 0 && !confirmed) || busy || !!handoverTooLong || (when.at && !whenIso)}
                   onClick={() => {
                     if (whenIso) rememberSendTime(when.local);
                     void act(

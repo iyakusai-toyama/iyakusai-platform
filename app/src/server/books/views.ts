@@ -95,7 +95,7 @@ export function depositJournal(d: { depositId: string; bookedOn: string; amountY
     form: 'income',
     entry: null,
     counterparty: d.orgName,
-    memo: `入金 ${d.orgName}（請求 ${d.invoiceNumber}）`.slice(0, 200),
+    memo: `入金 ${d.orgName}（請求 ${d.invoiceNumber}）`,
     department: '',
     source: 'deposit',
     sourceRef: d.depositId,

@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { HANDLING_STATUSES, STATUS_LABELS } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, STATUS_LABELS } from '../../shared/api.js';
 import { CATEGORY_LABELS, CONTACT_CATEGORIES, CONTACT_LIMITS, type ContactDetailResponse, type ContactHistoryAction, type ContactListResponse } from '../../shared/contacts.js';
 import type { InboxResponse, LineAccountSummary, LineConversationDetail, LineMessageView } from '../../shared/line.js';
 import { ORG_KINDS, ORG_KIND_LABELS, ORG_LIMITS, type OrgDetailResponse, type OrgHistoryAction, type OrgListResponse, type OrgMailBatch, type OrgMailBatchSummary, type OrgTemplateView } from '../../shared/organizations.js';
@@ -228,9 +228,9 @@ export function registerLineTools({ server, run, read }: PeopleToolDeps): void {
       title: '公式LINE の会話の一覧',
       description: ['公式LINE の会話を、新しい順に返します。q は相手の名前と本文の語句です。', `status：${HANDLING_STATUSES.map((s) => `${s}=${STATUS_LABELS[s]}`).join('、')}。assignee に me を入れると、接続した委員の担当だけになります（none は担当なし）。`, '読んでも、未読のままです。', LINE_NOTICE].join('\n'),
       inputSchema: z.object({
-        q: z.string().max(200).optional(),
+        q: z.string().max(LIMITS.queryMaxLength).optional(),
         status: z.enum(HANDLING_STATUSES).optional(),
-        label: z.string().min(1).max(40).optional(),
+        label: z.string().min(1).max(LIMITS.labelMaxLength).optional(),
         assignee: z.enum(['me', 'none']).optional(),
         page,
         pageSize: z.number().int().min(1).max(50).optional().describe('1 ページの件数（既定 20）'),

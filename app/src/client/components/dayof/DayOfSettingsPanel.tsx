@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { addDays } from '../../../shared/calendar';
-import { DAYOF_LIMITS, periodProblem, type DayOfAdminResponse } from '../../../shared/dayof';
+import { dayofLengthProblem, periodProblem, type DayOfAdminResponse } from '../../../shared/dayof';
 import { departmentsOfLabel } from '../../../shared/mailbox';
 import { fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -81,7 +80,7 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean; conflict?: boolean } | null>(null);
   const s = data.settings;
-  const length = [...rules].length;
+  const tooLong = dayofLengthProblem('rules', rules);
   const active = !!s.startDate && !!s.endDate && data.today >= s.startDate && data.today <= s.endDate;
 
   async function save(e: FormEvent) {
@@ -90,7 +89,7 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
     const end = endDate.trim() || null;
     const problem = periodProblem(start, end);
     if (problem) return setMessage({ text: problem, error: true });
-    if (length > DAYOF_LIMITS.rules) return setMessage({ text: `決め方の文は ${DAYOF_LIMITS.rules} 字までにしてください。`, error: true });
+    if (tooLong) return setMessage({ text: tooLong, error: true });
     setBusy(true);
     setMessage(null);
     try {
@@ -116,14 +115,14 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
         </label>
         <label htmlFor={`${id}-end`}>
           終了日
-          <input id={`${id}-end`} type="date" value={endDate} min={startDate || undefined} max={startDate ? addDays(startDate, DAYOF_LIMITS.periodDays - 1) : undefined} onChange={(e) => setEndDate(e.target.value)} />
+          <input id={`${id}-end`} type="date" value={endDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} />
         </label>
       </div>
       <p className="hint">日付は日本時間で、両端の日を含みます。期間を解除するときは、両方を空にして保存してください。</p>
       <label htmlFor={`${id}-rules`}>決め方（誰が何を決めるか。当日の欄のいちばん上に出ます）</label>
       <textarea id={`${id}-rules`} rows={5} value={rules} onChange={(e) => setRules(e.target.value)} aria-describedby={`${id}-rules-hint`} />
-      <span id={`${id}-rules-hint`} className={`hint ${length > DAYOF_LIMITS.rules ? 'dayof-over' : ''}`}>
-        改行だけが使えます。{length}／{DAYOF_LIMITS.rules} 字
+      <span id={`${id}-rules-hint`} className={`hint ${tooLong ? 'dayof-over' : ''}`}>
+        {tooLong ?? '文字の飾りは使えません（改行はそのまま出ます）。'}
       </span>
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'}>

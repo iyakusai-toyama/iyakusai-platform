@@ -674,15 +674,13 @@ export class MinutesStore {
   }
 
   /** The draft sent back to the AI with a comment: the meeting waits for the worker to rework it. */
-  sendBack(id: string, expectedVersion: number, comment: string, limit: number, actor: string, now: string): MeetingRow | null | 'locked' | 'conflict' | 'no-draft' | 'limit' {
+  sendBack(id: string, expectedVersion: number, comment: string, actor: string, now: string): MeetingRow | null | 'locked' | 'conflict' | 'no-draft' {
     return this.tx(() => {
       const r = this.get(id);
       if (!r) return null;
       if (r.stage !== 'draft') return 'locked';
       if (r.version !== expectedVersion) return 'conflict';
       if (!r.transcript || !r.draft) return 'no-draft';
-      const used = this.db.prepare("SELECT COUNT(*) AS n FROM meeting_reviews WHERE meeting_id=? AND status IN ('pending','done')").get(id) as { n: number };
-      if (Number(used.n) >= limit) return 'limit';
       this.db.prepare("INSERT INTO meeting_reviews(meeting_id,at,actor_id,comment,status,before_body) VALUES(?,?,?,?,'pending',?)").run(id, now, actor, comment, r.body);
       this.db
         .prepare("UPDATE meetings SET stage='summarize_wait', attempts=0, error=NULL, failed_stage=NULL, version=version+1, updated_by=?, updated_at=? WHERE id=?")
@@ -715,10 +713,10 @@ export class MinutesStore {
   }
 
   /**
-   * Confirms the draft as the next version. A correction of confirmed minutes needs a note of what it changed; the
-   * first confirmation does not.
+   * Confirms the draft as the next version. A correction of confirmed minutes keeps its note of what it changed ('' when
+   * none was written); the first confirmation has none.
    */
-  confirm(id: string, expectedVersion: number, note: string, actor: string, now: string): MeetingRow | null | 'conflict' | 'locked' | 'note' {
+  confirm(id: string, expectedVersion: number, note: string, actor: string, now: string): MeetingRow | null | 'conflict' | 'locked' {
     return this.tx(() => {
       const r = this.get(id);
       if (!r) return null;
@@ -726,7 +724,6 @@ export class MinutesStore {
       if (r.version !== expectedVersion) return 'conflict';
       const last = this.db.prepare('SELECT MAX(no) AS n FROM meeting_versions WHERE meeting_id=?').get(id) as { n: number | null };
       const no = Number(last.n ?? 0) + 1;
-      if (no > 1 && !note) return 'note';
       this.db
         .prepare(
           "UPDATE meetings SET stage='confirmed', version=version+1, confirmed_by=?, confirmed_at=?, first_confirmed_at=COALESCE(first_confirmed_at, ?), updated_by=?, updated_at=? WHERE id=?",

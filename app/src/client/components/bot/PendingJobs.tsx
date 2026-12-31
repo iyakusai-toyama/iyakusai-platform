@@ -13,11 +13,20 @@ const kindLabel = (job: AssistantJob) => (job.kind === 'ask' || job.kind === 'do
 export function PendingJobs({ openedJobId }: { openedJobId: string | null }) {
   const [version, setVersion] = useState(0);
   const load = useCallback(
-    (signal: AbortSignal) => {
+    async (signal: AbortSignal) => {
       // A new request (its job ID is opened) is read again, so the list shows it.
       void version;
       void openedJobId;
-      return api<{ jobs: AssistantJob[]; next: string | null }>('GET', '/api/assistant/jobs?mine=1&limit=20', undefined, signal);
+      // Newest first: the oldest of many waiting requests, the next to be handled, are on the later pages.
+      const jobs: AssistantJob[] = [];
+      let next: string | null = null;
+      do {
+        const before: string = next === null ? '' : `&before=${encodeURIComponent(next)}`;
+        const page: { jobs: AssistantJob[]; next: string | null } = await api('GET', `/api/assistant/jobs?mine=1&limit=20${before}`, undefined, signal);
+        jobs.push(...page.jobs);
+        next = page.jobs.some(isActive) ? page.next : null;
+      } while (next !== null);
+      return { jobs };
     },
     [version, openedJobId],
   );

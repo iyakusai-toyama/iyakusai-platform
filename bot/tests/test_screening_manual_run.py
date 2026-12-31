@@ -163,6 +163,16 @@ class ScreeningRunTests(unittest.TestCase):
         self.assertEqual((latest["status"], latest["messages"]), ("ok", 1))
         self.assertEqual(store.run_status()["backlog"], 2)
 
+    def test_every_candidate_of_a_run_waits_for_approval_whatever_the_old_settings_say(self):
+        self.cfg["limits"] = {"max_prompt_chars": 200, "max_candidates_per_run": 15}
+        answer = json.dumps({"candidates": [
+            {"title": f"合成の仕事その{n}をする", "tags": ["naimu"], "refs": ["D1"], "confidence": "high", "quote": "あ" * 20}
+            for n in range(20)]}, ensure_ascii=False)
+        with mock.patch("iyakusai_bot.screening_logic.DUP_THRESHOLD", 1.1):   # ここで見るのは数だけ(題の近さは別の試験)
+            self.assertEqual(self.run_once([message(1)], answer), 0)
+        latest = self.store().latest_run()
+        self.assertEqual((latest["candidates"], latest["review"]), (20, 20))
+
     def test_no_new_messages_clears_the_backlog(self):
         self.run_once([message(1), message(2)])
         self.assertEqual(self.store().get_meta(S.BACKLOG_META)["messages"], 1)

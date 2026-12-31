@@ -14,7 +14,7 @@ const data = (over: { counts?: Partial<StatementReconcileResponse['counts']>; fr
     runs: [],
     last: over.diffYen === undefined ? null : { date: '2026-12-25', diffYen: over.diffYen, open: over.open ?? 0, excludedYen: over.excludedYen ?? 0, excluded: over.excluded ?? 0 },
   }) as unknown as StatementReconcileResponse;
-const lines = (over: Partial<NotInBooks>): NotInBooks => ({ count: 0, inCount: 0, inYen: 0, outCount: 0, outYen: 0, unsure: 0, ...over });
+const lines = (over: Partial<NotInBooks>): NotInBooks => ({ count: 0, inCount: 0, inYen: 0, outCount: 0, outYen: 0, ...over });
 
 describe('reconcileLead', () => {
   it('says every day agrees', () => {

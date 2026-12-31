@@ -21,9 +21,11 @@ import {
 } from '../../../shared/minutes';
 import { api, fmtDate, toFailure } from '../../api';
 import { forgetUpload, pendingUploads, sendRecording, type UploadState } from './minutesUpload';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { impactText } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
+import { OverLimit } from '../OverLimit';
 import { MinutesReviewHistory, MinutesSendBack } from './MinutesSendBack';
 import { MinutesTranscript, type TranscriptMode, type TranscriptTarget } from './MinutesTranscript';
 import { MinutesVersions } from './MinutesVersions';
@@ -483,7 +485,8 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
         {meta.consentText}
       </p>
       <label htmlFor="minutes-title">会議名</label>
-      <input id="minutes-title" type="text" value={title} maxLength={MINUTES_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required />
+      <input id="minutes-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} required />
+      <OverLimit label="会議名" value={title.trim()} max={MINUTES_LIMITS.title} />
       <label htmlFor="minutes-date">日付</label>
       <input id="minutes-date" type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} required />
 
@@ -595,7 +598,7 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
         </p>
       )}
       <div className="actions">
-        <button type="submit" disabled={!file || !!sending || recording || !title.trim()} data-testid="minutes-submit">
+        <button type="submit" disabled={!file || !!sending || recording || !title.trim() || title.trim().length > MINUTES_LIMITS.title} data-testid="minutes-submit">
           取り込む
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={!!sending || recording}>
@@ -664,7 +667,8 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
   return (
     <form ref={form} tabIndex={-1} className="bot-form panel minutes-settings" onSubmit={(e) => void save(e)} aria-label="会議名・日付・閲覧できる人" data-testid="minutes-settings">
       <label htmlFor="minutes-set-title">会議名</label>
-      <input id="minutes-set-title" type="text" value={title} maxLength={MINUTES_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required />
+      <input id="minutes-set-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} required />
+      <OverLimit label="会議名" value={title.trim()} max={MINUTES_LIMITS.title} />
       <label htmlFor="minutes-set-date">日付</label>
       <input id="minutes-set-date" type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} required />
       {renamed && <p className="field-hint">本文の中の会議名・日付は変わりません。{m.stage === 'draft' ? '必要なら本文で修正してください。' : ''}</p>}
@@ -680,7 +684,7 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
         </p>
       )}
       <div className="actions">
-        <button type="submit" disabled={saving || !title.trim()} data-testid="minutes-settings-save">
+        <button type="submit" disabled={saving || !title.trim() || title.trim().length > MINUTES_LIMITS.title} data-testid="minutes-settings-save">
           {saving ? '変更中…' : 'この内容に変更する'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={saving}>
@@ -761,6 +765,8 @@ function MinutesDetailView({
   // The editor starts from the saved minutes, and follows them when nothing was typed since.
   const editing = body && m && body.base === m.version ? body.text : (m?.body ?? '');
   const dirty = !!m && editing !== m.body;
+  const bodyTooLong = overLimit('本文', editing, MINUTES_LIMITS.body);
+  const noteTooLong = overLimit('訂正した内容', note.trim(), MINUTES_LIMITS.note);
   if (m && body && body.base !== m.version && body.text === m.body) setBody(null);
 
   const unclearAt = useMemo(() => (m?.draft?.unclear ?? []).flatMap((u) => (u.at === null ? [] : [u.at])), [m?.draft]);
@@ -992,30 +998,32 @@ function MinutesDetailView({
                 <textarea
                   value={editing}
                   rows={24}
-                  maxLength={MINUTES_LIMITS.body}
+                  aria-invalid={bodyTooLong ? true : undefined}
                   onChange={(e) => setBody({ text: e.target.value, base: m.version })}
                   aria-label="議事録の本文"
                   data-testid="minutes-body"
                 />
+                {bodyTooLong && <p className="field-failed">{bodyTooLong}</p>}
                 {m.reopened && (
                   <div className="minutes-note">
-                    <label htmlFor="minutes-note">訂正した内容（確定の履歴に残ります）</label>
+                    <label htmlFor="minutes-note">訂正した内容（任意。確定の履歴に残ります）</label>
                     <input
                       id="minutes-note"
                       type="text"
                       value={note}
-                      maxLength={MINUTES_LIMITS.note}
+                      aria-invalid={noteTooLong ? true : undefined}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="例: 内務部の ToDo の期限を 11/27 に直した"
                       data-testid="minutes-note"
                     />
+                    {noteTooLong && <p className="field-failed">{noteTooLong}</p>}
                   </div>
                 )}
                 <div className="actions">
                   <button
                     type="button"
                     className="secondary"
-                    disabled={!dirty || busy}
+                    disabled={!dirty || busy || bodyTooLong !== null}
                     onClick={() => void run(() => api<MinutesDetail>('PUT', `/api/minutes/${m.id}/body`, { expectedVersion: m.version, body: editing }), '保存しました。')}
                     data-testid="minutes-save"
                   >
@@ -1023,8 +1031,8 @@ function MinutesDetailView({
                   </button>
                   <button
                     type="button"
-                    disabled={dirty || busy || (m.reopened && !note.trim())}
-                    title={dirty ? '先に保存してください' : m.reopened && !note.trim() ? '訂正した内容を書いてください' : undefined}
+                    disabled={dirty || busy || (m.reopened && noteTooLong !== null)}
+                    title={dirty ? '先に保存してください' : undefined}
                     onClick={() => {
                       const ask = m.reopened
                         ? `この内容を第${(lastVersion?.no ?? 0) + 1}版として確定します。第${lastVersion?.no ?? 1}版は履歴に残ります。確定しますか？`
@@ -1041,7 +1049,6 @@ function MinutesDetailView({
                     {m.reopened ? '訂正を確定する' : '確定する'}
                   </button>
                   {dirty && <span className="hint">未保存の変更があります</span>}
-                  {!dirty && m.reopened && !note.trim() && <span className="hint">確定するには、訂正した内容を書いてください</span>}
                 </div>
               </>
             ) : (

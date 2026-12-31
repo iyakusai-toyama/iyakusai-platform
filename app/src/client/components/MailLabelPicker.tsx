@@ -163,7 +163,7 @@ export function MailLabelPicker({
         <option value="cc">CC</option>
       </select>
       {field === 'bcc' ? (
-        !to.trim() && <p className="field-hint">宛先が空のままでは送信できません。BCC で一斉に送信するときは、宛先に差出人（{fromAddress}）を入力してください。</p>
+        !to.trim() && <p className="field-hint">宛先が空のままなら、宛先には差出人（{fromAddress}）が自動で入ります。</p>
       ) : (
         <p className="field-hint caution">{INTO[field].trim()}入れると、受け取った人どうしでお互いのアドレスが見えます。外部の相手に一斉に送信するときは BCC にします。</p>
       )}
@@ -185,7 +185,8 @@ export function MailLabelPicker({
       items={items}
       notes={current && chosen.length > 0 && current.notes.length > 0 ? current.notes.map((t) => <p key={t} className="field-hint">{t}</p>) : null}
       error={shownError}
-      room={maxRecipients - typed.size}
+      // With To left empty the From address takes one of the places (toOrSender).
+      room={maxRecipients - typed.size - (field === 'bcc' && !to.trim() ? 1 : 0)}
       addLabel={(count) => `${n(count)} 件を${INTO[field]}入れる`}
       onAdd={add}
       added={

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ASSISTANT_LIMITS } from '../../src/shared/assistant.js';
-import { composeMailRequest, MAIL_LIMITS, parseMailRequest, splitMailDraft } from '../../src/shared/mailDraft.js';
+import { composeMailRequest, MAIL_LIMITS, namesWithin, parseMailRequest, splitMailDraft } from '../../src/shared/mailDraft.js';
 
 describe('composeMailRequest', () => {
   it('uses the labels and order of the Bot (mail_draft.compose_request)', () => {
@@ -18,6 +18,18 @@ describe('composeMailRequest', () => {
   it('fits the /doc content limit with every field at its limit', () => {
     const text = composeMailRequest({ to: '相'.repeat(MAIL_LIMITS.toMax), purpose: '要'.repeat(MAIL_LIMITS.purposeMax), sender: '差'.repeat(MAIL_LIMITS.senderMax), relation: 'ongoing', received: '届'.repeat(MAIL_LIMITS.receivedMax) });
     expect(text.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
+  });
+});
+
+describe('namesWithin', () => {
+  it('writes every name while they fit, then whole names only with how many are left out', () => {
+    expect(namesWithin(['合成 太郎様', '合成 花子様'], 500)).toBe('合成 太郎様、合成 花子様');
+    const many = Array.from({ length: 99 }, (_, i) => `合成株式会社${i + 1} ご担当者様`);
+    const text = namesWithin(many, MAIL_LIMITS.toMax);
+    expect(text.length).toBeLessThanOrEqual(MAIL_LIMITS.toMax);
+    const [, shown, rest] = text.match(/^(.*) ほか (\d+) 名$/)!;
+    expect(shown!.split('、')).toEqual(many.slice(0, 99 - Number(rest)));
+    expect(namesWithin(['長'.repeat(501), '合成 太郎様'], 500)).toBe('');
   });
 });
 

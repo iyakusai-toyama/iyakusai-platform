@@ -190,6 +190,7 @@ export function registerOutgoingMailTools({ server, run, mail, reader, revise, c
               reader,
               args.approvalId,
               { expectedVersion: args.expectedVersion, to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, body: args.body.replace(/\r\n/g, '\n'), replyTo: message.replyTo, replyDue: message.replyDue },
+              [],
               at,
               `AI の接続 ${clientName} から`,
             );

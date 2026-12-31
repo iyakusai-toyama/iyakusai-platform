@@ -23,6 +23,7 @@ import {
   type TaskDraftPerson,
 } from '../../shared/assistant.js';
 import { composeMailRequest, parseMailRequest } from '../../shared/mailDraft.js';
+import { TASK_LIMITS } from '../../shared/tasks.js';
 import { ASSISTANT_API_PREFIX, AssistantServiceClient } from '../assistant/client.js';
 import type { AssistantRuntime } from '../assistant/routes.js';
 import type { User } from '../domain/types.js';
@@ -48,8 +49,6 @@ export const DEMO_JOB_DONE_MS = 4_000;
 /** タスク候補の抽出を手で始めてから、処理中・終わりになるまで（画面は 10 秒ごとに読む）。 */
 const SCREENING_RUN_MS = 3_000;
 const SCREENING_DONE_MS = 12_000;
-/** 同じ人が同時に頼める依頼（運用の Bot の既定と同じ）。 */
-const MAX_ACTIVE = 3;
 /** 模擬の Bot ホストの宛先。.invalid なので、もし外へ出ても名前が引けない。 */
 export const DEMO_BOT_ORIGIN = 'http://bot.demo.invalid';
 
@@ -75,7 +74,6 @@ const jstDay = (ms: number) => new Date(ms + JST_OFFSET).toISOString().slice(0, 
 const jstAt = (ms: number, days: number, hhmm: string) => Date.parse(`${jstDay(ms + days * DAY)}T${hhmm}:00+09:00`);
 const dayStartOf = (ms: number) => Date.parse(`${jstDay(ms)}T00:00:00+09:00`);
 const newJobId = () => `j_${randomBytes(10).toString('hex')}`;
-const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** 委員（対応表にいるタスクの利用者）。id は合成の Discord の ID、name はアプリの表示名。 */
 interface Person {
@@ -250,7 +248,7 @@ export class DemoBotHost {
     const cancel = /^\/jobs\/(j_[a-z0-9]{20})\/cancel$/.exec(path);
     if (cancel) return { status: 200, job: this.cancel(cancel[1]!, me, now) };
     const reminder = /^\/reminders\/(\d{1,12})\/(done|delete)$/.exec(path);
-    if (reminder) return { status: 200, job: this.reminderAction(Number(reminder[1]), reminder[2] as 'done' | 'delete', me, now, people) };
+    if (reminder) return { status: 200, job: this.reminderAction(Number(reminder[1]), reminder[2] as 'done' | 'delete', me, now) };
     const candidate = /^\/candidates\/(\d{1,12})\/(ok|ng|done|undo|return)$/.exec(path);
     if (candidate) return { status: 200, job: this.candidateAction(Number(candidate[1]), candidate[2] as CandidateAction, body, me, now) };
     throw new Refusal(404, 'NOT_FOUND', 'API が見つかりません。');
@@ -392,13 +390,6 @@ export class DemoBotHost {
     const input = body.input && typeof body.input === 'object' ? (body.input as Record<string, unknown>) : {};
     if (kind !== 'ask' && kind !== 'doc' && kind !== 'image' && kind !== 'taskdraft') throw new Refusal(400, 'VALIDATION', '依頼の種類が正しくありません。');
     if ((kind === 'ask' || kind === 'doc') && input.model !== undefined && input.model !== 'auto') throw new Refusal(400, 'MODEL_UNAVAILABLE', 'このモデルは、いまは使えません。');
-    const active = [...this.jobs.values()].filter((j) => {
-      if (j.owner !== me.taskUser) return false;
-      this.advance(j, now);
-      const state = this.stateOf(j);
-      return state === 'queued' || state === 'running';
-    });
-    if (active.length >= MAX_ACTIVE) throw new Refusal(429, 'TOO_MANY_JOBS', `同時に頼める依頼は ${MAX_ACTIVE} 件までです。終わってから、もう一度依頼してください。`);
     return this.addJob(kind, me.taskUser, input, now);
   }
 
@@ -469,7 +460,7 @@ export class DemoBotHost {
 
   // ---- リマインド
 
-  private reminderView(r: StoredReminder, me: Person, people: Person[]): AssistantReminder {
+  private reminderView(r: StoredReminder, people: Person[]): AssistantReminder {
     return {
       id: r.id,
       text: r.text,
@@ -478,9 +469,9 @@ export class DemoBotHost {
       creator: this.named(r.creator, people),
       target: this.named(r.target, people),
       channel: REMINDER_CHANNEL,
-      // Discord と同じ規則：完了は登録者・対象・役員、削除は登録者・役員。
-      canComplete: me.admin || r.creator === me.taskUser || r.target === me.taskUser,
-      canDelete: me.admin || r.creator === me.taskUser,
+      // Discord と同じ規則：完了も削除も委員なら誰でも。
+      canComplete: true,
+      canDelete: true,
     };
   }
 
@@ -488,7 +479,7 @@ export class DemoBotHost {
     const list = this.reminders
       .filter((r) => scope === 'all' || r.creator === me.taskUser || r.target === me.taskUser)
       .sort((a, b) => a.dueMs - b.dueMs)
-      .map((r) => this.reminderView(r, me, people));
+      .map((r) => this.reminderView(r, people));
     return { reminders: list, snapshotAt: jstIso(now - 20_000) };
   }
 
@@ -505,15 +496,13 @@ export class DemoBotHost {
     const reminder: StoredReminder = { id: this.reminderSeq++, text, dueMs, repeat, creator: me.taskUser, target: target.taskUser };
     this.reminders.push(reminder);
     return this.instantJob('remind', 'create', me.taskUser, body, now, {
-      result: { text: '', files: [], message: 'リマインドを登録しました（デモのため、Discord には知らせません）。', reminder: this.reminderView(reminder, me, people) },
+      result: { text: '', files: [], message: 'リマインドを登録しました（デモのため、Discord には知らせません）。', reminder: this.reminderView(reminder, people) },
     });
   }
 
-  private reminderAction(id: number, action: 'done' | 'delete', me: Person, now: number, people: Person[]): DemoJob {
+  private reminderAction(id: number, action: 'done' | 'delete', me: Person, now: number): DemoJob {
     const reminder = this.reminders.find((r) => r.id === id);
     if (!reminder) throw new Refusal(404, 'NOT_FOUND', 'リマインドが見つかりません。');
-    const view = this.reminderView(reminder, me, people);
-    if (action === 'done' ? !view.canComplete : !view.canDelete) throw new Refusal(403, 'FORBIDDEN', 'このリマインドは操作できません。');
     let message = '削除しました。';
     if (action === 'done' && reminder.repeat !== 'none') {
       // 繰り返しは次の期限へ進める（今より後になるまで）。
@@ -531,7 +520,7 @@ export class DemoBotHost {
     const ids = Array.isArray(body.targetIds) ? body.targetIds : [];
     const targets = people.filter((p) => ids.includes(p.id));
     const text = cleanText(String(body.text ?? ''));
-    if (targets.length === 0 || !text || text.length > 500) throw new Refusal(400, 'VALIDATION', '知らせを送れる委員がいないか、本文が正しくありません。');
+    if (targets.length === 0 || !text || text.length > 1900) throw new Refusal(400, 'VALIDATION', '知らせを送れる委員がいないか、本文が正しくありません。');
     return this.instantJob('remind', 'notice', me.taskUser, body, now, {
       result: { text: '', files: [], message: `${targets.length} 人に知らせました（デモのため、実際には送っていません）。` },
     });
@@ -826,7 +815,7 @@ function mailAnswer(content: string): { result: AssistantJobResult; files: MadeF
     reply ? 'ご連絡ありがとうございます。' : 'はじめてご連絡いたします。',
     `${sender || '【差出人】'}の【氏名】です。`,
     '',
-    `${short(purpose, 300)}`,
+    purpose,
     '',
     'ご都合のよい日時をお知らせいただけますと幸いです。',
     'どうぞよろしくお願いいたします。',
@@ -882,7 +871,7 @@ function rosterOf(input: Record<string, unknown>): RosterLike[] {
     .filter((r) => typeof r.id === 'string' && TASK_USER_ID.test(r.id) && typeof r.name === 'string')
     .map((r) => ({
       id: r.id!,
-      name: r.name!.slice(0, 40),
+      name: r.name!,
       departments: Array.isArray(r.departments) ? r.departments.filter((d): d is string => typeof d === 'string') : [],
       lead: Number(r.lead) || 0,
       helper: Number(r.helper) || 0,
@@ -894,19 +883,18 @@ function splitOverview(overview: string): string[] {
   const pieces = overview
     .split(/[\n。．、，,;；]/)
     .map((p) => cleanText(p).replace(/(まで|など)$/, ''))
-    .filter((p) => p.length > 0)
-    .map((p) => p.slice(0, 60));
-  return [...new Set(pieces)].slice(0, 6);
+    .filter((p) => p.length > 0);
+  return [...new Set(pieces)];
 }
 
 export function taskDraftFor(input: Record<string, unknown>, now: number): TaskDraft {
   const today = jstDay(now);
-  const limit = jstDay(now + 365 * DAY);
+  const limit = jstDay(now + 5 * 366 * DAY);
   const wanted = typeof input.deadline === 'string' ? input.deadline : null;
   const deadline = wanted && /^\d{4}-\d{2}-\d{2}$/.test(wanted) && wanted >= today && wanted <= limit ? wanted : null;
   const hinted = Array.isArray(input.tags) ? input.tags.filter((t): t is string => typeof t === 'string' && DEPARTMENT.test(t)) : [];
   const parentRaw = input.parent && typeof input.parent === 'object' ? (input.parent as { id?: unknown; title?: unknown }) : null;
-  const parentTask = parentRaw && typeof parentRaw.id === 'string' && TASK_USER_ID.test(parentRaw.id) ? { id: parentRaw.id, title: String(parentRaw.title ?? '').slice(0, 120) } : null;
+  const parentTask = parentRaw && typeof parentRaw.id === 'string' && TASK_USER_ID.test(parentRaw.id) ? { id: parentRaw.id, title: String(parentRaw.title ?? '').slice(0, TASK_LIMITS.titleMax) } : null;
   const pieces = splitOverview(String(input.overview ?? ''));
   const topic = pieces[0] ?? '依頼の内容';
   const steps = pieces.length >= 3 ? pieces.slice(1) : pieces.length === 2 ? pieces : [`${topic}の段取りを決める`, `${topic}に要る物と人をそろえる`, `${topic}のあとの片付けと報告`];
@@ -924,8 +912,8 @@ export function taskDraftFor(input: Record<string, unknown>, now: number): TaskD
     const tags = hinted.length > 0 ? hinted : (lead?.departments.filter((d) => DEPARTMENT.test(d)).slice(0, 1) ?? []);
     const alternatives: TaskDraftPerson[] = order.slice(helper ? 2 : 1, helper ? 4 : 3).map((r) => ({ id: r.id, name: r.name, facts: facts(r) }));
     return {
-      title: title.slice(0, 120),
-      tags: tags.length > 0 ? tags.slice(0, 5) : ['kikaku'],
+      title: title.slice(0, TASK_LIMITS.titleMax),
+      tags: tags.length > 0 ? tags : ['kikaku'],
       deadline,
       purpose: `${topic}を予定どおりに進めるため。`,
       deliverable: `${title}が済んだことの記録（写真・一覧など）。`,
@@ -942,7 +930,7 @@ export function taskDraftFor(input: Record<string, unknown>, now: number): TaskD
     };
   };
   const parent = !parentTask && steps.length >= 2 ? item(pieces.length >= 3 ? topic : `${topic}（全体）`, false) : null;
-  const items = steps.slice(0, 5).map((s, i) => item(s, i === 0 && roster.length >= 3));
+  const items = steps.map((s, i) => item(s, i === 0 && roster.length >= 3));
   return {
     parent,
     items,

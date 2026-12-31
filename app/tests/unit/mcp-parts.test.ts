@@ -351,7 +351,7 @@ describe('the connections of assistants', () => {
     expect(store.create(input()).dropped?.map((c) => c.id)).toEqual([first.connection.id]);
   });
 
-  it('keeps ten connections a member, lists the newest first, and ends them by ID, by token and by account', () => {
+  it('keeps a hundred connections a member, lists the newest first, and ends them by ID, by token and by account', () => {
     const store = McpConnections.memory(options());
     const first = store.create(input());
     for (let i = 0; i < MAX_CONNECTIONS_PER_MEMBER; i += 1) {

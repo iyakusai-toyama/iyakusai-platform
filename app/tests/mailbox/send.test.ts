@@ -13,6 +13,7 @@ import { buildRawMail, ComposeError } from '../../src/server/mailbox/compose.js'
 import { parseRawMail } from '../../src/server/mailbox/parse.js';
 import { dotStuff, smtpTransport, SmtpError, type MailTransport, type SmtpEnvelope, type SmtpSettings } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
+import { recipientText } from '../../src/shared/contacts.js';
 import { parseRecipient, splitRecipients } from '../../src/shared/mailbox.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
@@ -34,7 +35,7 @@ describe('the "send" settings', () => {
       fromName: '合成 医学薬学祭実行委員会',
       mailboxIds: ['contact', 'sponsorship'],
       maxAttachmentBytes: 15 * 1024 * 1024,
-      maxRecipients: 30,
+      maxRecipients: 99,
     });
     expect(config({ ...SEND, smtpPort: 587 }).send?.smtp.security).toBe('starttls');
     expect(testMailboxConfig('/tmp/unused').send).toBeNull();
@@ -144,6 +145,16 @@ describe('the message builder', () => {
     expect(parseRecipient('<c@partner.example>')).toEqual({ name: null, address: 'c@partner.example' });
     expect(parseRecipient('山田 様 c@partner.example')).toBeNull();
     expect(parseRecipient('x@y')).toBeNull();
+  });
+
+  it('takes the longest name of the address book, and writes it on lines a mail may have', async () => {
+    for (const name of [`株式会社${'合'.repeat(196)}`, `The ${'Longest Company '.repeat(24)}Ltd.`]) {
+      const parsed = parseRecipient(recipientText(name, 'a@partner.example'));
+      expect(parsed).toEqual({ name, address: 'a@partner.example' });
+      const raw = buildRawMail({ ...base, to: [parsed!] });
+      expect(Math.max(...raw.toString('latin1').split('\r\n').map((l) => l.length))).toBeLessThanOrEqual(998);
+      expect((await parseRawMail(raw)).to).toEqual([{ name, address: 'a@partner.example' }]);
+    }
   });
 
   it('doubles a leading dot for SMTP', () => {
@@ -529,13 +540,37 @@ describe('sending from the mailbox', () => {
     expect(await bad({ to: [] })).toEqual([422, 'to']);
     expect(await bad({ to: ['山田 様'] })).toEqual([422, 'to']);
     expect(await bad({ cc: ['x@y'] })).toEqual([422, 'cc']);
-    expect(await bad({ to: Array.from({ length: 31 }, (_, i) => `p${i}@partner.example`) })).toEqual([422, 'to']);
+    expect(await bad({ to: Array.from({ length: 60 }, (_, i) => `p${i}@partner.example`), bcc: Array.from({ length: 40 }, (_, i) => `q${i}@partner.example`) })).toEqual([422, 'to']);
     expect(await bad({ subject: '  ' })).toEqual([422, 'subject']);
     expect(await bad({ subject: '件名\nBcc: x@partner.example' })).toEqual([422, 'subject']);
     expect(await bad({ body: '' })).toEqual([422, 'body']);
     expect(await bad({}, [{ name: 'big.bin', type: 'application/octet-stream', content: Buffer.alloc(15 * 1024 * 1024 + 1000) }])).toEqual([422, 'attachments']);
-    expect(await bad({}, Array.from({ length: 11 }, (_, i) => ({ name: `f${i}.txt`, type: 'text/plain', content: Buffer.from('x') })))).toEqual([422, 'attachments']);
+    expect(await bad({}, Array.from({ length: 201 }, (_, i) => ({ name: `f${i}.txt`, type: 'text/plain', content: Buffer.from('x') })))).toEqual([422, 'attachments']);
     expect(sent).toHaveLength(0);
+  });
+
+  it('sends to as many as Gmail takes, says how to split more, and sends to BCC only with the From address in To', async () => {
+    const chair = await signIn(CHAIR, '21000001');
+    await call('PUT', '/api/mail/admin/access', { cookie: chair.cookie, body: { userId: chair.id, mailboxId: 'sponsorship', send: true } });
+    const people = (n: number) => Array.from({ length: n }, (_, i) => `p${i}@partner.example`);
+    const post = (changes: Record<string, unknown>, files: { name: string; type: string; content: Buffer }[] = []) => call('POST', '/api/mail/send', { cookie: chair.cookie, raw: form(message(changes), files) });
+    expect((await post({ to: people(99) })).status).toBe(200);
+    // With the archive, the hundred Gmail takes in one mail.
+    expect(sent[0]!.envelope.to).toHaveLength(100);
+    // The same address twice counts once.
+    expect((await post({ to: people(99), cc: people(20) })).status).toBe(200);
+    const over = await post({ to: people(210) });
+    expect(over.status).toBe(422);
+    expect(over.json.message).toBe('Gmail が 1 通で送れるのは 100 件までで、記録用の BCC に 1 件使うため、1 通の宛先・CC・BCC は合わせて 99 件までです（いま 210 件）。宛先を 99 件以下に分けて、3 通で送信してください。');
+    expect(sent).toHaveLength(2);
+
+    expect((await post({ to: [], cc: [OUTSIDE] })).status).toBe(422);
+    const bcc = await post({ to: [], bcc: [OUTSIDE] }, Array.from({ length: 25 }, (_, i) => ({ name: `f${i}.txt`, type: 'text/plain', content: Buffer.from('x') })));
+    expect(bcc.status).toBe(200);
+    expect(sent[2]!.envelope.to).toEqual([SPONSOR, OUTSIDE, ARCHIVE]);
+    const p = await parseRawMail(sent[2]!.raw);
+    expect(p.to.map((a) => a.address)).toEqual([SPONSOR]);
+    expect(p.attachments).toHaveLength(25);
   });
 
   it('writes the reply-to address given, none for From itself, and refuses two or one it cannot read', async () => {
@@ -722,18 +757,21 @@ describe('the signature settings (2026-11-10)', () => {
     const putPresets = (cookie: string, body: unknown) => call('PUT', '/api/signature/presets', { cookie, body });
     const a = { id: 'aaaaaaaa11111111', name: ' 協賛向け ', text: '\r\n\n合成 医学薬学祭実行委員会\r\n協賛担当 合成 太郎\t\n\n' };
     const b = { id: 'bbbbbbbb22222222', name: '学内', text: '合成 太郎（企画部）' };
-    // Refused: the same one twice, a start that is not in the list, more than ten, no name, two lines of name,
-    // more than 20 lines, a control character, the standard's id, a field the API does not know.
+    // Refused: the same one twice, a start that is not in the list, no name, two lines of name, a text past the
+    // limit, a control character, the standard's id, a field the API does not know.
     expect((await putPresets(member.cookie, { presets: [a, a], defaultId: null })).status).toBe(400);
     expect((await putPresets(member.cookie, { presets: [a], defaultId: 'cccccccc33333333' })).status).toBe(400);
-    const many = Array.from({ length: 11 }, (_, i) => ({ id: `p${String(i).padStart(9, '0')}`, name: `署名${i}`, text: '合成 太郎' }));
-    expect((await putPresets(member.cookie, { presets: many, defaultId: null })).status).toBe(400);
+
     expect((await putPresets(member.cookie, { presets: [{ ...a, name: '  ' }], defaultId: null })).status).toBe(400);
     expect((await putPresets(member.cookie, { presets: [{ ...a, name: '協賛\n向け' }], defaultId: null })).status).toBe(400);
-    expect((await putPresets(member.cookie, { presets: [{ ...a, text: Array.from({ length: 21 }, (_, i) => `行${i}`).join('\n') }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, text: '行'.repeat(10_001) }], defaultId: null })).status).toBe(400);
     expect((await putPresets(member.cookie, { presets: [{ ...a, text: '合成\u0007太郎' }], defaultId: null })).status).toBe(400);
     expect((await putPresets(member.cookie, { presets: [{ ...a, id: 'standard' }], defaultId: null })).status).toBe(400);
     expect((await putPresets(member.cookie, { presets: [{ ...a, extra: 1 }], defaultId: null })).status).toBe(400);
+
+    // As many as the person likes, each with as many lines (together more than the 64 KB of other requests).
+    const many = Array.from({ length: 12 }, (_, i) => ({ id: `p${String(i).padStart(9, '0')}`, name: `署名${i}`, text: Array.from({ length: 400 }, (_, n) => `行${n} 合成 太郎`).join('\n') }));
+    expect((await putPresets(member.cookie, { presets: many, defaultId: null })).json.presets).toEqual(many);
 
     // Kept as typed, without blank lines above and spaces after; the one to start with is the person's choice.
     const set = await putPresets(member.cookie, { presets: [a, b], defaultId: b.id });

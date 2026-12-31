@@ -466,15 +466,15 @@ export class OrganizationsStore {
   }
 
   /**
-   * Takes the batch for one sending request. Only its creator; a batch that is "sending" counts as taken for ten
-   * minutes (after that it was cut off, and the items left "sending" become unknown). Returns false when taken.
+   * Takes the batch for one sending request (who may is the route's check); a batch that is "sending" counts as taken
+   * for ten minutes (after that it was cut off, and the items left "sending" become unknown). Returns false when taken.
    */
-  claimBatch(id: string, actor: string, now: string, staleBefore: string): boolean {
+  claimBatch(id: string, now: string, staleBefore: string): boolean {
     return this.tx(() => {
       const changes = Number(
         this.db
-          .prepare("UPDATE mail_batches SET status='sending', locked_at=? WHERE id=? AND created_by=? AND (status IN ('draft','partial') OR (status='sending' AND locked_at < ?))")
-          .run(now, id, actor, staleBefore).changes,
+          .prepare("UPDATE mail_batches SET status='sending', locked_at=? WHERE id=? AND (status IN ('draft','partial') OR (status='sending' AND locked_at < ?))")
+          .run(now, id, staleBefore).changes,
       );
       if (changes === 0) return false;
       // An item still "sending" was cut off mid-send: it may have gone out, so it is never sent again.
@@ -518,9 +518,15 @@ export class OrganizationsStore {
     return Number(this.db.prepare('DELETE FROM mail_batch_attachments WHERE batch_id=? AND idx=?').run(batchId, index).changes) > 0;
   }
 
-  /** The batches of one person that are started and not finished (partial): the list the screen offers to continue. */
-  openBatchesOf(userId: string, limit = 10): BatchRow[] {
-    return this.db.prepare("SELECT * FROM mail_batches WHERE created_by=? AND status='partial' ORDER BY created_at DESC LIMIT ?").all(userId, limit) as unknown as BatchRow[];
+  /**
+   * The batches started and not finished that a person can continue: their own, and those of the mailboxes they may
+   * send from. One a restart cut off (still "sending" since before `staleBefore`) counts, as claimBatch takes it.
+   */
+  openBatches(userId: string, mailboxIds: string[], staleBefore: string): BatchRow[] {
+    const boxes = mailboxIds.map(() => '?').join(',');
+    return this.db
+      .prepare(`SELECT * FROM mail_batches WHERE (created_by=? OR mailbox_id IN (${boxes})) AND (status='partial' OR (status='sending' AND locked_at < ?)) ORDER BY created_at DESC`)
+      .all(userId, ...mailboxIds, staleBefore) as unknown as BatchRow[];
   }
 
   /** Mail sent to one organization, from its history (newest first). `batchId` is null for a sent mail without one. */
@@ -559,19 +565,27 @@ export class OrganizationsStore {
     return rows.map((r) => r.d);
   }
 
+  /** Takes one message for sending, when it still is as it was listed (pending, or failed for a 再送). */
+  takeItem(batchId: string, idx: number, listed: ItemStatus): boolean {
+    return Number(this.db.prepare("UPDATE mail_batch_items SET status='sending', error=NULL WHERE batch_id=? AND idx=? AND status=?").run(batchId, idx, listed).changes) > 0;
+  }
+
   setItem(batchId: string, idx: number, patch: { status: ItemStatus; error?: string | null; receiptId?: string | null; sentAt?: string | null }): void {
     this.db
       .prepare('UPDATE mail_batch_items SET status=?, error=?, receipt_id=?, sent_at=? WHERE batch_id=? AND idx=?')
       .run(patch.status, patch.error ?? null, patch.receiptId ?? null, patch.sentAt ?? null, batchId, idx);
   }
 
-  /** Ends the sending request: the batch is "partial" while anything can still be sent, else "done". */
-  finishBatch(id: string, notice: string | null, now: string): void {
+  /**
+   * Ends the sending request that claimed the batch at `claimedAt`: the batch is "partial" while anything can still be
+   * sent, else "done". Nothing happens when another request holds it by now (this one was taken for cut off).
+   */
+  finishBatch(id: string, claimedAt: string, notice: string | null, now: string): void {
     this.db
       .prepare(
-        "UPDATE mail_batches SET status=CASE WHEN EXISTS (SELECT 1 FROM mail_batch_items WHERE batch_id=? AND status IN ('pending','failed','sending')) THEN 'partial' ELSE 'done' END, locked_at=NULL, notice=?, finished_at=? WHERE id=?",
+        "UPDATE mail_batches SET status=CASE WHEN EXISTS (SELECT 1 FROM mail_batch_items WHERE batch_id=? AND status IN ('pending','failed','sending')) THEN 'partial' ELSE 'done' END, locked_at=NULL, notice=?, finished_at=? WHERE id=? AND locked_at=?",
       )
-      .run(id, notice, now, id);
+      .run(id, notice, now, id, claimedAt);
   }
 }
 

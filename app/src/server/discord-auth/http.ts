@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionStartup, SessionUser, SignInSummary } from '../../shared/api.js';
+import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityEvent, LoginActivityEventsResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionStartup, SessionUser, SignInSummary } from '../../shared/api.js';
 import { LOGIN_EMAIL_MAX, normalizeLoginEmail } from '../../shared/login-email.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
@@ -10,7 +10,7 @@ import { ENVELOPE_PREFIX } from '../envelope/routes.js';
 import { normalizeAddress } from '../auth.js';
 import type { User } from '../domain/types.js';
 import { KdfBusyError, PASSWORD_POLICY } from '../login/password.js';
-import { loggableLoginId, type LoginAudit } from './audit.js';
+import { loggableLoginId, type LoginAudit, type LoginEvent } from './audit.js';
 import { attachRegistrationIssuer, BULK_ISSUER_PATH, ISSUER_PATH } from './bot-host.js';
 import type { DiscordAuthConfig } from './config.js';
 import type { NameRoster } from './names.js';
@@ -19,6 +19,7 @@ import { installMfaRoutes, MFA_DEVICE_COOKIE, MFA_LOGIN_COOKIE } from './mfa-htt
 import { MFA_REQUIRED, type MfaLoginRequired } from '../../shared/mfa.js';
 import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, MfaRequiredError, OwnEmailError, type RelyingParty, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
 import type { AccountStore } from './store.js';
+import { ACCOUNT_HELD, CLIENT_FAILURES, CLIENT_FAILURES_HELD, CLIENT_TRIES_HELD, CLIENT_TRIES_PER_MINUTE, CLIENT_WINDOW_MS, CODE_MAIL_HELD, EMAIL_REQUESTS_HELD } from './rate-limits.js';
 import { CardAuthError, DEVICE_DAYS } from './cards.js';
 import { staffRouteAllowed, temporaryStaffName } from './temporary-staff.js';
 
@@ -53,10 +54,7 @@ export interface StandingMember {
   identity: Awaited<ReturnType<DiscordAccountService['authenticateStanding']>>;
 }
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'strict' } as const;
-/** Failed sign-ins, and failed registrations, per client address in a 15-minute window. */
-export const CLIENT_FAILURES = 10;
-export const CLIENT_WINDOW_MS = 15 * 60_000;
-/** Sign-in log shown to access administrators. */
+/** Sign-in log shown to access administrators at first (at most ACTIVITY_EVENTS); older ones come ACTIVITY_EVENTS at a time. */
 const ACTIVITY_DAYS = 14;
 const ACTIVITY_EVENTS = 500;
 
@@ -102,7 +100,6 @@ interface Deps {
 
 const fail = (error: string, message: string) => ({ error, message });
 const REJECTED = fail('unauthenticated', 'ログインID（学籍番号）・パスワード・登録コードのいずれかが正しくないか、いまは利用できない状態です。');
-const RATE_LIMITED = fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。');
 const UNAVAILABLE = fail('unavailable', 'Discord との確認ができませんでした。しばらくしてから再試行してください。');
 const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確認するか、委員会のシステム担当に連絡してください。');
 const STUDENT_ID_REQUIRED = fail('validation', '学籍番号を入力してください（委員会の名簿にあなたの学籍番号が見つかりませんでした）。');
@@ -142,7 +139,7 @@ function sendError(reply: FastifyReply, err: unknown) {
   }
   if (err instanceof KdfBusyError) return reply.code(503).send(fail('unavailable', '現在受け付けられません。しばらくしてから再試行してください。'));
   if (err instanceof AccountError) {
-    if (err.code === 'RATE_LIMITED') return reply.code(429).send(RATE_LIMITED);
+    if (err.code === 'RATE_LIMITED') return reply.code(429).send(err.limit === 'code_mail' ? CODE_MAIL_HELD : ACCOUNT_HELD);
     if (err.code === 'DEPENDENCY_UNAVAILABLE') return reply.code(503).send(UNAVAILABLE);
     if (err.code === 'STUDENT_ID_TAKEN') return reply.code(409).send(STUDENT_ID_TAKEN);
     if (err.code === 'STUDENT_ID_REQUIRED') return reply.code(400).send(STUDENT_ID_REQUIRED);
@@ -285,7 +282,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const route = request.routeOptions.url;
     return route !== undefined && writable.has(`${request.method} ${route}`);
   };
-  const limiter = new AttemptLimiter(20, 60_000);
+  const limiter = new AttemptLimiter(CLIENT_TRIES_PER_MINUTE, 60_000);
   const loginFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
   const registerFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
   const emailRequests = new AttemptLimiter(EMAIL_CODE_REQUESTS, CLIENT_WINDOW_MS);
@@ -484,10 +481,10 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const body = loginBody.safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send(fail('invalid_request', 'ログインIDとパスワードを入力してください。'));
     const client = clientKey(request);
-    if (!limiter.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(client)) return reply.code(429).send(CLIENT_TRIES_HELD);
     if (loginFailures.blocked(client)) {
       rt.audit?.record({ at: Date.now(), kind: 'login_blocked', loginId: loggableLoginId(body.data.loginId), account: null, client, reason: 'client_limit' });
-      return reply.code(429).send(RATE_LIMITED);
+      return reply.code(429).send(CLIENT_FAILURES_HELD);
     }
     try {
       const { sessionToken, ...signIn } = await rt.service.login({ ...body.data, client, mfaDevice: singleCookie(request, MFA_DEVICE_COOKIE), rp: relyingParty(request) });
@@ -507,7 +504,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const body = emailCodeBody.safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールアドレスを入力してください。'));
     const client = clientKey(request);
-    if (!limiter.allow(client) || !emailRequests.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(client)) return reply.code(429).send(CLIENT_TRIES_HELD);
+    if (!emailRequests.allow(client)) return reply.code(429).send(EMAIL_REQUESTS_HELD);
     try {
       const { challengeId, binding, expiresInSeconds } = rt.service.requestEmailCode({ email: body.data.email, client });
       reply.setCookie(EMAIL_LOGIN_COOKIE, binding, { ...COOKIE, maxAge: expiresInSeconds });
@@ -524,10 +522,10 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const body = emailLoginBody.safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールに書かれたコードを入力してください。'));
     const client = clientKey(request);
-    if (!limiter.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(client)) return reply.code(429).send(CLIENT_TRIES_HELD);
     if (emailFailures.blocked(client)) {
       rt.audit?.record({ at: Date.now(), kind: 'email_code_failed', loginId: null, account: null, client, reason: 'client_limit' });
-      return reply.code(429).send(RATE_LIMITED);
+      return reply.code(429).send(CLIENT_FAILURES_HELD);
     }
     try {
       const { sessionToken, ...signIn } = await rt.service.verifyEmailCode({
@@ -552,10 +550,10 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const body = registerBody.safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send(fail('invalid_request', '入力の形式が正しくないか、長すぎます。'));
     const client = clientKey(request);
-    if (!limiter.allow(client)) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(client)) return reply.code(429).send(CLIENT_TRIES_HELD);
     if (registerFailures.blocked(client)) {
       rt.audit?.record({ at: Date.now(), kind: 'register_blocked', loginId: loggableLoginId(body.data.initialLoginId), account: null, client, reason: 'client_limit' });
-      return reply.code(429).send(RATE_LIMITED);
+      return reply.code(429).send(CLIENT_FAILURES_HELD);
     }
     try {
       await rt.service.completeRegistration({ ...body.data, client });
@@ -600,7 +598,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       if (!body.success) return reply.code(400).send(fail('invalid_request', '入力内容を確認してください。'));
       const token = requireToken(request, reply);
       if (!token) return reply;
-      if (!limiter.allow(clientKey(request))) return reply.code(429).send(RATE_LIMITED);
+      if (!limiter.allow(clientKey(request))) return reply.code(429).send(CLIENT_TRIES_HELD);
       try { return await action(body.data as Record<string, string | undefined>, request, reply, token); }
       catch (err) { return sendError(reply, err); }
     });
@@ -630,7 +628,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const body = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), switchAccount: z.boolean().optional() }).safeParse(request.body ?? {});
     if (!body.success) return reply.code(400).send(fail('invalid_request', '委員カードをもう一度読み取ってください。'));
     const client = clientKey(request);
-    if (!limiter.allow(client) || loginFailures.blocked(client)) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(client)) return reply.code(429).send(CLIENT_TRIES_HELD);
+    if (loginFailures.blocked(client)) return reply.code(429).send(CLIENT_FAILURES_HELD);
     try {
       const result = await rt.service.loginWithCard(body.data.token, singleCookie(request, CARD_DEVICE_COOKIE), singleCookie(request, SESSION_COOKIE), body.data.switchAccount);
       setSession(reply, result.sessionToken);
@@ -693,7 +692,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const token = requireToken(request, reply);
     if (!token) return reply;
     if (users.get(request)?.identity.temporaryStaff) return reply.code(403).send(fail('forbidden', '臨時スタッフのアカウントにはログイン用のメールアドレスを付けられません。'));
-    if (!limiter.allow(clientKey(request))) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(clientKey(request))) return reply.code(429).send(CLIENT_TRIES_HELD);
     try {
       const { challengeId, expiresInSeconds } = await rt.service.requestOwnEmailCode({ sessionToken: token, password: body.data.password, email: body.data.email, client: clientKey(request) });
       const response: OwnEmailCodeResponse = { ok: true, challengeId, expiresInSeconds };
@@ -709,7 +708,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     if (!body.success) return reply.code(400).send(fail('invalid_request', 'メールに書かれた確認コードを入力してください。'));
     const token = requireToken(request, reply);
     if (!token) return reply;
-    if (!limiter.allow(clientKey(request))) return reply.code(429).send(RATE_LIMITED);
+    if (!limiter.allow(clientKey(request))) return reply.code(429).send(CLIENT_TRIES_HELD);
     try {
       return await rt.service.confirmOwnEmail({ sessionToken: token, challengeId: body.data.challengeId, code: body.data.code.normalize('NFKC').trim(), client: clientKey(request) });
     } catch (err) {
@@ -742,6 +741,18 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     return { ok: true };
   });
 
+  const activityParams = z.strictObject({ before: z.iso.datetime() });
+  const activityEvent = (e: LoginEvent, nameOf: ReadonlyMap<string, string | null>): LoginActivityEvent => ({
+    at: iso(e.at)!,
+    kind: e.kind,
+    loginId: e.loginId,
+    account: e.account,
+    name: e.account ? (nameOf.get(e.account) ?? null) : null,
+    client: e.client,
+    reason: e.reason ?? null,
+    site: e.site ?? null,
+  });
+
   // Access administrators look into sign-ins: every account's record and the sign-in log (no secrets).
   app.get('/api/auth/admin/activity', async (request, reply) => {
     const current = users.get(request);
@@ -749,7 +760,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログインの記録は権限管理者だけが見られます。'));
     const activity = rt.service.accountActivity();
     const nameOf = new Map(activity.map((a) => [a.initialLoginId, rt.names.nameOf(a.discordUserId)]));
-    const now = Date.now();
+    const since = Date.now() - ACTIVITY_DAYS * 86_400_000;
+    const log = rt.audit?.page({ since, limit: ACTIVITY_EVENTS }) ?? { events: [], capped: false, more: false };
     const response: LoginActivityResponse = {
       accounts: activity
         .map((a) => ({
@@ -766,17 +778,9 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
           sessions: a.sessions,
         }))
         .sort((x, y) => x.initialLoginId.localeCompare(y.initialLoginId)),
-      events: (rt.audit?.recent(now - ACTIVITY_DAYS * 86_400_000, ACTIVITY_EVENTS) ?? []).map((e) => ({
-        at: iso(e.at)!,
-        kind: e.kind,
-        loginId: e.loginId,
-        account: e.account,
-        name: e.account ? (nameOf.get(e.account) ?? null) : null,
-        client: e.client,
-        reason: e.reason ?? null,
-        site: e.site ?? null,
-      })),
-      days: ACTIVITY_DAYS,
+      events: log.events.map((e) => activityEvent(e, nameOf)),
+      eventsSince: iso(log.capped ? log.events.at(-1)!.at : since)!,
+      moreEvents: log.more,
       limits: {
         accountTriesPer10Min: ACCOUNT_TRIES_PER_10_MIN,
         accountFailuresPerDay: ACCOUNT_FAILURES_PER_DAY,
@@ -784,6 +788,20 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
         clientWindowMinutes: CLIENT_WINDOW_MS / 60_000,
       },
     };
+    return response;
+  });
+
+  // The log before what the screen has: the events before `before` (the time of the oldest it shows; in the path, as no
+  // route here takes a query).
+  app.get('/api/auth/admin/activity/events/:before', async (request, reply) => {
+    const current = users.get(request);
+    if (!current) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログインの記録は権限管理者だけが見られます。'));
+    const params = activityParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send(fail('invalid_request', '日時の形式が正しくありません。'));
+    const nameOf = new Map(rt.service.accountActivity().map((a) => [a.initialLoginId, rt.names.nameOf(a.discordUserId)]));
+    const log = rt.audit?.page({ before: Date.parse(params.data.before), limit: ACTIVITY_EVENTS }) ?? { events: [], more: false };
+    const response: LoginActivityEventsResponse = { events: log.events.map((e) => activityEvent(e, nameOf)), moreEvents: log.more };
     return response;
   });
 

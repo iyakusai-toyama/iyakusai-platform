@@ -32,13 +32,15 @@ DEFAULT_TIMEOUT_SEC = 15            # 取り決め C-3: 応答の待ち時間は
 MAX_RESPONSE_BYTES = 64 * 1024
 MESSAGE_LIMIT = 2000                # Discord の 1 メッセージの上限
 APP_MESSAGE_MAX = 600               # アプリの message をそのまま見せるときの上限
-CONSENT_TTL = timedelta(minutes=5)  # expiresAt が読めないときの既定(アプリの確認の有効期限)
+CONSENT_TTL = timedelta(days=1)     # expiresAt が読めないときの既定(アプリの確認の有効期限と同じ)
 JST = timezone(timedelta(hours=9))
 
 NOT_CONFIGURED = "この機能は設定されていません。"
 WRONG_PLACE = ("このコマンドは #公式line転送 のフォーラムの、団体ごとのスレッドの中でだけ使えます。"
                "返信したい団体のスレッドを開いてから使ってください。")
 IRREVOCABLE = "⚠️ 送るとすぐ相手の LINE に届き、取り消せません。"
+# 本人にだけ見えるメッセージは Discord を開き直すと消える。ボタンは Bot の再起動でも使えなくなる
+IF_GONE = "この表示が消えたり、ボタンが使えなくなったりしたら(Discord を開き直したとき・Bot の再起動)、もう一度 /line返信 から。"
 
 # custom_id = "lnr:<send|stop>:<Discord のユーザー ID>:<consentId>"(Discord の上限 100 文字に収める)
 CONSENT_ID = re.compile(r"[A-Za-z0-9._~-]{1,64}")
@@ -54,7 +56,7 @@ ERROR_TEXT = {
     "quota": "今月の送信の上限に達しているため送れません。",
     "invalid": f"本文が送れない形です(1〜{TEXT_MAX} 字)。",
     "unavailable": "いま公式LINE に送れません。時間をおいてもう一度試してください。",
-    "expired": "確認の期限(5 分)が切れたか、もう使われています。送り直すときは、もう一度 /line返信 から。",
+    "expired": "確認の期限(1 日)が切れたか、もう使われています。送り直すときは、もう一度 /line返信 から。",
     "unauthorized": "Bot とアプリの鍵が合いません。システム担当に連絡してください(送っていません)。",
     "disabled": "アプリ側でこの機能が有効になっていません。システム担当に連絡してください(送っていません)。",
     "bad_response": "アプリの応答が読めませんでした(送っていません)。",
@@ -299,14 +301,15 @@ def escape_name(name: str) -> str:
 
 def confirm_text(preview: Preview, text: str) -> tuple[str, bool]:
     """本人にだけ見せる確認。戻り値の bool は「本文が長いので全文をファイルで添える」。"""
-    deadline = preview.expires_at.astimezone(JST).strftime("%H:%M")
+    until = preview.expires_at.astimezone(JST)
+    deadline = f"{until.month}/{until.day} {until:%H:%M}"
     head = [
         "**公式LINE への送信の確認**(あなたにだけ見えています)",
         f"宛先: **{escape_name(preview.org_name)}**({preview.recipients} 通)",
         preview.message,
         "本文:",
     ]
-    tail = [IRREVOCABLE, f"よければ「送信する」、やめるなら「やめる」。確認は {deadline} まで有効です。"]
+    tail = [IRREVOCABLE, f"よければ「送信する」、やめるなら「やめる」。確認は {deadline} まで有効です。{IF_GONE}"]
     fixed = len("\n".join(head + tail)) + 2
     body = quote(text)
     attach = False
@@ -345,7 +348,7 @@ TRANSPORT_SEND = ("❓ アプリの応答がありませんでした。届いた
                   "二重に送らないよう、アプリの送信記録を確かめてから送り直してください。")
 STOPPED = "やめました。公式LINE には送っていません。"
 NOT_YOURS = "⚠️ これはほかの人の確認です。押せるのは /line返信 を使った本人だけです。"
-STALE = ("⚠️ この確認はもう使えません(送信済み・取り消し済み・期限切れ・Bot の再起動のどれか)。"
+STALE = ("⚠️ この確認はもう使えません(送信済み・取り消し済み・期限切れ・同じスレッドでの確認のやり直し・Bot の再起動のどれか)。"
          "この操作では何も送っていません。送るときは、もう一度 /line返信 から。")
 SENDING = "送信しています…"
 RECORD_FAILED = "\n(スレッドへの記録の投稿に失敗しました。送信そのものは上のとおりです)"

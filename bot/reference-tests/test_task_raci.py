@@ -82,7 +82,7 @@ class CleanTests(unittest.TestCase):
                          (("user", B), ("dept", "kaikei")))                             # 名前でも受け、同じものは 1 つに
         self.assertEqual(D.clean_raci("accountable", [["dept", "yakuin"]]), (("dept", "yakuin"),))
 
-    def test_bad_entries_and_limits(self):
+    def test_bad_entries_and_only_one_accountable(self):
         for bad in (None, "u:1", [("user", 0)], [("user", True)], [("user", "9301")], [("dept", "nowhere")],
                     [("team", 1)], [("user",)], [1]):
             with self.assertRaises(D.TaskError):
@@ -90,9 +90,7 @@ class CleanTests(unittest.TestCase):
         with self.assertRaises(D.TaskError) as caught:
             D.clean_raci("accountable", [("user", A), ("dept", "yakuin")])
         self.assertIn("承認は 1 つ（人か部署）だけです", caught.exception.details)
-        D.clean_raci("consulted", [("user", 100 + i) for i in range(D.RACI_MAX["consulted"])])
-        with self.assertRaises(D.TaskError):
-            D.clean_raci("consulted", [("user", 100 + i) for i in range(D.RACI_MAX["consulted"] + 1)])
+        self.assertEqual(len(D.clean_raci("consulted", [("user", 100 + i) for i in range(60)])), 60)
 
     def test_history_value_round_trips(self):
         entries = (("user", A), ("dept", "kaikei"))

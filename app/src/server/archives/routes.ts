@@ -31,7 +31,7 @@ const messagesQuery = z.object({
   start: z.coerce.number().int().min(1).max(1_000_000).optional(),
   around: z.coerce.number().int().min(1).max(1_000_000).optional(),
 });
-const searchQuery = z.object({ q: z.string().trim().min(1).max(ARCHIVE_LIMITS.query) });
+const searchQuery = z.object({ q: z.string().trim().min(1).max(ARCHIVE_LIMITS.query), skip: z.coerce.number().int().min(0).max(1_000_000).default(0) });
 const fileParams = z.object({
   spaceId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   seq: z.coerce.number().int().min(1).max(1_000_000),
@@ -111,8 +111,8 @@ export function registerArchiveRoutes(app: FastifyInstance, archive: GchatArchiv
 
   app.get('/api/archives/gchat/search', async (request): Promise<ArchiveSearchPage> => {
     reader(request);
-    const { q } = deps.parse(searchQuery, request.query);
-    const { hits, more } = archive.search(q, ARCHIVE_LIMITS.search);
+    const { q, skip } = deps.parse(searchQuery, request.query);
+    const { hits, more } = archive.search(q, ARCHIVE_LIMITS.search, skip);
     return { query: q, hits, more };
   });
 

@@ -60,12 +60,17 @@ import { changedFields, type BatchRow, type HistoryRaw, type ItemStatus, type Or
 //   the same rule as the contacts;
 // - deleting an organization or a template: access administrators;
 // - a mail batch (下見・添付・送信): the member, the mail screens' sign-in gate (the same idle limit and trial list),
-//   and a send grant on the From mailbox. Only the member who made a batch can look at it, change it or send it.
+//   and a send grant on the From mailbox. A draft is its maker's alone; once it was started, every member who may
+//   send from its mailbox can open it and send what is left (2026-12-31: it used to stop with its maker).
 
 const SEND_STALE_MS = 10 * 60_000;
+/** A mail's text: at its longest it does not fit the app's 64 KB request. */
+const TEXT_BODY_LIMIT = 1024 * 1024;
 const HISTORY_REVERTABLE = ['updated', 'imported', 'reverted'];
-/** The most organizations one request names: the size of a request, not a rule (an import takes as many rows). */
+/** The most organizations one request names. */
 const BATCH_REQUEST_MAX = 1000;
+/** One organization with a long description and a long note (the server's own limit is 64 KB). */
+const ORG_BODY_MAX = 1024 * 1024;
 
 export interface OrganizationRouteDeps extends ContactRouteDeps {
   contacts: ContactsStore | null;
@@ -108,7 +113,8 @@ const importBody = z.strictObject({
   fiscalYear: z.number().int().min(ORG_LIMITS.fiscalYearMin).max(ORG_LIMITS.fiscalYearMax),
   defaultKind: z.enum(ORG_KINDS),
   mapping: z.record(z.string().max(20), z.number().int().min(0).max(ORG_LIMITS.importColumns - 1).nullable()),
-  rows: z.array(z.array(z.string().max(2000)).max(ORG_LIMITS.importColumns)).min(1).max(ORG_LIMITS.importRows),
+  // A cell too long for its field is said for its row in the plan (planImport), not refused with the whole file.
+  rows: z.array(z.array(z.string()).max(ORG_LIMITS.importColumns)).min(1).max(ORG_LIMITS.importRows),
   /** The physical line of each row in the sheet (a blank line or a line break in a cell moves the numbers). */
   lines: z.array(z.number().int().min(1).max(1_000_000)).max(ORG_LIMITS.importRows).optional(),
   /** The plan token of the dry run the screen shows; the commit is refused when the plan has changed since. */
@@ -131,7 +137,7 @@ const sendBody = z.strictObject({
   afterIndex: z.number().int().min(-1).max(100_000).optional(),
 });
 
-const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean).slice(0, 10) : []);
+const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean) : []);
 const ITEM_STATUSES: ItemStatus[] = ['pending', 'sending', 'sent', 'failed', 'unknown', 'skipped'];
 /** A write the import makes once every row is checked (a new organization, or the changes to one). */
 type ImportWrite = { kind: 'create'; data: OrgInput } | { kind: 'update'; id: string; version: number; data: OrgInput };
@@ -151,7 +157,7 @@ function checked<T>(fn: () => T): T {
 
 // eslint-disable-next-line no-control-regex
 const FILENAME_CONTROL = /[\u0000-\u001f\u007f]/g;
-const attachmentName = (name: string | undefined) => (name ?? '').replace(FILENAME_CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 200) || 'attachment';
+const attachmentName = (name: string | undefined) => (name ?? '').replace(FILENAME_CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 255) || 'attachment';
 const attachmentType = (type: string | undefined) => {
   const t = (type ?? '').toLowerCase().trim();
   return /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/.test(t) ? t : 'application/octet-stream';
@@ -364,7 +370,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     return detail(row, user);
   });
 
-  app.post('/api/organizations', async (request, reply) => {
+  app.post('/api/organizations', { bodyLimit: ORG_BODY_MAX }, async (request, reply) => {
     const user = member(request);
     const data = checked(() => validateOrg(request.body));
     checkLinks(data);
@@ -372,7 +378,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     return reply.code(201).send(detail(store.create(data, user.id, deps.clock()), user));
   });
 
-  app.put('/api/organizations/:orgId', async (request): Promise<OrgDetailResponse> => {
+  app.put('/api/organizations/:orgId', { bodyLimit: ORG_BODY_MAX }, async (request): Promise<OrgDetailResponse> => {
     const user = member(request);
     const { orgId } = deps.parse(orgParams, request.params);
     const body = deps.parse(updateBody, request.body);
@@ -432,7 +438,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
 
   // ---- import (下見 with dryRun, then the same request without it)
 
-  app.post('/api/organizations/import', { bodyLimit: 2 * 1024 * 1024 }, async (request): Promise<OrgImportResponse> => {
+  app.post('/api/organizations/import', { bodyLimit: 16 * 1024 * 1024 }, async (request): Promise<OrgImportResponse> => {
     const user = member(request);
     const body = deps.parse(importBody, request.body);
     if (body.lines && body.lines.length !== body.rows.length) throw new DomainError('validation', '取り込む行の番号と行の数が合いません。CSV を選び直してください。');
@@ -573,13 +579,13 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     return store.templates().map(templateView);
   });
 
-  app.post('/api/organizations/templates', async (request, reply) => {
+  app.post('/api/organizations/templates', { bodyLimit: TEXT_BODY_LIMIT }, async (request, reply) => {
     const user = member(request);
     const input = checked(() => validateTemplate(request.body));
     return reply.code(201).send(templateView(store.createTemplate(input, user.id, deps.clock())));
   });
 
-  app.put('/api/organizations/templates/:templateId', async (request): Promise<OrgTemplateView> => {
+  app.put('/api/organizations/templates/:templateId', { bodyLimit: TEXT_BODY_LIMIT }, async (request): Promise<OrgTemplateView> => {
     const user = member(request);
     const { templateId } = deps.parse(templateParams, request.params);
     const body = deps.parse(templateBody, request.body);
@@ -601,9 +607,10 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
   // 送信 (POST send)
 
   /** The From mailbox the person may send from now (the sending service's own check is repeated when it sends). */
+  const sendableBoxes = (user: User) => deps.sender?.options(user).from ?? [];
   const fromBox = (user: User, mailboxId: string): { mailboxId: string; address: string } => {
-    const sender = sendingOrFail();
-    const box = sender.options(user).from.find((m) => m.mailboxId === mailboxId);
+    sendingOrFail();
+    const box = sendableBoxes(user).find((m) => m.mailboxId === mailboxId);
     if (!box) throw new DomainError('forbidden', 'この受信箱のアドレスから送信する権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
     return { mailboxId: box.mailboxId, address: box.address };
   };
@@ -686,6 +693,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
       templateName: b.template_name,
       subject: b.subject,
       createdAt: b.created_at,
+      createdByName: nameOf(b.created_by),
       counts,
       items: items.map((i): OrgMailItem => ({
         index: i.idx,
@@ -709,16 +717,17 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
   const batchSummary = (b: BatchRow): OrgMailBatchSummary => {
     const counts = Object.fromEntries(ITEM_STATUSES.map((k) => [k, 0])) as Record<ItemStatus, number>;
     for (const i of store.batchItems(b.id)) counts[i.status] = (counts[i.status] ?? 0) + 1;
-    return { id: b.id, subject: b.subject, mailboxAddress: b.mailbox_address, createdAt: b.created_at, counts };
+    return { id: b.id, subject: b.subject, mailboxAddress: b.mailbox_address, createdAt: b.created_at, createdByName: nameOf(b.created_by), counts };
   };
 
-  const ownBatch = (userId: string, batchId: string): BatchRow => {
+  /** The batch, when the person may open it: its maker, and once it was started everyone who may send from its mailbox. */
+  const openBatch = (user: User, batchId: string): BatchRow => {
     const b = store.batch(batchId);
-    if (!b || b.created_by !== userId) throw notFound();
+    if (!b || (b.created_by !== user.id && (b.status === 'draft' || !sendableBoxes(user).some((m) => m.mailboxId === b.mailbox_id)))) throw notFound();
     return b;
   };
 
-  app.post('/api/organizations/mail/batches', async (request, reply) => {
+  app.post('/api/organizations/mail/batches', { bodyLimit: TEXT_BODY_LIMIT }, async (request, reply) => {
     const user = mailMember(request);
     const body = deps.parse(batchBody, request.body);
     const from = fromBox(user, body.mailboxId);
@@ -756,19 +765,20 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     return reply.code(201).send(batchView(batch));
   });
 
-  /** The batches of this person that are started and not finished, for the screen to offer again. */
+  /** The batches started and not finished that this person can continue: their own, and those of the mailboxes they may send from. */
   // The screen asks for this list on every reload: the mail's sign-in is checked without recording a use (mailPeek),
   // so that looking at the list does not extend the time before the password is asked again.
   app.get('/api/organizations/mail/batches', async (request): Promise<{ items: OrgMailBatchSummary[] }> => {
     const user = member(request);
     deps.mailPeek(request);
-    return { items: store.openBatchesOf(user.id).map(batchSummary) };
+    const staleBefore = new Date(deps.now() - SEND_STALE_MS).toISOString();
+    return { items: store.openBatches(user.id, sendableBoxes(user).map((m) => m.mailboxId), staleBefore).map(batchSummary) };
   });
 
   app.get('/api/organizations/mail/batches/:batchId', async (request): Promise<OrgMailBatch> => {
     const user = mailMember(request);
     const { batchId } = deps.parse(batchParams, request.params);
-    return batchView(ownBatch(user.id, batchId));
+    return batchView(openBatch(user, batchId));
   });
 
   /**
@@ -781,14 +791,14 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const user = mailMember(request);
     const { batchId } = deps.parse(batchParams, request.params);
     const body = deps.parse(sendBody, request.body);
-    const batch = ownBatch(user.id, batchId);
+    const batch = openBatch(user, batchId);
     const sender = sendingOrFail();
     fromBox(user, batch.mailbox_id);
     // Finished: nothing is left to send, so the answer is the batch as it stands.
     if (batch.status === 'done') return { batch: batchView(batch), stopped: false, lastIndex: null };
     const startedMs = deps.now();
     const nowIso = new Date(startedMs).toISOString();
-    if (!store.claimBatch(batchId, user.id, nowIso, new Date(startedMs - SEND_STALE_MS).toISOString())) {
+    if (!store.claimBatch(batchId, nowIso, new Date(startedMs - SEND_STALE_MS).toISOString())) {
       throw new DomainError('conflict', 'この一斉送信はいま送信中です。少し待ってから画面を確認してください。');
     }
     let notice: string | null = null;
@@ -804,7 +814,8 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
           store.skipItem(batchId, item.idx, held);
           continue;
         }
-        store.setItem(batchId, item.idx, { status: 'sending' });
+        // Another request took the batch over (this one was held up for long): the message is that request's now.
+        if (!store.takeItem(batchId, item.idx, item.status)) continue;
         const to = item.to_name ? recipientText(item.to_name, item.to_address) : item.to_address;
         try {
           const result = await sender.sendMail(
@@ -844,9 +855,10 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
         }
       }
     } finally {
-      store.finishBatch(batchId, notice, new Date(deps.now()).toISOString());
+      store.finishBatch(batchId, nowIso, notice, new Date(deps.now()).toISOString());
     }
-    return { batch: batchView(ownBatch(user.id, batchId)), stopped, lastIndex };
+    // Not openBatch: someone else's grant may have gone while it was sent, and they still need to read where it stopped.
+    return { batch: batchView(store.batch(batchId)!), stopped, lastIndex };
   });
 
   // Shared attachments of a draft: the same files go with every message of the batch. Multipart, in a scope of its
@@ -856,7 +868,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     scope.post('/api/organizations/mail/batches/:batchId/attachments', { bodyLimit: deps.attachmentBytes + 1024 * 1024 }, async (request): Promise<OrgMailBatch> => {
       const user = mailMember(request);
       const { batchId } = deps.parse(batchParams, request.params);
-      const batch = ownBatch(user.id, batchId);
+      const batch = openBatch(user, batchId);
       fromBox(user, batch.mailbox_id);
       if (batch.status !== 'draft') throw new DomainError('validation', 'この一斉送信は送信が始まっているため、添付は変えられません。');
       if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data の形式で添付を送ってください。');
@@ -875,16 +887,16 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
       const total = current.reduce((n, a) => n + a.size, 0) + files.reduce((n, f) => n + f.content.length, 0);
       if (total > deps.attachmentBytes) throw new DomainError('validation', `添付ファイルは合わせて ${Math.floor(deps.attachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
       store.addBatchAttachments(batchId, files);
-      return batchView(ownBatch(user.id, batchId));
+      return batchView(openBatch(user, batchId));
     });
   });
 
   app.delete('/api/organizations/mail/batches/:batchId/attachments/:attachmentIndex', async (request): Promise<OrgMailBatch> => {
     const user = mailMember(request);
     const { batchId, attachmentIndex } = deps.parse(attachmentParams, request.params);
-    const batch = ownBatch(user.id, batchId);
+    const batch = openBatch(user, batchId);
     if (batch.status !== 'draft') throw new DomainError('validation', 'この一斉送信は送信が始まっているため、添付は外せません。');
     if (!store.removeBatchAttachment(batchId, Number(attachmentIndex))) throw notFound();
-    return batchView(ownBatch(user.id, batchId));
+    return batchView(openBatch(user, batchId));
   });
 }

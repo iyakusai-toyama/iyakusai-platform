@@ -6,9 +6,8 @@ import { cleanSenderDomain, senderDomainProblem } from '../../src/shared/feature
 import { featureSettingsLevel, featureWatchLevels } from '../../src/shared/feature-config.js';
 import { FEATURE_SETTINGS_FILE, FeatureSettings, FeatureSettingsError, type FeatureSettingsBase } from '../../src/server/ops/feature-settings.js';
 
-// 設定 › 機能の設定 (2026-12-11): the values saved on the screen are only ever stricter than the files' (worked out on
-// every read, so a file lowered later still wins), each save is recorded, a broken file falls back to the files' values
-// and says why, and a broken part leaves the others in force. Synthetic domains and user IDs only.
+// 設定 › 機能の設定: the monthly LINE limit and safety settings apply their own rules. Each save is recorded, a broken
+// file falls back to the files' values and says why, and a broken part leaves the others in force. Synthetic data only.
 
 const BASE: FeatureSettingsBase = {
   line: { monthlyLimit: 200, allowGroups: true },
@@ -93,16 +92,12 @@ describe('the values in force', () => {
     ]);
   });
 
-  it('never looser than the files: above the limit or the days, groups the file stops, and a sender is only added', () => {
+  it('rejects invalid limits and recordings kept longer than the file says', () => {
     const s = new FeatureSettings(dir, BASE);
-    refused(() => s.save({ kind: 'lineMonthlyLimit', value: 201 }, ACTOR, AT, 0), 'invalid', /1〜200/);
     refused(() => s.save({ kind: 'lineMonthlyLimit', value: 0 }, ACTOR, AT, 0), 'invalid');
     refused(() => s.save({ kind: 'lineMonthlyLimit', value: 1.5 }, ACTOR, AT, 0), 'invalid');
     refused(() => s.save({ kind: 'minutesAudioRetentionDays', value: 15 }, ACTOR, AT, 0), 'invalid', /1〜14/);
     refused(() => s.save({ kind: 'minutesAudioRetentionDays', value: 0 }, ACTOR, AT, 0), 'invalid');
-    const closed = new FeatureSettings(dir, { ...BASE, line: { monthlyLimit: 200, allowGroups: false } });
-    refused(() => closed.save({ kind: 'lineGroupSending', stopped: true }, ACTOR, AT, 0), 'invalid', /設定ファイル/);
-    refused(() => closed.save({ kind: 'lineGroupSending', stopped: false }, ACTOR, AT, 0), 'invalid');
     const none = new FeatureSettings(dir, { ...BASE, line: null, minutes: null });
     refused(() => none.save({ kind: 'lineMonthlyLimit', value: 10 }, ACTOR, AT, 0), 'unavailable');
     refused(() => none.save({ kind: 'minutesAudioRetentionDays', value: 3 }, ACTOR, AT, 0), 'unavailable');
@@ -110,13 +105,26 @@ describe('the values in force', () => {
     expect(existsSync(file())).toBe(false);
   });
 
-  it('follow a file lowered after a save: the lower value applies, and the screen says why', () => {
+  it('allows group sending that the file stops, and is read so after a restart', () => {
+    const base = { ...BASE, line: { monthlyLimit: 200, allowGroups: false } };
+    const s = new FeatureSettings(dir, base);
+    // As the file has it: nothing to save.
+    s.save({ kind: 'lineGroupSending', stopped: true }, ACTOR, AT, 0);
+    expect(existsSync(file())).toBe(false);
+    expect(s.save({ kind: 'lineGroupSending', stopped: false }, ACTOR, AT, 0).line).toEqual({ monthlyLimit: 200, allowGroups: true });
+    const again = new FeatureSettings(dir, base);
+    expect(again.effective().line?.allowGroups).toBe(true);
+    expect(again.save({ kind: 'lineGroupSending', stopped: true }, ACTOR, AT, 1).line?.allowGroups).toBe(false);
+    expect(again.state().saved?.lineGroupSending).toBeUndefined();
+  });
+
+  it('keeps the saved LINE limit and follows a lowered audio retention limit from the file', () => {
     new FeatureSettings(dir, BASE).save({ kind: 'lineMonthlyLimit', value: 150 }, ACTOR, AT, 0);
     new FeatureSettings(dir, BASE).save({ kind: 'minutesAudioRetentionDays', value: 10 }, ACTOR, AT, 1);
     const lowered = new FeatureSettings(dir, { ...BASE, line: { monthlyLimit: 100, allowGroups: true }, minutes: { audioRetentionDays: 5 } });
-    expect(lowered.effective()).toMatchObject({ line: { monthlyLimit: 100 }, minutes: { audioRetentionDays: 5 } });
-    expect(lowered.problem('lineMonthlyLimit')).toMatch(/100 通で動いています/);
-    expect(lowered.status().problems.map((p) => p.label)).toEqual(['公式LINE の月の送信の上限', '議事録の録音を残す日数']);
+    expect(lowered.effective()).toMatchObject({ line: { monthlyLimit: 150 }, minutes: { audioRetentionDays: 5 } });
+    expect(lowered.problem('lineMonthlyLimit')).toBeNull();
+    expect(lowered.status().problems.map((p) => p.label)).toEqual(['議事録の録音を残す日数']);
     // A feature the server no longer has keeps its value, unused.
     const without = new FeatureSettings(dir, { ...BASE, line: null });
     expect(without.effective().line).toBeNull();
@@ -156,16 +164,16 @@ describe('the senders shown to the access administrators only', () => {
     expect(senderDomainProblem('info.bank.example.jp', own, listed)).toMatch(/すでに/);
   });
 
-  it('are refused past the limit and when already added', () => {
+  it('keeps over 50 senders and refuses duplicates and committee domains', () => {
     const s = new FeatureSettings(dir, BASE);
     s.save({ kind: 'restrictedSenderDomains', add: 'pay.example.net' }, ACTOR, AT, 0);
     refused(() => s.save({ kind: 'restrictedSenderDomains', add: 'pay.example.net' }, ACTOR, AT, 1), 'invalid', /すでに/);
     refused(() => s.save({ kind: 'restrictedSenderDomains', add: 'committee.example' }, ACTOR, AT, 1), 'invalid');
     for (let i = 1; i < 50; i += 1) s.save({ kind: 'restrictedSenderDomains', add: `s${i}.example.net` }, ACTOR, AT, i);
-    refused(() => s.save({ kind: 'restrictedSenderDomains', add: 'one-more.example.net' }, ACTOR, AT, 50), 'invalid', /50 件/);
-    expect(s.effective().restrictedSenderDomains).toHaveLength(51);
-    // The record keeps the last 50 changes.
-    expect(s.state().history).toHaveLength(50);
+    s.save({ kind: 'restrictedSenderDomains', add: 'one-more.example.net' }, ACTOR, AT, 50);
+    expect(s.effective().restrictedSenderDomains).toHaveLength(52);
+    // The record keeps every change (until 2026-12-31, the last 50).
+    expect(s.state().history).toHaveLength(51);
   });
 });
 

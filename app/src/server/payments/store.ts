@@ -276,10 +276,10 @@ export class PaymentsStore {
       .run(subject, subjectId, now, actor, action, before ? JSON.stringify(before) : null, detail ? JSON.stringify(detail) : null);
   }
 
-  history(subject: HistoryRow['subject'], subjectId: string, limit = 60): HistoryRow[] {
+  history(subject: HistoryRow['subject'], subjectId: string): HistoryRow[] {
     const rows = this.db
-      .prepare('SELECT * FROM history WHERE subject=? AND subject_id=? ORDER BY id DESC LIMIT ?')
-      .all(subject, subjectId, limit) as { id: number; subject: string; subject_id: string; at: string; actor_id: string; action: string; before_json: string | null; detail_json: string | null }[];
+      .prepare('SELECT * FROM history WHERE subject=? AND subject_id=? ORDER BY id DESC')
+      .all(subject, subjectId) as { id: number; subject: string; subject_id: string; at: string; actor_id: string; action: string; before_json: string | null; detail_json: string | null }[];
     return rows.map((r) => ({
       id: Number(r.id),
       subject: r.subject as HistoryRow['subject'],
@@ -466,7 +466,8 @@ export class PaymentsStore {
       }
       const set = acceptShort ? 'short_accepted=1, short_note=?' : '';
       this.bump(id, actor, now, set, acceptShort ? [acceptShort.note] : []);
-      this.addHistory('invoice', id, actor, now, 'confirmed', null, { depositIds, amountYen: amount, lastOn, acceptShort: acceptShort !== null, note: acceptShort?.note ?? '' });
+      const shortYen = acceptShort ? before.amount_yen - before.paid_yen - amount : null;
+      this.addHistory('invoice', id, actor, now, 'confirmed', null, { depositIds, amountYen: amount, lastOn, acceptShort: acceptShort !== null, shortYen, note: acceptShort?.note ?? '' });
       for (const depositId of depositIds) this.addHistory('deposit', depositId, actor, now, 'confirmed', null, { invoiceId: id, number: before.number });
       return { before, after: this.invoice(id)!, amountYen: amount, lastOn };
     });
@@ -560,13 +561,14 @@ export class PaymentsStore {
     });
   }
 
-  imports(limit = 20): ImportRow[] {
+  /** Every import, newest first: one left out of the list could not be taken back. */
+  imports(): ImportRow[] {
     const rows = this.db
       .prepare(
         `SELECT s.*, (SELECT count(*) FROM deposits d JOIN allocations a ON a.deposit_id=d.id AND a.undone_at IS NULL WHERE d.import_id=s.id) AS matched
-         FROM imports s ORDER BY s.at DESC, s.id DESC LIMIT ?`,
+         FROM imports s ORDER BY s.at DESC, s.id DESC`,
       )
-      .all(limit) as Record<string, unknown>[];
+      .all() as Record<string, unknown>[];
     return rows.map((r) => {
       num(r, 'added', 'matched');
       return r as unknown as ImportRow;

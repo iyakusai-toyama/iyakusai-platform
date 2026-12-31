@@ -75,7 +75,6 @@ export function takeIn(ctx: BooksRouteContext, user: User, file: MasterFile, jud
         lines.push(`${number}→そのまま`);
       } else if (d.choice === 'skip') {
         const reason = ctx.checked(() => oneLine(d.reason ?? '', BACKUP_LIMITS.reason, `${number}の理由`, 'reason'));
-        if (!reason) throw say(number, '取り込まない理由を書いてください。', 'reason');
         saveBackupRow(store, { ...record, result: 'skipped', txId: null, reason });
         done.skipped += 1;
         lines.push(`${number}→取り込まない`);
@@ -86,7 +85,6 @@ export function takeIn(ctx: BooksRouteContext, user: User, file: MasterFile, jud
         lines.push(`${number}＝${tx.number}`);
       } else {
         const witnessId = r.view.witness === 'none' ? null : (d.witnessId ?? null);
-        if (r.view.witness === 'required' && !witnessId) throw say(number, '立ち会った人を選んでください。', 'witnessId');
         if (witnessId === user.id) throw say(number, '立ち会った人に自分は選べません。', 'witnessId');
         if (witnessId && !people.has(witnessId)) throw say(number, '立ち会った人には「会計を見る」の権限がある委員を選んでください。', 'witnessId');
         let tx: Tx;

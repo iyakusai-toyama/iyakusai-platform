@@ -320,7 +320,7 @@ describe('payments: invoices, the statement, confirming', () => {
     expect((await call('GET', `/api/organizations/${org}`, { cookie: member.cookie })).json.history[0].payment.text).toBe('300,000円・請求 2026-001');
   });
 
-  it('shows a part payment, and closes a shortfall only with a reason; the 過不足 list keeps it', async () => {
+  it('shows a part payment, and closes a shortfall when it is accepted; the 過不足 list keeps it', async () => {
     const chair = await signIn(CHAIR, '21000001');
     await grant(chair.cookie, { userId: chair.id }, 'accounting.confirm');
     const circle = await orgId(chair.cookie, { kind: 'exhibitor', name: '合成サークル', status: '請求済み', amountYen: 5_000, department: '企画部' });
@@ -333,7 +333,6 @@ describe('payments: invoices, the statement, confirming', () => {
     const first = await call('POST', `/api/payments/invoices/${fee.id}/confirm`, { cookie: chair.cookie, body: { expectedVersion: 1, depositIds: [part.deposit.id] } });
     expect(first.json).toMatchObject({ org: 'unchanged', invoice: { invoice: { state: 'partial', paidYen: 2_500, differenceYen: -2_500 } } });
     expect((await call('GET', `/api/organizations/${circle}`, { cookie: chair.cookie })).json.org.status).toBe('請求済み');
-    expect((await call('POST', `/api/payments/invoices/${fee.id}/confirm`, { cookie: chair.cookie, body: { expectedVersion: 2, depositIds: [], acceptShort: { note: '' } } })).status).toBe(422);
     const settled = await call('POST', `/api/payments/invoices/${fee.id}/confirm`, { cookie: chair.cookie, body: { expectedVersion: 2, depositIds: [], acceptShort: { note: '残りは当日に現金で受け取る' } } });
     expect(settled.json).toMatchObject({ org: 'advanced', invoice: { invoice: { state: 'paid', shortAccepted: true, differenceYen: -2_500 } } });
     const overview = (await call('GET', '/api/payments/overview?fiscalYear=2026', { cookie: chair.cookie })).json;
@@ -358,6 +357,14 @@ describe('payments: invoices, the statement, confirming', () => {
     const reverted = (await call('GET', `/api/organizations/${circle}`, { cookie: chair.cookie })).json;
     expect(reverted.org.status).toBe('請求済み');
     expect(reverted.history[0]).toMatchObject({ action: 'payment_unconfirmed', changed: ['状態'], payment: { amountYen: 0, text: '不足の承認を取り消し（入金 2,500円）・請求 2026-001' } });
+
+    // The reason is optional: accepted without one, the difference still shows and nothing stands in for the reason.
+    const plainly = await call('POST', `/api/payments/invoices/${fee.id}/confirm`, { cookie: chair.cookie, body: { expectedVersion: 4, depositIds: [], acceptShort: { note: ' ' } } });
+    expect(plainly.status).toBe(200);
+    expect(plainly.json).toMatchObject({ org: 'advanced', invoice: { invoice: { state: 'paid', shortAccepted: true, shortNote: '', differenceYen: -2_500 } } });
+    expect((await call('GET', '/api/payments/overview?fiscalYear=2026', { cookie: chair.cookie })).json.discrepancies.map((i: { id: string }) => i.id)).toEqual([fee.id]);
+    const accepted = (await call('GET', `/api/payments/invoices/${fee.id}`, { cookie: chair.cookie })).json.history[0];
+    expect(accepted.text).toBe('不足 2,500円 を認めて入金済みにしました');
   });
 
   it('sets interest aside from the unmatched list, and suggests the day a mail went to the organization without setting it', async () => {

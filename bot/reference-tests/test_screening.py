@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -82,6 +83,47 @@ class ReadTests(Fixture):
         cur = L.advance_cursor({}, batch)
         self.assertEqual(L.parse_ts(cur["企画課__1"]), batch[-1].ts)
 
+    def mails(self, *rows):
+        mail = self.root / "mail"
+        mail.mkdir(exist_ok=True)
+        base = {"date": (NOW - timedelta(hours=1)).isoformat(), "from": "窓口 <a@example.invalid>", "subject": "依頼"}
+        (mail / "mail_2026-10.jsonl").write_text(
+            "\n".join(json.dumps({**base, "id": f"m{n}", **row}, ensure_ascii=False) for n, row in enumerate(rows)), encoding="utf-8")
+        return L.read_mail(mail, {}, RULES, NOW, L.Limits())
+
+    def test_the_end_of_a_long_post_and_a_long_mail_is_read(self):
+        self.write("企画課__1.jsonl", [msg(30, "11", "あ" * 3900 + "最後に名簿を提出してください")])
+        post = L.read_discord(self.raw, {}, RULES, self.book, 9, NOW, L.Limits())[0]
+        self.assertTrue(post.text.endswith("最後に名簿を提出してください"))
+        mail = self.mails({"body": "い" * 30_000 + "\n追伸: 見積もりも送ってください"})[0]
+        self.assertTrue(mail.text.endswith("追伸: 見積もりも送ってください"))
+        cut = self.mails({"body": "う" * 70_000})[0]                       # 1 回の量に入らない 1 通は、切ったことを書く
+        self.assertTrue(cut.text.endswith("(長いため、全 70,000 字のうち先頭 60,000 字まで)"))
+
+    def test_mails_of_the_same_second_are_read_in_one_run(self):
+        """カーソルは時刻で進むので、同じ時刻の途中で切ると残りが読まれない。"""
+        got = self.mails(*({"body": "え" * 500} for _ in range(6)))
+        self.assertEqual(len(L.select_batch(got, L.Limits(max_prompt_chars=1200))), 6)
+
+    def test_a_place_never_read_is_read_from_where_the_last_run_stopped(self):
+        """間を空けて抽出したとき、前回のあとにできたスレッドの発言を読み落とさない。"""
+        day = 24 * 60
+        self.write("企画課__1.jsonl", [msg(5 * day, "11", "前回までの話")])
+        self.write("企画課__スレッド_準備__2.jsonl", [msg(9 * day, "12", "前回より前"), msg(3 * day, "12", "3 日前の依頼")])
+        cursor = {"企画課__1": (NOW - timedelta(days=5)).isoformat()}
+        limits = L.Limits(context_messages=0)
+        self.assertEqual([m.text for m in L.read_discord(self.raw, cursor, RULES, self.book, 9, NOW, limits)], ["3 日前の依頼"])
+        self.assertEqual(L.read_discord(self.raw, {}, RULES, self.book, 9, NOW, limits), [])      # 初めての抽出は今までどおり 24 時間
+
+    def test_mails_of_the_months_in_between_are_read(self):
+        mail = self.root / "mail"
+        mail.mkdir()
+        for month in ("2026-07", "2026-08", "2026-09", "2026-10"):
+            (mail / f"mail_{month}.jsonl").write_text(json.dumps(
+                {"id": month, "date": f"{month}-05T00:00:00+00:00", "from": "窓口", "subject": month, "body": "依頼"}, ensure_ascii=False), encoding="utf-8")
+        got = L.read_mail(mail, {"mail": "2026-07-31T00:00:00+00:00"}, RULES, NOW, L.Limits())
+        self.assertEqual([m.link for m in got], ["mail:2026-08", "mail:2026-09", "mail:2026-10"])
+
     def test_mail_skips_spam_and_hides_address(self):
         mail = self.root / "mail"
         mail.mkdir()
@@ -134,6 +176,23 @@ class ValidateDecideTests(Fixture):
         out = L.decide(cands, [], L.Limits(), NOW, auto_enabled=True)
         self.assertEqual(out[0].decision, "auto", out[0].decision_note)
         self.assertEqual(out[0].assignee_id, "11")
+
+    def test_every_candidate_is_kept_and_only_the_automatic_ones_are_counted(self):
+        b = self.batch()
+        titles = [f"{word}を{n}個そろえる" for n in range(4) for word in
+                  ("机", "看板", "名札", "延長コード", "発電機", "養生テープ", "弁当", "軍手", "消火器", "傘立て")]
+        raw = {"candidates": [self.ai(title=title)["candidates"][0] for title in titles]}
+        cands, _ = L.validate(raw, b, ROUTES, self.book, NOW)
+        with unittest.mock.patch.object(L, "DUP_THRESHOLD", 1.1):          # ここで見るのは数だけ
+            out = L.decide(cands, [], L.Limits(), NOW, auto_enabled=True)
+        self.assertEqual([c.decision for c in out], ["auto"] * 5 + ["review"] * 35)
+
+    def test_a_retired_limit_in_the_settings_is_ignored(self):
+        limits = L.Limits.from_config({"max_prompt_chars": 90_000, "max_auto_per_run": 2, "max_candidates_per_run": 15})
+        self.assertEqual((limits.max_prompt_chars, limits.max_auto_per_run), (90_000, 2))
+        self.assertEqual(L.Limits.from_config(None), L.Limits())
+        for mode in ("normal", "inventory"):
+            self.assertIn("件数の上限は無い", L.build_prompt(self.batch(), ROUTES, [], NOW, limits, mode=mode))
 
     def test_review_when_quote_not_in_source(self):
         b = self.batch()
@@ -290,7 +349,7 @@ class TagTests(Fixture):
         self.assertEqual(L.parse_tags({"tags": ["koho", "企画課", "x", "koho"]}), ("koho", "kikaku"))
         self.assertEqual(L.parse_tags({"dept": "naimu"}), ("naimu",))           # 古い形も受ける
         self.assertEqual(L.parse_tags({"tags": ["a", "b"]}), ())
-        self.assertEqual(L.parse_tags({"tags": ["kikaku", "kaijo", "koho", "shogai"]}), ("kikaku", "kaijo", "koho"))
+        self.assertEqual(L.parse_tags({"tags": ["kikaku", "kaijo", "koho", "shogai"]}), ("kikaku", "kaijo", "koho", "shogai"))
         self.assertEqual(L.route_for_tags(("koho", "kikaku"), self.ROUTES3).key, "gaimu")   # 先頭の部局の部
         self.assertEqual(L.route_for_tags(("kikaku",), self.ROUTES3).key, "naimu")
         self.assertEqual(L.route_for_tags(("soumu",), self.ROUTES3).key, "yakuin")          # 投稿先が無ければ役員会
@@ -476,19 +535,27 @@ class RevisionTests(Fixture):
         data = {"revisions": [{"candidate": "C42", "note": "2つに分け、期限と担当を直した", "items": [
             {"title": "サンプル燃料に搬入時刻を連絡する", "dept": "naimu", "assignee": "中村太郎", "deadline": "2026-10-15"},
             {"title": "サンプル燃料から最終明細を受け取る", "dept": "yakuin", "assignee": None, "deadline": "2026-10-15"},
-            {"title": "3件目", "dept": "naimu"}, {"title": "4件目は捨てる", "dept": "naimu"}]},
+            {"title": "3件目", "dept": "naimu"}, {"title": "4件目", "dept": "naimu"}]},
             {"candidate": "C99", "items": [{"title": "知らない候補"}]}]}
         out = L.parse_revisions(data, [it], ROUTES, self.book, NOW)
         self.assertEqual(list(out), [42])
         cands, note = out[42]
-        self.assertEqual(len(cands), 3)                         # 最大 3 件
+        self.assertEqual(len(cands), 4)                         # 分けた数だけ
         self.assertEqual(cands[0].assignee_id, "12")
         self.assertEqual(cands[1].route.key, "yakuin")
         self.assertTrue(all(c.decision == "review" for c in cands))   # 修正版は必ず承認待ち
         self.assertIn("差し戻しを反映（若葉花子:", cands[0].decision_note)
-        self.assertEqual(len({c.fp for c in cands}), 3)
+        self.assertEqual(len({c.fp for c in cands}), 4)
         self.assertNotEqual(cands[0].fp, L.fingerprint("naimu", cands[0].title))  # 元と同じタイトルでもぶつからない
         self.assertEqual(note, "2つに分け、期限と担当を直した")
+
+    def test_returns_are_divided_by_what_one_prompt_can_hold(self):
+        import dataclasses
+        items = [dataclasses.replace(self.item(), cid=n, comment="長" * 9_000) for n in range(5)]
+        chunks = L.chunk_returns(items, 20_000)
+        self.assertEqual([[it.cid for it in chunk] for chunk in chunks], [[0, 1], [2, 3], [4]])
+        self.assertEqual([len(chunk) for chunk in L.chunk_returns(items[:2], 100)], [1, 1])   # 大きすぎても 1 件ずつは渡す
+        self.assertEqual(L.chunk_returns([], 100), [])
 
     def test_strip_source_tail(self):
         self.assertEqual(L.strip_source_tail("本文\n\n出典:\n- #企画課"), "本文")

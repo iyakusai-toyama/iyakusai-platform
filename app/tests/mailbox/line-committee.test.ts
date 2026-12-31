@@ -598,16 +598,18 @@ describe('設定 › 機能の設定: the monthly limit and group sending (2026-
     const group = items.find((i) => i.targetType === 'group')!;
     members = 3;
 
-    // Above line.json's 5 is refused; 1 applies to the next send without a restart.
-    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 6, expectedVersion: 0 } })).status).toBe(422);
-    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 1, expectedVersion: 0 } })).status).toBe(200);
+    // Above line.json's 5 is taken too (2026-12-31); 1 applies to the next send without a restart.
+    const limitInForce = () => JSON.parse(readFileSync(lineDataFile!, 'utf8')).accounts.find((a: { id: string }) => a.id === 'oa').monthlyLimit as number;
+    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 6, expectedVersion: 0 } })).status).toBe(200);
+    expect(limitInForce()).toBe(6);
+    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 1, expectedVersion: 1 } })).status).toBe(200);
     expect((await sendReply(chair.cookie, one.conversationId, '合成の返信')).sent?.json.outbox.status).toBe('accepted');
     const refused = await sendReply(chair.cookie, group.conversationId, '全員への合成の連絡');
     expect(refused.preview.status).toBe(422);
     expect(refused.preview.json.message).toMatch(/上限（1 通）/);
 
     // Groups stopped: read-only at once; back to line.json's, they can be sent to again.
-    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: true, expectedVersion: 1 } })).status).toBe(200);
+    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: true, expectedVersion: 2 } })).status).toBe(200);
     expect((await call('GET', `/api/line/conversations/${group.conversationId}`, { cookie: chair.cookie })).json.reply).toMatchObject({ available: false, reason: expect.stringMatching(/設定で止めています/) });
     const stored = JSON.parse(readFileSync(lineDataFile!, 'utf8'));
     expect(stored.accounts.find((a: { id: string }) => a.id === 'oa')).toMatchObject({ monthlyLimit: 1, allowGroups: false });
@@ -616,7 +618,7 @@ describe('設定 › 機能の設定: the monthly limit and group sending (2026-
     expect(before.accounts.find((a) => a.id === 'oa')).toMatchObject({ monthlyLimit: 5, allowGroups: true });
     expect(Object.keys(stored).sort()).toEqual(Object.keys(before).sort());
 
-    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: false, expectedVersion: 2 } })).status).toBe(200);
+    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: false, expectedVersion: 3 } })).status).toBe(200);
     expect((await call('GET', `/api/line/conversations/${group.conversationId}`, { cookie: chair.cookie })).json.reply).toMatchObject({ available: true });
     expect(pushes).toHaveLength(1);
   });

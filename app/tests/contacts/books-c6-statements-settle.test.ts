@@ -64,7 +64,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
   const demo = openDemoBooks(path.join(dir, `demo${version}`), seed.users, T0, version === '2' ? { bookVersion: '2' } : {})!;
   const books = demo.ledger;
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   const push = recordedNotices();
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo, push: push.service });
@@ -139,7 +139,7 @@ describe('請求への照合 (A-2b)', () => {
     const after = d.demo.payments.invoice(invoice.id)!;
     expect(stateOf(after)).toBe('paid');
     const made = d.demo.payments.depositsOf(invoice.id).find((x) => x.booked_on === '2026-09-03')!;
-    expect(d.demo.payments.imports(50).find((i) => i.id === made.import_id)).toMatchObject({ label: FROM_STATEMENT_LABEL, added: 1 });
+    expect(d.demo.payments.imports().find((i) => i.id === made.import_id)).toMatchObject({ label: FROM_STATEMENT_LABEL, added: 1 });
     expect(d.demo.payments.history('invoice', invoice.id).map((h) => h.action)).toContain('confirmed');
     // The books: one 収入, as 入金から記帳 makes it, tied to the line.
     expect(txList(d.ledger).length).toBe(txsBefore + 1);
@@ -169,17 +169,17 @@ describe('請求への照合 (A-2b)', () => {
     expect((await d.candidatesOf(line)).candidates[0]).toMatchObject({ kind: 'invoice', depositId: imported.id });
     // A transfer fee taken off: not offered, and refused before 入金確認 is written (its screen accepts a shortfall).
     expect((await d.candidatesOf(short)).candidates.some((x: { kind: string }) => x.kind === 'invoice')).toBe(false);
-    const importsBefore = d.demo.payments.imports(50).length;
+    const importsBefore = d.demo.payments.imports().length;
     const refused = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: short.id, expectedVersion: short.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: await d.income() });
     expect(refused.status).toBe(409);
     expect(refused.json.message).toContain('「請求」の画面で確定してください');
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
     expect(stateOf(d.demo.payments.invoice(invoice.id)!)).toBe(invoice.paid_yen > 0 ? 'partial' : 'open');
     // The deposit 入金確認 has is the one confirmed (no second one).
     const res = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: await d.income() });
     expect(res.status).toBe(200);
     expect(d.demo.payments.depositsOf(invoice.id).map((x) => x.id)).toContain(imported.id);
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
   });
 
   it('leaves the deposit confirmed and not booked when the books fail after 入金確認; either side books it later, once', async () => {
@@ -439,17 +439,17 @@ describe('one press only when the choice is plain (A-2b)', () => {
     expect((await d.call(EDITOR, 'POST', '/api/payments/statements/import', { dryRun: false, rows: payRows, planToken: preview.json.planToken })).status).toBe(200);
     const [line] = (await d.importInto(statementFrom(moneyBalance(d.ledger, d.bank, '2026-09-02'), [['2026/09/03', 'ﾌﾘｺﾐ ｺﾞｳｾｲｷｮｳｻﾝ', remaining]]))) as [StatementLineRow];
     expect((await d.candidatesOf(line)).candidates.some((x: { kind: string }) => x.kind === 'invoice')).toBe(false);
-    const importsBefore = d.demo.payments.imports(50).length;
+    const importsBefore = d.demo.payments.imports().length;
     const refused = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: await d.income() });
     expect(refused.status).toBe(409);
     expect(refused.json.message).toContain('入金確認に、同じ日・同じ摘要・同じ金額の入金があります');
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
     // A line before the account's 期首 (2026-01-01): refused before 入金確認 is written.
     const [early] = (await d.importInto([['2025/12/20', 'ﾌﾘｺﾐ ｺﾞｳｾｲﾏｴ', n(remaining), '', '']])).filter((l) => l.date === '2025-12-20') as [StatementLineRow];
     const before = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: early.id, expectedVersion: early.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: await d.income() });
     expect(before.status).toBe(409);
     expect(before.json.message).toContain('期首');
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
     expect(stateOf(d.demo.payments.invoice(invoice.id)!)).not.toBe('paid');
   });
 

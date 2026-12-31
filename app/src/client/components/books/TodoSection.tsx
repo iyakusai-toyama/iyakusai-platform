@@ -54,14 +54,13 @@ function MonthCloseSummaryBar({ onOpen, label }: { onOpen: () => void; label: st
   const leftLabels = t.checks
     .filter((c) => c.state === 'open')
     .map((c) => c.label)
-    .slice(0, 2)
     .join('・');
   return (
-    <div className={`books-v2-status-bar ${t.ready ? 'is-ok' : ''}`} data-testid="books-home-month-close">
+    <div className={`books-v2-status-bar ${t.ended && !leftLabels ? 'is-ok' : ''}`} data-testid="books-home-month-close">
       <div>
         <strong>{`${t.rangeLabel}の締め進捗：${t.checks.length}項目中 ${done}項目済み`}</strong>
         <span style={{ color: 'var(--muted)', marginLeft: 8, fontSize: 13 }}>
-          {leftLabels ? `残り：${leftLabels}` : t.ready ? '締めを実行できます' : `${t.closableFrom} から締められます`}
+          {leftLabels ? `残り：${leftLabels}` : t.ended ? '締めを実行できます' : `${t.closableFrom} から締められます`}
         </span>
       </div>
       <button type="button" className="secondary" onClick={onOpen} data-testid="books-home-open-month-close">
@@ -130,7 +129,7 @@ export function TodoSection({
           help={me.canEdit ? HOME_HELP : HOME_HELP.slice(1)}
         />
 
-        {/* 会計課's work (2026-12-21); a member who only reads sees it only when something waits for them (現金の立ち会い確認). */}
+        {/* 会計課's work (2026-12-21); a member who only reads sees it only when something waits for them (現金の出し入れの確認). */}
         {(me.canEdit || waiting.length > 0) && (
           <section className="books-v2-surface" aria-labelledby="todo-waiting">
             <h3 id="todo-waiting" style={{ margin: '0 0 10px' }}>

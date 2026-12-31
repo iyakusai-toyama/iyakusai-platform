@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { cleanText, type AssistantJob, type AssistantMeta } from '../../../shared/assistant';
 import { composeMailRequest, MAIL_LIMITS, MAIL_RELATIONS, splitMailDraft, type MailRelation } from '../../../shared/mailDraft';
 import { api, toFailure, type ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import type { MailBotLink } from '../../../shared/mailHandoff';
 import { BotText } from './BotText';
 import type { BotSection } from './BotView';
@@ -13,7 +14,7 @@ import { useJobPoll } from './useJobPoll';
 const MODEL_FALLBACK = { id: 'auto', label: '自動', ask: true, doc: true };
 const isMailJob = (job: AssistantJob) => job.kind === 'doc' && job.input.docType === 'mail';
 
-type Field = 'to' | 'purpose' | 'received';
+type Field = 'to' | 'purpose' | 'sender' | 'received';
 
 /**
  * The mail screen (the Bot's /mail). Since 2026-12-03 the drafts are asked for in the mailbox's compose form
@@ -43,6 +44,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
   const result = useRef<HTMLDivElement>(null);
   const toField = useRef<HTMLInputElement>(null);
   const purposeField = useRef<HTMLTextAreaElement>(null);
+  const senderField = useRef<HTMLInputElement>(null);
   const receivedField = useRef<HTMLTextAreaElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const poll = useJobPoll(jobId);
@@ -69,7 +71,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
     setFormMessage({ field, text });
     // The mail being answered sits under 詳細: open it so the reason and the field can be seen.
     if (field === 'received' && details.current) details.current.open = true;
-    ({ to: toField, purpose: purposeField, received: receivedField })[field].current?.focus();
+    ({ to: toField, purpose: purposeField, sender: senderField, received: receivedField })[field].current?.focus();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -79,10 +81,14 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
     const receivedText = cleanText(received);
     if (!toText) return refuse('to', '相手を入力してください。');
     if (!purposeText) return refuse('purpose', '要件を入力してください。');
-    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから送信してください。`);
-    if (receivedText.length > MAIL_LIMITS.receivedMax) {
-      return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
-    }
+    const toOver = overLimit('相手', toText, MAIL_LIMITS.toMax);
+    if (toOver) return refuse('to', toOver);
+    const purposeOver = overLimit('要件', purposeText, MAIL_LIMITS.purposeMax);
+    if (purposeOver) return refuse('purpose', purposeOver);
+    const senderOver = overLimit('差出人', cleanText(sender), MAIL_LIMITS.senderMax);
+    if (senderOver) return refuse('sender', senderOver);
+    const receivedOver = overLimit('返信先のメール本文', receivedText, MAIL_LIMITS.receivedMax);
+    if (receivedOver) return refuse('received', `${receivedOver}質問や依頼の部分だけを残してください。`);
     setFormMessage(null);
     setSubmitError(null);
     const content = composeMailRequest({ to: toText, purpose: purposeText, sender, relation: relation || null, received: receivedText });
@@ -174,7 +180,6 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
               id="mail-to"
               ref={toField}
               type="text"
-              maxLength={MAIL_LIMITS.toMax}
               value={to}
               onChange={(e) => setTo(e.target.value)}
               aria-invalid={invalid('to')}
@@ -195,7 +200,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
               data-testid="mail-purpose"
             />
             <p id="mail-purpose-count" className={`counter ${purpose.length > MAIL_LIMITS.purposeMax ? 'over' : ''}`}>
-              {purpose.length}／{MAIL_LIMITS.purposeMax}字
+              {purpose.length.toLocaleString('ja-JP')}／{MAIL_LIMITS.purposeMax.toLocaleString('ja-JP')}字
             </p>
             {message('purpose')}
 
@@ -206,12 +211,14 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
             <input
               id="mail-sender"
               type="text"
-              maxLength={MAIL_LIMITS.senderMax}
+              ref={senderField}
               value={sender}
               onChange={(e) => setSender(e.target.value)}
-              aria-describedby="mail-sender-hint"
+              aria-invalid={invalid('sender')}
+              aria-describedby={describedBy('sender', 'mail-sender-hint')}
               data-testid="mail-sender"
             />
+            {message('sender')}
 
             <details className="bot-details" ref={details} data-testid="mail-details">
               <summary>
@@ -233,7 +240,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
                 data-testid="mail-received"
               />
               <p id="mail-received-count" className={`counter ${received.length > MAIL_LIMITS.receivedMax ? 'over' : ''}`}>
-                {received.length}／{MAIL_LIMITS.receivedMax}字
+                {received.length.toLocaleString('ja-JP')}／{MAIL_LIMITS.receivedMax.toLocaleString('ja-JP')}字
               </p>
               {message('received')}
               <label htmlFor="mail-relation">相手とのこれまでのやりとり</label>

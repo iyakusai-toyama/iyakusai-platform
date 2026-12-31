@@ -151,8 +151,8 @@ function validateSend(raw: unknown, mailboxes: MailboxDefinition[], password: st
   const mb = s.maxAttachmentMB ?? 15;
   // The proxy takes requests of up to 17MB (17,000,000 bytes); 15MiB leaves room for the text and the form.
   if (typeof mb !== 'number' || !Number.isFinite(mb) || mb <= 0 || mb > 15) throw new ConfigError('send.maxAttachmentMB は 0 より大きく 15 以下で指定してください。');
-  const recipients = s.maxRecipients ?? 30;
   // Gmail takes up to 100 recipients per message over SMTP; the archive BCC is one of them.
+  const recipients = s.maxRecipients ?? 99;
   if (typeof recipients !== 'number' || !Number.isInteger(recipients) || recipients < 1 || recipients > 99) throw new ConfigError('send.maxRecipients は 1〜99 の整数で指定してください。');
   if (password === null) throw new ConfigError('send.smtpPasswordFile（アプリパスワード）がありません。');
   return {

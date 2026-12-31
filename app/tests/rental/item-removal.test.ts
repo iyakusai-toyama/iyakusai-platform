@@ -185,16 +185,15 @@ describe('counted supplies', () => {
   const item = (name: string, stock = 0) => supplies.createItem({ name, unit: '個', kind: 'lend', initial_on_hand: stock }, ACTOR);
   const version = (id: string) => Number(store.db.prepare('SELECT version FROM supply_items WHERE id=?').get(id)!.version);
 
-  it('removes an empty item, lists it as removed, and puts it back', () => {
-    const cone = item('試験 コーン');
-    expect(refused(() => supplies.updateItem(item('試験 在庫あり', 2).id, { archived: true, expected_version: 1 }, ACTOR))).toMatchObject({ status: 409, code: 'not_empty', message: expect.stringContaining('在庫を補正') });
+  it('removes an item with stock left, lists it as removed, and puts it back with its stock', () => {
+    const cone = item('試験 コーン', 2);
     supplies.updateItem(cone.id, { archived: true, expected_version: version(cone.id) }, ACTOR);
     expect(supplies.snapshot().items.some((i) => i.id === cone.id)).toBe(false);
     expect(supplies.snapshot().archived_items).toEqual([expect.objectContaining({ id: cone.id, name: '試験 コーン', archived_by: ACTOR.name })]);
     expect(refused(() => supplies.updateItem(cone.id, { name: '試験 別名', expected_version: version(cone.id) }, ACTOR)).status).toBe(404);
     expect(refused(() => supplies.updateItem(cone.id, { archived: false, expected_version: version(cone.id) - 1 }, ACTOR))).toMatchObject({ status: 409, code: 'version_conflict' });
     supplies.updateItem(cone.id, { archived: false, expected_version: version(cone.id) }, COLLEAGUE);
-    expect(supplies.snapshot().items.some((i) => i.id === cone.id)).toBe(true);
+    expect(supplies.snapshot().items.find((i) => i.id === cone.id)).toMatchObject({ on_hand: 2 });
     expect(supplies.snapshot().archived_items).toEqual([]);
   });
 

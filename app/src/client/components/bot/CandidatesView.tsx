@@ -14,7 +14,9 @@ import {
 } from '../../../shared/assistant';
 import { RACI_LABELS, RACI_LETTERS, RACI_ROLES } from '../../../shared/tasks';
 import { api, toFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
+import { OverLimit } from '../OverLimit';
 import { ErrorLine, FeatureOff, isActive, operationFor, type OperationSlots, type Outcome, OutcomeLine, settleOperation } from './common';
 import { SCREENING_POLL_MS, ScreeningRunButton, ScreeningRunStatus, useScreeningRun } from './ScreeningRun';
 import { useJobPoll } from './useJobPoll';
@@ -267,8 +269,9 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
       setReturnMessage('差し戻すときは理由を入力してください。');
       return;
     }
-    if (text.length > ASSISTANT_LIMITS.returnCommentMax) {
-      setReturnMessage(`コメントは ${ASSISTANT_LIMITS.returnCommentMax} 字までです。`);
+    const tooLong = overLimit('差し戻しの理由', text, ASSISTANT_LIMITS.returnCommentMax);
+    if (tooLong) {
+      setReturnMessage(tooLong);
       return;
     }
     void act(candidate, 'return', text);
@@ -319,7 +322,6 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
             // The 主担当 named in the sources or in a return is settled: it is not one of the ticks (2026-12-28).
             const leadUnknown = c.assigneeName !== null && c.assigneeKnown === false && c.actions.includes('ok');
             const on = c.raci ? (raciOn[c.id] ?? raciDefaults(c.raci)) : [];
-            const helperAlone = on.some((key) => key.startsWith('H:')) && !on.some((key) => key.startsWith('R:')) && (c.assigneeName === null || leadUnknown);
             const missed = (c.raci?.missed ?? []).filter((m) => !(leadUnknown && m.role === 'R'));
             return (
               <li key={c.id} className="bot-candidate" data-testid="candidate" data-id={c.id}>
@@ -365,11 +367,6 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                         <RaciRows rows={raciOthers(c.raci)} on={on} disabled={!!busy[c.id]} onToggle={(key, ticked) => toggleRaci(c.id, c.raci!, key, ticked)} />
                       </details>
                     )}
-                    {helperAlone && (
-                      <p className="hint" role="status">
-                        副担当は、主担当がいるときだけタスクに入ります。主担当も選んでください。
-                      </p>
-                    )}
                   </fieldset>
                 )}
                 {c.sources.length > 0 && (
@@ -394,8 +391,9 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                 )}
                 {returning === c.id ? (
                   <div className="bot-return" role="group" aria-label="差し戻しのコメント">
-                    <label htmlFor={`return-${c.id}`}>差し戻しの理由（必須・{ASSISTANT_LIMITS.returnCommentMax}字まで）</label>
-                    <textarea id={`return-${c.id}`} rows={3} maxLength={ASSISTANT_LIMITS.returnCommentMax} value={comment} onChange={(e) => setComment(e.target.value)} {...(screening?.acceptsReturnRoster === true ? { 'aria-describedby': `return-hint-${c.id}` } : {})} />
+                    <label htmlFor={`return-${c.id}`}>差し戻しの理由（必須）</label>
+                    <textarea id={`return-${c.id}`} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} {...(screening?.acceptsReturnRoster === true ? { 'aria-describedby': `return-hint-${c.id}` } : {})} />
+                    <OverLimit label="差し戻しの理由" value={cleanText(comment)} max={ASSISTANT_LIMITS.returnCommentMax} />
                     {screening?.acceptsReturnRoster === true && (
                       <p className="hint" id={`return-hint-${c.id}`}>
                         担当や RACI も直せます。例：主担当は◯◯さん、副担当は△△さん、承認は会計課長、報告に広報課を追加。書かなかった役は元の案のままです。

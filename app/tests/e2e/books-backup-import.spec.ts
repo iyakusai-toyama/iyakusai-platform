@@ -47,7 +47,7 @@ const row = (n: number, over: Partial<BackupRowView> = {}): BackupRowView => ({
 const tx = (number: string, over = {}) => ({ id: `tx-${number}`, number, date: '2026-12-09', amountYen: 2_000, title: '現金・雑費', counterparty: '', memo: '合成の先に入れた分', sourceLabel: '手で記帳', ...over });
 const ROWS: BackupRowView[] = [
   row(1),
-  row(2, { written: written({ way: '出金', amount: 120_000, memo: '合成の会場費', category: '賃借料' }), what: '現金の出し入れとして登録します。', witness: 'required', notes: ['100,000円以上なので、立ち会った人の確認を待つ記録になります。'] }),
+  row(2, { written: written({ way: '出金', amount: 120_000, memo: '合成の会場費', category: '賃借料' }), what: '現金の出し入れとして登録します。', witness: 'optional', notes: ['100,000円以上なので、ほかの人の確認を待つ記録になります。'] }),
   row(3, { written: written({ amount: 2_000, memo: '合成の文具' }), state: 'similar', message: '日付・口座・金額が近い取引が帳簿にあります。同じお金なら、その取引と結び付けてください。', similar: [tx('T-2026-000101')] }),
   row(4, { written: written({ category: '', memo: '', amount: '千円ぐらい' }), state: 'fix', what: null, message: '金額を 1 以上の整数で書いてください', choices: ['same', 'skip'] }),
   row(5, { written: written({ way: '入金', account: '普通預金', category: '', settles: 'S-2026-002', amount: 5_000, memo: '合成の出展料' }), state: 'screen', what: null, message: '請求 S-2026-002（合成サークル）の入金は、「請求管理」でこの請求を開いて登録します。登録したら、その取引と結び付けてください。', go: { section: 'payments', label: '請求管理' }, choices: ['same', 'skip'] }),
@@ -115,19 +115,20 @@ test('reads, shows what needs a look first, says what is missing at its row, and
   await expect(page.getByTestId('backup-register')).toHaveText('3 行を帳簿に取り込む');
   await expect(page.getByTestId('backup-row-H-006')).toContainText('金額：1,200円 → 1,500円');
   await shot(page, 'read');
-  // A cash movement of the amount set on needs the person who watched: said at the row, the cursor there.
+  // The one who watched may be named, and need not be.
+  await page.getByTestId('backup-witness-H-002').selectOption('u-viewer-b');
+  // A row tied to a transaction needs its number: said at the row, the cursor there.
+  await page.getByTestId('backup-choice-H-004').selectOption('same');
   await page.getByTestId('backup-register').click();
-  await expect(page.getByTestId('backup-missing')).toContainText('確認が必要な入力：H-002');
-  await expect(page.getByTestId('backup-row-H-002').getByRole('alert')).toHaveText('立ち会った人を選択してください。');
-  await expect(page.getByTestId('backup-witness-H-002')).toBeFocused();
+  await expect(page.getByTestId('backup-missing')).toContainText('確認が必要な入力：H-004');
+  await expect(page.getByTestId('backup-row-H-004').getByRole('alert')).toHaveText('結び付ける取引を選ぶか、伝票番号を入力してください。');
   await shot(page, 'missing');
   expect(sent).toEqual([]);
-  await page.getByTestId('backup-witness-H-002').selectOption('u-viewer-b');
-  await expect(page.getByTestId('backup-missing')).toHaveCount(0);
   // Of one transaction it may be, that one is chosen at once; another number may be typed.
   await page.getByTestId('backup-choice-H-003').selectOption('same');
   await expect(page.getByRole('radio', { name: /T-2026-000101/ })).toBeChecked();
   await page.getByTestId('backup-choice-H-004').selectOption('skip');
+  await expect(page.getByTestId('backup-missing')).toHaveCount(0);
   await page.getByTestId('backup-reason-H-004').fill('練習で書いた行');
   await page.getByTestId('backup-choice-H-007').selectOption('');
   await expect(page.getByTestId('backup-register')).toHaveText('選んだ 4 行を登録');
@@ -189,10 +190,9 @@ test('the keyboard alone: choose, type, register', async ({ page }) => {
   await open(page);
   await page.getByTestId('backup-read').focus();
   await page.keyboard.press('Enter');
+  // 取り込まない, without a reason (optional).
   await page.getByTestId('backup-choice-H-004').focus();
   await page.keyboard.press('End');
-  await page.keyboard.press('Tab');
-  await page.keyboard.type('練習');
   await page.getByTestId('backup-choice-H-002').focus();
   await page.keyboard.press('Home');
   await page.getByTestId('backup-register').focus();

@@ -27,10 +27,9 @@ class StoreCase(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def enqueue(self, opid, kind="ask", actor=ACTOR, question="発電機のレンタルは?", max_active=3):
+    def enqueue(self, opid, kind="ask", actor=ACTOR, question="発電機のレンタルは?"):
         return self.store.enqueue(actor, "テスト委員", opid, kind, None,
-                                  {"question": question} if kind == "ask" else {"prompt": question},
-                                  max_active=max_active)
+                                  {"question": question} if kind == "ask" else {"prompt": question})
 
 
 class EnqueueTests(StoreCase):
@@ -49,26 +48,16 @@ class EnqueueTests(StoreCase):
         self.assertFalse(replayed)
         self.assertNotEqual(a.id, b.id)
 
-    def test_active_limit_counts_queued_and_running_ask_doc_image_only(self):
-        for n in range(3):
+    def test_one_person_may_queue_any_number_of_jobs(self):
+        for n in range(30):
             self.enqueue(f"op-{n}")
-        with self.assertRaises(S.TooManyJobs) as ctx:
-            self.enqueue("op-3")
-        self.assertEqual(ctx.exception.code, "TOO_MANY_JOBS")
-        # 別の人は影響を受けない
+        # 1 つ前の版の連携口が渡してくる数は、受けるだけで使わない
+        self.store.enqueue(ACTOR, "テスト委員", "op-30", "ask", None, {"question": "x"}, max_active=3)
         self.enqueue("other-0", actor=OTHER)
-        # remind/screening は数えない
-        self.store.enqueue(ACTOR, "テスト委員", "rem-1", "remind", "create", {"text": "x"}, max_active=3)
-        self.assertEqual(self.store.count_active(ACTOR), 3)
-
-    def test_finished_jobs_free_a_slot(self):
-        job, _ = self.enqueue("op-a")
-        self.enqueue("op-b")
-        self.enqueue("op-c")
+        self.assertEqual(self.store.count_active(ACTOR), 31)
         claimed = self.store.claim_next(("ask",))
         self.assertTrue(self.store.finish(claimed.id, {"text": "ok", "files": []}))
-        self.enqueue("op-d")   # 完了したので4件目が通る(受付中は 3 件)
-        self.assertEqual(self.store.count_active(ACTOR), 3)
+        self.assertEqual(self.store.count_active(ACTOR), 30)
 
 
 class ClaimTests(StoreCase):
@@ -152,7 +141,7 @@ class CancelRecoveryTests(StoreCase):
 
 class ListSimilarTests(StoreCase):
     def test_list_is_newest_first_with_cursor_paging(self):
-        ids = [self.enqueue(f"op-{n}", max_active=10)[0].id for n in range(5)]
+        ids = [self.enqueue(f"op-{n}")[0].id for n in range(5)]
         page1, next1 = self.store.list_jobs(kinds=("ask",), limit=2)
         self.assertEqual([j.id for j in page1], [ids[4], ids[3]])
         page2, next2 = self.store.list_jobs(kinds=("ask",), limit=2, before=next1)

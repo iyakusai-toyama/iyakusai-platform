@@ -223,16 +223,12 @@ async function desk(width: number, height: number, touch: boolean) {
 
   await read(4); await press('#correct-current-item');
   await expect(page.locator('#correction-dialog')).toBeVisible();
+  await fits(page); await shot('15-correction');
   await press('#correction-void-submit');
-  await expect(page.locator('#correction-void #correction-status')).toContainText('取り消す理由を入力してください');
-  const [vb, vs] = [(await page.locator('#correction-void-submit').boundingBox())!, (await page.locator('#correction-status').boundingBox())!];
-  assert(vs.y - (vb.y + vb.height) < 40 && vs.y + vs.height <= height, 'the correction error is not beside its button');
-  await fits(page); await shot('15-correction-error');
-  await page.locator('#correction-void-reason').fill('試用の取消'); await press('#correction-void-submit');
   await expect(page.locator('#correction-status')).toContainText('登録の取消を保存しました');
   await expect(page.locator('#correction-status')).toBeInViewport();
   await press('#correction-close');
-  pass('a correction is refused beside its button and confirmed at the top');
+  pass('the latest registration is undone without a reason, and confirmed at the top');
 
   // 5. The counted supplies.
   await page.goto(`${origin}/rental/supplies`);
@@ -254,10 +250,8 @@ async function desk(width: number, height: number, touch: boolean) {
 
   const tape = '試用 養生テープ（青）';
   await button(tape, `${tape}を削除`).click();
-  await expect(card(tape)).toContainText('まだ削除できません'); await shot('22-stock-not-empty');
-  await card(tape).getByRole('button', { name: '在庫を 0 に補正する' }).click();
-  await card(tape).getByRole('button', { name: '在庫を補正する' }).click();
   await expect(card(tape)).toContainText('を削除しますか');
+  await expect(card(tape)).toContainText('残っています');
   await fits(page); await shot('23-stock-remove');
   await card(tape).getByRole('button', { name: '削除する' }).click();
   await expect(message).toContainText(`${tape}を削除しました`); await expect(message).toBeInViewport();
@@ -269,13 +263,14 @@ async function desk(width: number, height: number, touch: boolean) {
   await page.locator('#stock-removed summary').click(); await page.locator('#stock-removed').scrollIntoViewIfNeeded(); await shot('25-stock-removed-list');
   await page.locator('#stock-removed-list button').click();
   await expect(card(tape).locator('#message')).toContainText('元に戻しました'); await expect(message).toBeInViewport();
-  pass('a counted item is emptied, removed and put back');
+  pass('a counted item with stock left is removed and put back');
 
   await button('試用 パイプ椅子', '在庫を補正').click();
-  const stock = card('試用 パイプ椅子').locator('form'); await stock.getByLabel('増減数').first().fill('-1');
+  const stock = card('試用 パイプ椅子').locator('form'); await stock.getByLabel('増減数').first().fill('0');
   const correct = stock.getByRole('button', { name: '在庫を補正する' }); await correct.click();
-  await beside(correct, '理由をメモに書いて'); await shot('26-stock-error');
-  assert.equal(await stock.getByLabel('増減数').first().inputValue(), '-1');
+  await beside(correct, '増減数は 0 以外'); await shot('26-stock-error');
+  await stock.getByLabel('増減数').first().fill('-1'); await correct.click();
+  await expect(card('試用 パイプ椅子').locator('#message')).toContainText('-1 しました');
   await button('試用 パイプ椅子', '返却を記録する').click();
   const giveForm = card('試用 パイプ椅子').locator('form'); await giveForm.getByLabel('返った数').fill('2');
   await page.route('**/supplies/return', (route) => route.abort());

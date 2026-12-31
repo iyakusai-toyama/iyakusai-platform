@@ -104,14 +104,20 @@ export interface ExportJournal {
 
 const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
+/** The characters 弥生's 摘要 holds, with our mark. */
+const YAYOI_MEMO = 256;
+const memoRoom = (mark: string) => YAYOI_MEMO - mark.length - 1;
+const memoText = (memo: string) => memo.replace(/[\r\n\t]+/g, ' ').trim();
+
 /** 摘要 as 弥生 gets it: the memo (and the other side's name when there is no 取引先 column for it), then our number. */
 export function exportMemo(memo: string, number: string): string {
   const mark = markerOf(number);
-  const room = 256 - mark.length - 1;
-  const text = memo.replace(/[\r\n\t]+/g, ' ').trim();
-  const cut = [...text].length > room ? [...text].slice(0, room).join('') : text;
+  const cut = [...memoText(memo)].slice(0, memoRoom(mark)).join('');
   return cut ? `${cut} ${mark}` : mark;
 }
+
+/** 弥生's 摘要 holds less than ours: whether exportMemo leaves the end of this one out (the export's screen says so). */
+export const memoShortened = (memo: string, number: string): boolean => [...memoText(memo)].length > memoRoom(markerOf(number));
 
 /**
  * The rows of one journal. Two lines: one row (2000). More: the debits and the credits side by side, row by row
@@ -240,6 +246,9 @@ function side(cells: string[], at: number, s: 'debit' | 'credit', partnerAt: num
   };
 }
 
+/** The end of a 摘要 longer than the book's (the 摘要 of many rows joined). */
+const MEMO_CUT = '…（以下は省略。弥生を見てください）';
+
 function digestOf(date: string, lines: ParsedLine[], memo: string): string {
   const key = [date, memo, ...lines.map((l) => [l.side, l.account, l.sub, l.amountYen, l.taxClass, l.department].join('\u001f')).sort()].join('\u001e');
   return createHash('sha256').update(key).digest('hex').slice(0, 32);
@@ -280,11 +289,13 @@ export function parseYayoiJournals(bytes: Uint8Array): { journals: ParsedJournal
     const ours = MARKER.exec(rawMemo)?.[1] ?? null;
     const tx = LEDGER_MARKER.exec(rawMemo);
     const oursTx = tx ? { number: tx[1]!, half: tx[2] === '発生' ? ('accrual' as const) : tx[2] === '決済' ? ('payment' as const) : null } : null;
-    const memo = [...rawMemo.replace(MARKER, '').trim()].slice(0, BOOKS_LIMITS.memo).join('');
+    const whole = [...rawMemo.replace(MARKER, '').trim()];
+    const memo = whole.length > BOOKS_LIMITS.memo ? `${whole.slice(0, BOOKS_LIMITS.memo - MEMO_CUT.length).join('')}${MEMO_CUT}` : whole.join('');
     const yayoiNo = (first[1] ?? '').trim();
     const stickyText = (first[22] ?? '').trim();
     const sticky = /^[0-5]$/.test(stickyText) ? Number(stickyText) : 0;
-    const digest = digestOf(date, lines, memo);
+    // On the first 200 characters, as when a 摘要 held no more: a journal read before keeps its key.
+    const digest = digestOf(date, lines, whole.slice(0, 200).join(''));
     journals.push({ line: g.line, date, yayoiNo, memo, sticky, ours, oursTx, lines, key: yayoiNo ? `no:${date}:${yayoiNo}` : `dg:${digest}`, digest });
     return 0;
   };

@@ -246,7 +246,7 @@ describe('after the switch (version 2)', () => {
     expect(s.payableYen).toBeGreaterThanOrEqual(12_000);
   });
 
-  it('sets and changes a 期首 with a reason and its version, and keeps the record', async () => {
+  it('sets and changes a 期首 with its version, and keeps an optional reason in the record', async () => {
     const { books, call } = await demoApp();
     const ledger = LedgerStore.of(books);
     const bank = idOf(books, '普通預金');
@@ -256,10 +256,6 @@ describe('after the switch (version 2)', () => {
     expect(row).toMatchObject({ title: '普通預金', onDate: before.onDate, amountYen: before.amountYen, version: before.version, active: true });
     expect(row.firstTxDate).toBe(ledger.txs('voided=0 AND (account_id=? OR to_account_id=?)', bank, bank)[0]!.date);
     const url = `/api/books/ledger/openings/${bank}`;
-    // Changing one that is there needs a reason.
-    const blank = await call(EDITOR, 'PUT', url, { expectedVersion: before.version, onDate: before.onDate, amountYen: before.amountYen + 1_000, reason: '  ' });
-    expect(blank.status).toBe(422);
-    expect(blank.json.message).toContain('理由');
     // A version someone else already replaced.
     expect((await call(EDITOR, 'PUT', url, { expectedVersion: before.version + 5, onDate: before.onDate, amountYen: 1, reason: '試験' })).status).toBe(409);
     // A day after the account's first transaction.
@@ -273,6 +269,9 @@ describe('after the switch (version 2)', () => {
     expect(now.history[0]).toMatchObject({ reason: '通帳と照らして直した（合成）' });
     expect(now.history[0].text).toContain('変更しました');
     expect(ledger.opening(bank)!.amountYen).toBe(before.amountYen + 1_000);
+    const blank = await call(EDITOR, 'PUT', url, { expectedVersion: now.version, onDate: before.onDate, amountYen: before.amountYen + 2_000 });
+    expect(blank.status).toBe(200);
+    expect(blank.json.accounts.find((a: { accountId: string }) => a.accountId === bank).history[0]).toMatchObject({ reason: '' });
     // A new money account: the first 期首 needs no reason, and can be below zero (never refused).
     const fresh = books.createAccount({ name: '普通預金', sub: '合成の口座', kind: 'asset', group: '現金・預金', money: true, label: '', taxClass: '対象外', active: true }, EDITOR, W.now).id;
     const first = await call(EDITOR, 'PUT', `/api/books/ledger/openings/${fresh}`, { expectedVersion: 0, onDate: '2026-04-01', amountYen: -300, reason: '' });
@@ -282,19 +281,18 @@ describe('after the switch (version 2)', () => {
     expect((await call(EDITOR, 'PUT', `/api/books/ledger/openings/${idOf(books, '会議費')}`, { expectedVersion: 0, onDate: '2026-01-01', amountYen: 1, reason: '' })).status).toBe(422);
   });
 
-  it('closes the books through a day with a reason; nothing on or before it is written until it is opened again', async () => {
+  it('closes the books through a day; nothing on or before it is written until it is opened again', async () => {
     const { books, call } = await demoApp();
     const ledger = LedgerStore.of(books);
     const bank = idOf(books, '普通預金');
     const cash = idOf(books, '現金');
     const url = '/api/books/ledger/closed-through';
-    expect((await call(EDITOR, 'PUT', url, { closedThrough: '2026-08-31', expected: null, reason: '' })).status).toBe(422);
     // What the person saw was not the day kept: someone else changed it.
     expect((await call(EDITOR, 'PUT', url, { closedThrough: '2026-08-31', expected: '2026-03-31', reason: '試験' })).status).toBe(409);
-    const closed = await call(EDITOR, 'PUT', url, { closedThrough: '2026-08-31', expected: null, reason: '8 月までを締める（合成）' });
+    const closed = await call(EDITOR, 'PUT', url, { closedThrough: '2026-08-31', expected: null });
     expect(closed.status).toBe(200);
     expect(closed.json.closedThrough).toBe('2026-08-31');
-    expect(closed.json.closedHistory[0]).toMatchObject({ text: '2026-08-31 まで締めました', reason: '8 月までを締める（合成）' });
+    expect(closed.json.closedHistory[0]).toMatchObject({ text: '2026-08-31 まで締めました', reason: '' });
     expect((await call(VIEWER, 'GET', '/api/books/ledger/report?fiscalYear=2026&asOf=2026-09-30')).json.closedThrough).toBe('2026-08-31');
     // A 期首 on or before the day is refused…
     const o = ledger.opening(cash)!;

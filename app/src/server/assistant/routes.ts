@@ -8,7 +8,6 @@ import {
   CANDIDATE_ACTIONS,
   CANDIDATE_RACI_BASES,
   CANDIDATE_RACI_LETTERS,
-  CANDIDATE_RACI_SKIP_MAX,
   cleanText,
   DOC_FORMATS,
   DOC_TYPES,
@@ -125,7 +124,7 @@ const screeningRunBody = z.strictObject({ clientOperationId: operationId, withRo
  * only what is in its own suggestion. H is 副担当 (2026-12-28).
  */
 const raciKey = z.string().regex(/^[RHACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})$/);
-const raciKeys = z.array(raciKey).max(CANDIDATE_RACI_SKIP_MAX);
+const raciKeys = z.array(raciKey);
 const raciChoice = z.strictObject({ skip: raciKeys, pick: raciKeys.optional() });
 const candidatePlainBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax, 0).optional(), raci: raciChoice.optional() });
 /** A return with withRoster (2026-12-28) carries the roster too, so the people its comment names go into the suggestion. */
@@ -134,7 +133,7 @@ const taskDraftBody = z.strictObject({
   clientOperationId: operationId,
   overview: z.string().max(TASK_DRAFT_LIMITS.overviewMax * 4).transform(cleanText).pipe(z.string().min(1).max(TASK_DRAFT_LIMITS.overviewMax)),
   deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  tags: z.array(z.string().regex(/^[a-z]{2,16}$/)).max(TASK_LIMITS.tagsMax).optional(),
+  tags: z.array(z.string().regex(/^[a-z]{2,16}$/)).optional(),
   parentId: z.string().regex(/^[a-z0-9-]{1,64}$/).nullable().optional(),
   useSources: z.boolean().optional(),
 });
@@ -144,7 +143,7 @@ const jobsQuery = z.strictObject({
   limit: z.string().regex(/^\d{1,2}$/).optional(),
   before: jobId.optional(),
 });
-const similarQuery = z.strictObject({ q: text(ASSISTANT_LIMITS.questionMax) });
+const similarQuery = z.strictObject({ q: text(ASSISTANT_LIMITS.similarQueryMax) });
 const remindersQuery = z.strictObject({ scope: z.enum(['mine', 'all']).optional() });
 const candidatesQuery = z.strictObject({ state: z.enum(['open', 'recent']).optional() });
 
@@ -194,22 +193,22 @@ const raciEntry = z.object({
   key: raciKey,
   kind: z.enum(['user', 'dept']),
   id: z.string().max(64),
-  name: z.string().max(80),
-  facts: z.string().max(200).nullable().catch(null),
+  name: z.string().max(200),
+  facts: z.string().max(1000).nullable().catch(null),
   // A mark this version does not know is left out (its words would be missing), the entry stays.
-  basis: z.array(z.string()).max(12).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
-  details: z.array(z.string().max(160)).max(8).optional().catch(undefined),
+  basis: z.array(z.string()).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
+  details: z.array(z.string().max(1000)).optional().catch(undefined),
 });
-const raciOthers = z.array(raciEntry).max(5);
+const raciOthers = z.array(raciEntry);
 const candidateRaci = z.object({
   responsible: raciEntry.nullable(),
-  helpers: z.array(raciEntry).max(10).optional(),
-  accountable: z.array(raciEntry).max(10),
-  consulted: z.array(raciEntry).max(10),
-  informed: z.array(raciEntry).max(10),
+  helpers: z.array(raciEntry).optional(),
+  accountable: z.array(raciEntry),
+  consulted: z.array(raciEntry),
+  informed: z.array(raciEntry),
   // Odd: the others are left out, the suggestion itself stays (2026-12-27).
   alternatives: z.object({ responsible: raciOthers, helpers: raciOthers.optional(), accountable: raciOthers, consulted: raciOthers, informed: raciOthers }).optional().catch(undefined),
-  missed: z.array(z.object({ role: z.enum(CANDIDATE_RACI_LETTERS), name: z.string().max(80), why: z.enum(['many', 'none']) })).max(5).optional().catch(undefined),
+  missed: z.array(z.object({ role: z.enum(CANDIDATE_RACI_LETTERS), name: z.string().max(200), why: z.enum(['many', 'none']) })).optional().catch(undefined),
 });
 
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
@@ -317,7 +316,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     return rt.client.members(actor).catch(toHttp);
   });
 
-  app.post('/api/assistant/jobs', async (request, reply) => {
+  app.post('/api/assistant/jobs', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const { actor, rt } = actorOf(request);
     const body = parse(jobBody, request.body);
     const answer = await rt.client
@@ -328,7 +327,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
 
   // Task drafting (2026-11-09, contract §9). The browser sends the outline; the roster and the open tasks are read
   // here from the Task service as this person, so the Bot can only propose people who can take a task on.
-  app.post('/api/assistant/taskdraft', async (request, reply) => {
+  app.post('/api/assistant/taskdraft', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const { actor, rt } = actorOf(request);
     const tasks = ctx.taskDraft?.tasks;
     if (!ctx.taskDraft || !tasks) throw new HttpError(404, { error: 'TASKDRAFT_DISABLED', message: 'タスクの下書きはこのサーバーでは使えません。' });
@@ -362,7 +361,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const input = {
       overview: body.overview,
       deadline: body.deadline ?? null,
-      tags: hint.slice(0, TASK_LIMITS.tagsMax),
+      tags: hint,
       parent: parent ? { id: parent.id, title: parent.title.slice(0, TASK_LIMITS.titleMax) } : null,
       useSources: body.useSources ?? true,
       roster,
@@ -495,7 +494,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     return sendJob(reply, answer);
   });
 
-  app.post('/api/assistant/candidates/:candidateId/:action', async (request, reply) => {
+  app.post('/api/assistant/candidates/:candidateId/:action', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const { actor, rt } = actorOf(request);
     const params = parse(z.strictObject({ candidateId: numericId, action: z.enum(CANDIDATE_ACTIONS) }), request.params);
     // Returning a candidate needs the comment that the task owner reads; the other actions take none.

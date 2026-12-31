@@ -12,9 +12,10 @@ import './month-close.css';
 
 // 月の締め (第 3 弾 R8, 担当 D, 2026-12-12; 見直し_v1.md §5.3 (e)), on the 月次締め screen. Shown while the switch
 // 'month-close' is on, after the switch to the single-entry book. The close with its checks (counted by the server: GET
-// /api/books/ledger/month-close?month=), the button that closes it (会計の確定; only when the month is over and nothing
-// is left), the last close with its 解除 (a reason), and the sheet for the 役員会 of a closed month.
-// Which checks stop the close (AI の案): those with something left; 対象外 and 手で確認 do not (the screen says so).
+// /api/books/ledger/month-close?month=), the button that closes it (会計の確定; only when the month is over), the last
+// close with its 解除, and the sheet for the 役員会 of any month of the book.
+// What is left does not stop the close (2026-12-31): the screen says what is left and what cannot be done after the
+// close, and the close's record keeps it.
 // K3 (2026-12-20): up to which month is chosen here (the months up to it close at once; the first close offers the month
 // before today's), a line says why the screen starts at that month, and after a close a button opens the 1 枚.
 // 記帳テストの再試験 (2026-12-20): 「1月〜11月を一度に締めるのは頼まれた 11 月分より広い」: by the choice of the month, a line
@@ -159,10 +160,6 @@ export function MonthCloseBlock({
 
   const reopen = () => {
     if (!v?.last) return;
-    if (reason.trim() === '') {
-      setError({ message: '解除する理由を書いてください（締めの日の変更の記録に残ります）。', field: 'reason', conflict: false, status: 0, details: null });
-      return;
-    }
     const last = v.last;
     void send('/api/books/ledger/month-close/reopen', { month: last.month, expected: v.closedThrough, reason }, () => {
       setNotice(`${last.rangeLabel}の締めを解除しました。`);
@@ -182,7 +179,11 @@ export function MonthCloseBlock({
 
   const t = v?.target;
   const left = t ? t.checks.filter((c) => c.state === 'open').length : 0;
-  const shownMonth = picked ?? v?.closedMonths[0]?.month ?? '';
+  // The latest month closed; before the first close, the month about to be closed.
+  const offered = v ? (v.sheetMonths.find((m) => m.closed) ?? v.sheetMonths.find((m) => m.month === v.target.month) ?? v.sheetMonths[0]) : undefined;
+  const shownMonth = picked ?? offered?.month ?? '';
+  // A close or a 解除 changes what the sheet says of itself: it is read again.
+  const sheetKey = (m: string) => `${m}:${v?.closedThrough ?? ''}`;
   const loadingOther = !data && !loader.dataIsCurrent;
   const headRef = useRef<HTMLHeadingElement>(null);
   const lastLine = v?.last ? (
@@ -193,13 +194,13 @@ export function MonthCloseBlock({
   ) : (
     v?.closedThrough && <p data-testid="books-close-last">{`締めの日は ${v.closedThrough} です（月の途中）。変更は「会計設定 › 期首残高と締め」でします。`}</p>
   );
-  const sheetMonth = v && v.closedMonths.length > 0 && (
+  const sheetMonth = v && v.sheetMonths.length > 0 && (
     <label className="books-inline-field">
       役員会に出す 1 枚
       <select value={shownMonth} onChange={(e) => setPicked(e.target.value)} data-testid="books-close-sheet-month">
-        {v.closedMonths.map((m) => (
+        {v.sheetMonths.map((m) => (
           <option key={m.month} value={m.month}>
-            {m.label}
+            {m.closed ? m.label : `${m.label}（締める前）`}
           </option>
         ))}
       </select>
@@ -211,7 +212,11 @@ export function MonthCloseBlock({
       {report && v && t && (
         <div className="books-close-done" data-testid="books-close-report">
           {lastLine}
-          {v.closedMonths.length === 0 && <p>締めた月がまだないので、報告はありません。会計課が月を締めると、ここに「役員会に出す 1 枚」が出ます。</p>}
+          {v.sheetMonths.length === 0 ? (
+            <p>帳簿にまだ取引が無いので、報告はありません。</p>
+          ) : (
+            !v.sheetMonths.some((m) => m.closed) && <p>締めた月はまだありません。下の 1 枚は、締める前の途中の数字です。</p>
+          )}
           {sheetMonth && (
             <div className="books-close-sheet-pick">
               {sheetMonth}
@@ -231,7 +236,7 @@ export function MonthCloseBlock({
               </p>
             </div>
           )}
-          {shownMonth && <MonthCloseSheetView key={shownMonth} month={shownMonth} />}
+          {shownMonth && <MonthCloseSheetView key={sheetKey(shownMonth)} month={shownMonth} />}
         </div>
       )}
       <h3 id="todo-close" ref={headRef} tabIndex={-1}>
@@ -283,23 +288,23 @@ export function MonthCloseBlock({
               <CheckRow key={c.key} c={c} sections={sections} onSection={onSection} />
             ))}
           </ul>
-          <p className="books-close-note">「残りあり」の項目がある間は締められません。「使っていない機能」と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差）は締めを止めません。「手で確認」は手で確かめてから締めてください。締めの日の変更の記録に、手で確認の項目として残ります。</p>
+          <p className="books-close-note">「残りあり」の項目があっても締められます。「手で確認」は、アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差です。どちらも、締めたときに何が残っていたかを締めの日の変更の記録に残します。</p>
           <div className="books-close-act">
             {!t.ended ? (
               <p className="books-close-wait" data-testid="books-close-wait">{`${t.shortLabel}が終わってから締められます（${t.closableFrom} から）。`}</p>
             ) : left > 0 ? (
-              <p className="books-close-wait" data-testid="books-close-wait">{`「残りあり」の ${left} 項目が済むと、${t.rangeShortLabel}を締められます。`}</p>
+              <p className="books-close-wait" data-testid="books-close-left">{`「残りあり」が ${left} 項目あります。残ったまま締めることもできます。`}</p>
             ) : null}
             {me.canEdit && v.canEdit ? (
               <div className="actions">
-                <button type="button" onClick={close} disabled={!t.ready || busy || loadingOther} data-testid="books-close-submit">
+                <button type="button" onClick={close} disabled={!t.ended || busy || loadingOther} data-testid="books-close-submit">
                   {busy && !reopening ? '処理中…' : `${t.rangeShortLabel}を締める`}
                 </button>
               </div>
             ) : (
               <p className="hint">締めるのは「会計の確定」の権限がある人です。</p>
             )}
-            <p className="books-close-note">{`締めると、${t.to} までの日付か発生日を持つ取引・未収・未払と期首は、作成・修正・取り消しができなくなります。締めは解除できます（理由が要ります）。`}</p>
+            <p className="books-close-note">{`締めると、${t.to} までの日付か発生日を持つ取引・未収・未払と期首は、作成・修正・取り消しができなくなります。その日までの明細の行の登録と、その日までに払った立替の承認もできなくなります。必要になったら、締めを解除できます。`}</p>
           </div>
           {error && (
             <div className="status error" role="alert" data-testid="books-close-error">
@@ -312,9 +317,9 @@ export function MonthCloseBlock({
             </div>
           )}
 
-          {!report && (v.last || v.closedMonths.length > 0 || v.closedThrough) && (
+          {!report && (v.sheetMonths.length > 0 || v.closedThrough) && (
             <div className="books-close-done" data-testid="books-close-done">
-              <h4>締めた月</h4>
+              <h4>{v.closedThrough ? '締めた月' : '月の報告'}</h4>
               {lastLine}
               {sheetMonth && (
                 <div className="books-close-sheet-pick">
@@ -353,8 +358,8 @@ export function MonthCloseBlock({
                     undo="修正したあとで、もう一度ここで締めます。"
                   />
                   <label>
-                    解除する理由（必須）
-                    <input type="text" autoComplete="off" value={reason} maxLength={150} onChange={(e) => setReason(e.target.value)} placeholder="例：11月の領収書の入れ忘れを登録するため" data-testid="books-close-reopen-reason" />
+                    解除する理由（任意）
+                    <input type="text" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例：11月の領収書の入れ忘れを登録するため" data-testid="books-close-reopen-reason" />
                     <span className="hint" data-testid="books-close-reopen-hint">
                       {`${v.last.reopensTo === null ? '解除すると、締めていない状態に戻ります' : `解除すると、締めの日は ${v.last.reopensTo} に戻ります`}${v.last.rangeLabel !== v.last.label ? `（${v.last.rangeLabel}をまとめて締めたので、まとめて外れます）` : ''}。`}
                     </span>
@@ -379,7 +384,7 @@ export function MonthCloseBlock({
               )}
             </div>
           )}
-          {sheet && <MonthCloseSheetView key={sheet} month={sheet} onClose={() => setSheet(null)} />}
+          {sheet && <MonthCloseSheetView key={sheetKey(sheet)} month={sheet} onClose={() => setSheet(null)} />}
         </>
       )}
     </section>

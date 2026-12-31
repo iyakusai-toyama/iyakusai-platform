@@ -236,14 +236,13 @@ class AssistantCase(unittest.TestCase):
     def settings(self):
         return AssistantSettings(enabled=True, store_path=self.dir / "jobs.sqlite3", files_dir=self.dir / "files",
                                  share_channel_id=SHARE, reminder_channel_ids=[REMIND_CH, OTHER_CH],
-                                 poll_sec=2, max_active_per_user=3)
+                                 poll_sec=2)
 
     def cog(self):
         return AC.Assistant(self.bot, self.settings(), self.store, reminders=self.reminders)
 
     def job(self, kind, input_obj, *, op=None, actor=ACTOR, name="テスト委員"):
-        job, _ = self.store.enqueue(f"discord-{actor}", name, f"op-{kind}-{os.urandom(4).hex()}", kind, op,
-                                    input_obj, max_active=10)
+        job, _ = self.store.enqueue(f"discord-{actor}", name, f"op-{kind}-{os.urandom(4).hex()}", kind, op, input_obj)
         return job
 
 
@@ -477,6 +476,20 @@ class RemindTests(AssistantCase):
         self.assertFalse(allowed.everyone)
         self.assertFalse(allowed.roles)
 
+    def test_a_long_notice_to_many_closed_dms_is_split_into_posts_discord_takes(self):
+        people = [2_000_000_000_000_000_000 + n for n in range(100)]
+        for person in people:
+            self.guild.members[person] = FakeMember(person, f"合成{person % 1000}")
+            self.guild.members[person].dm_closed = True
+        text = "あ" * 1900
+        done = self.run_notice(people, text)
+        self.assertEqual(done.state, "done", done.error_message)
+        self.assertTrue(all(len(m.content) <= 2000 for m in self.share.sent))
+        self.assertEqual([m.content for m in self.share.sent].count(text), 2)
+        told = {user.id for allowed in self.share.mentions_seen for user in allowed.users}
+        self.assertEqual(told, set(people))
+        self.assertTrue(all(len(allowed.users) <= 100 for allowed in self.share.mentions_seen))
+
     def test_notice_that_reaches_nobody_fails(self):
         # サーバーにいない人だけ・DM も共有先も使えないとき
         missing = self.run_notice([999_000_000_000_000_001])
@@ -523,7 +536,7 @@ class RemindTests(AssistantCase):
         self.assertEqual(failed.error_code, "VALIDATION")
         self.assertEqual(self.reminders.all(), [])
 
-    def test_done_and_delete_follow_discord_permission_rules(self):
+    def test_any_member_may_finish_and_delete(self):
         async def setup():
             cog = self.cog()
             job = self.job("remind", self.create_input(), op="create")
@@ -536,15 +549,13 @@ class RemindTests(AssistantCase):
             await cog._run(self.store.claim_next(("remind",)), None)
             return self.store.get(job.id)
 
-        # 登録者でも対象でもない人は完了できない
-        self.assertEqual(asyncio.run(change("done", OUTSIDER)).error_code, "FORBIDDEN")
-        # 催促対象は完了できる(Discord と同じ)
-        self.assertEqual(asyncio.run(change("done", TARGET)).state, "done")
+        # 登録者でも対象でも役員でもない人も、完了と削除ができる。だれがしたかはチャンネルに残る
+        self.assertEqual(asyncio.run(change("done", OUTSIDER)).state, "done")
         self.assertTrue(self.reminders.get(rem_id)["done"])
-        # 削除は登録者と役員だけ。対象の人は削除できない
-        self.assertEqual(asyncio.run(change("delete", TARGET)).error_code, "FORBIDDEN")
-        self.assertEqual(asyncio.run(change("delete", ADMIN)).state, "done")
+        self.assertIn("名前", self.remind.sent[-1].content)
+        self.assertEqual(asyncio.run(change("delete", TARGET)).state, "done")
         self.assertIsNone(self.reminders.get(rem_id))
+        self.assertIn("名前", self.remind.sent[-1].content)
 
     def test_missing_reminder_is_reported(self):
         async def go():
@@ -838,15 +849,15 @@ class FakeImageMaker(IM.ImageMaker):
         return PNG
 
 
-def image_settings(base: Path, limit: int = 20) -> ImageSettings:
+def image_settings(base: Path, limit: int | None = None) -> ImageSettings:
     return ImageSettings(enabled=True, model="opus", effort="", font_dir=base / "fonts", work_dir=base / "work",
-                         render_python="", render_timeout_sec=60, daily_limit_per_user=limit, max_concurrent=1)
+                         render_python="", render_timeout_sec=60, daily_limit_per_user=limit)
 
 
 class ImageEnabledTests(AssistantCase):
     """画像の再開(2026-10-14 夜・Claude の SVG 方式)。Discord の /image と同じ本体を通る。"""
 
-    def enabled_cog(self, limit: int = 20):
+    def enabled_cog(self, limit: int | None = None):
         provider = FakeImageProvider()
         settings = image_settings(self.dir, limit)
         images = IM.Images(self.bot, settings, provider, maker=FakeImageMaker(provider, settings))
@@ -881,23 +892,23 @@ class ImageEnabledTests(AssistantCase):
         self.assertIn("模擬店の値段表", done.result["text"])
         self.assertTrue(all(m is not None and m.everyone is False for m in self.share.mentions_seen))
 
-    def test_images_run_one_at_a_time_in_their_own_lane(self):
+    def test_images_run_two_at_a_time_and_the_rest_wait_their_turn(self):
         cog, _ = self.enabled_cog()
-        first = self.job("image", {"prompt": "看板1", "aspect": "1:1"})
-        second = self.job("image", {"prompt": "看板2", "aspect": "1:1"})
+        jobs = [self.job("image", {"prompt": f"看板{n}", "aspect": "1:1"}) for n in range(5)]
 
         async def go():
             await cog._claim()
-            states = (self.store.get(first.id).state, self.store.get(second.id).state)
-            await asyncio.gather(*list(cog._jobs))
-            await cog._claim()
+            states = [self.store.get(job.id).state for job in jobs]
+            for _ in range(3):
+                await asyncio.gather(*list(cog._jobs))
+                await cog._claim()
             await asyncio.gather(*list(cog._jobs))
             return states
         states = asyncio.run(go())
-        self.assertEqual(states, ("running", "queued"))
-        self.assertEqual([self.store.get(j.id).state for j in (first, second)], ["done", "done"])
+        self.assertEqual(states, ["running", "running", "queued", "queued", "queued"])
+        self.assertEqual([self.store.get(job.id).state for job in jobs], ["done"] * 5)
 
-    def test_over_the_daily_limit_is_refused_before_posting(self):
+    def test_a_daily_limit_in_the_settings_is_refused_before_posting(self):
         cog, images = self.enabled_cog(limit=1)
         self.job("image", {"prompt": "看板1", "aspect": "1:1"})
         self.run_all(cog)
@@ -925,6 +936,14 @@ class BlockingDocs:
             await asyncio.Event().wait()
 
     doc = _Doc()
+
+
+class DocumentBodyTests(unittest.TestCase):
+    def test_a_cut_preview_says_the_rest_is_in_the_file(self):
+        self.assertEqual(AC._document_body("txt", ("あ" * 20_000).encode("utf-8")), "あ" * 20_000)
+        cut = AC._document_body("txt", ("あ" * 20_001).encode("utf-8"))
+        self.assertTrue(cut.startswith("あ" * 20_000 + "\n"))
+        self.assertIn("続きは文書のファイルで見られます", cut)
 
 
 class RunnerTests(AssistantCase):

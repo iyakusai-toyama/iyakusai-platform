@@ -55,7 +55,7 @@
 | `smtpPasswordFile` | 共用アカウントのアプリパスワードを書いたファイル。所有者だけが読める権限（0600）にする |
 | `fromName` | 差出人の名前 |
 | `mailboxes` | 差出人にできる受信箱の `id` |
-| `maxAttachmentMB`・`maxRecipients` | 添付の大きさと宛先の数の上限 |
+| `maxAttachmentMB`・`maxRecipients` | 1 通の添付の大きさの合計（既定 15）と、宛先・CC・BCC を合わせた数の上限（既定 99。Gmail が 1 通で送れるのは 100 件までで、記録用の BCC に 1 件使うため。増やすと Gmail に断られる） |
 
 `send` が無ければ、メールの画面は読むだけになります。
 

@@ -120,7 +120,7 @@ class BuildWeeklyTests(unittest.TestCase):
         plan = W.build_weekly([view(t) for t in tasks], MONDAY_0840, candidate_limit=5, decisions=None)
         self.assertEqual(plan.listed_numbers, ())
         self.assertFalse(any(m.assign_numbers for m in plan.messages))
-        self.assertIn("未完了で主担当の決まっていないタスクはありません", "\n".join(m.text for m in plan.messages))
+        self.assertIn("未完了で担当の決まっていないタスクはありません", "\n".join(m.text for m in plan.messages))
 
     def test_decisions_section_only_when_source_is_available(self):
         tasks = [make_task(1, status="in_progress", assignee=10)]

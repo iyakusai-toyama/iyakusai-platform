@@ -1,6 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
 import { yen } from '../../../../shared/books';
-import { LEDGER_LIMITS } from '../../../../shared/books-ledger';
 import type { ClosedItemLine, OpenItemActionResult, OpenItemLine, OpenItemNow } from '../../../../shared/books-ledger-reports';
 import { api, fmtDate } from '../../../api';
 import { failureOf, newClientToken, todayInJapan } from '../common';
@@ -287,7 +286,7 @@ export function VoidItemForm({ line, id, onDone, onCancel, onReload }: FormProps
       </p>
       <label>
         取り消す理由（必須・記録に残ります）
-        <input type="text" autoComplete="off" value={reason} maxLength={LEDGER_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus data-testid="ledger-rep-void-reason" />
+        <input type="text" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus data-testid="ledger-rep-void-reason" />
       </label>
       <FieldError error={error} field="reason" />
       <FormFailure error={error} fields={['reason']} onReload={onReload} />

@@ -23,7 +23,7 @@ import { TX_ACTION_LABELS, txChanges } from './change-words.js';
 // The books screen after the switch (帳簿・記帳 on the single-entry book, 版 '2', 担当 P1-4, 2026-12-04). The list of
 // transactions (by 発生日's year, with a search and filters), one transaction with its revisions, the item it paid
 // and its statement line, and the entry: 収入・支出・移動・付け替え made by hand (source 手入力), 直す・取り消す・取り消し
-// を戻す (with a reason and the version), and 科目を直す for a transaction of any source.
+// を戻す (with the version; only 取り消す asks for a reason), and 科目を直す for a transaction of any source.
 // - 会計を見る reads, 会計の確定 writes; then the book's version: while it is '1' (the double-entry journals, until the
 //   switch) every route answers 409 ledger_inactive, as the writes would.
 // - Writes go through ledger/write.ts only (by 'manual'), lists come from ledger/read.ts (txList).
@@ -54,7 +54,7 @@ const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '�
 const txParams = z.strictObject({ txId: z.string().regex(TX_ID) });
 const clientToken = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
-/** The reason is checked by the writes (required, one line, 200 characters): a longer text is still a 422 there. */
+/** The reason is checked by the writes (one line, its length; required to withdraw only): a longer text is still a 422 there. */
 const reason = z.string().max(LEDGER_LIMITS.reason * 2).optional();
 const accountRef = z.string().regex(ACCOUNT_ID);
 
@@ -65,7 +65,7 @@ const listQuery = z.strictObject({
   categoryId: accountRef.optional(),
   department: z.string().max(BOOKS_LIMITS.department).optional(),
   source: z.enum(TX_SOURCES).optional(),
-  q: z.string().max(100).optional(),
+  q: z.string().max(BOOKS_LIMITS.query).optional(),
   voided: z.enum(['0', '1']).optional(),
   /** 証憑 (領収書) on it or not (2026-12-11, R9). */
   receipts: z.enum(['with', 'without']).optional(),
@@ -332,7 +332,7 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
         const from = titleOf(ctx.books(), t.accountId);
         const to = titleOf(ctx.books(), body.accountId);
         const reason = `清算済にしました：${did}日を ${body.date} にしました（予定は ${t.date}）${body.accountId === t.accountId ? '' : `。口座を「${from}」から「${to}」にしました`}`;
-        updateTx(l, txId, body.expectedVersion, { ...t, date: body.date, accountId: body.accountId }, reason.slice(0, LEDGER_LIMITS.reason), { by: 'manual', actor: user.id, now: deps.clock() });
+        updateTx(l, txId, body.expectedVersion, { ...t, date: body.date, accountId: body.accountId }, reason, { by: 'manual', actor: user.id, now: deps.clock() });
       }),
     );
     ctx.changed();

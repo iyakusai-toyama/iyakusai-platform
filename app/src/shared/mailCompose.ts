@@ -1,6 +1,6 @@
 import type { Address, ReceiptView } from './api.js';
 import { withoutGroupFooter } from './groupFooter.js';
-import { MAIL_SUBJECT_MAX, type MailSendOptions } from './mailbox.js';
+import type { MailSendOptions } from './mailbox.js';
 import { legacyMailSignature, locateSignature, mailSignature, replaceDraftSignature, STANDARD_SIGNATURE_ID, STANDARD_SIGNATURE_NAME } from './signature.js';
 import { fmtDate } from './fmtDate.js';
 
@@ -159,7 +159,7 @@ export function withBotDraft(
   const body = withSignature(options, bot.body, sig);
   const reply = !!draft.replyToReceiptId || !!draft.quote;
   return {
-    subject: (reply ? draft.subject : bot.subject.trim() || draft.subject).slice(0, MAIL_SUBJECT_MAX),
+    subject: reply ? draft.subject : bot.subject.trim() || draft.subject,
     body: draft.quote ? `${body}\n${draft.quote}` : body,
   };
 }
@@ -222,7 +222,8 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
     .join('\n');
   const mailboxId = from?.mailboxId ?? '';
   const quote = `${fmtDate(receipt.receivedAt)} ${fmtAddress(receipt.from)}:\n${quoted}\n`;
-  const empty = { subject: subject.slice(0, MAIL_SUBJECT_MAX), body: `\n\n${signature(options, mailboxId)}\n\n${quote}` };
+  // A subject too long to send stays whole: the form says so before sending, and the person shortens it.
+  const empty = { subject, body: `\n\n${signature(options, mailboxId)}\n\n${quote}` };
   return {
     mailboxId,
     to: to.map(fmtAddress).join(', '),

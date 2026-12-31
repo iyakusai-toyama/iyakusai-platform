@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { ApiFailure, toFailure } from '../../api';
 import { addDays } from '../../../shared/calendar';
-import { BULLETIN_LIMITS, bulletinAudienceLabel, bulletinPeriodProblem, type BulletinDetailResponse, type BulletinInput } from '../../../shared/bulletin';
+import { bulletinAudienceLabel, bulletinLengthProblem, bulletinPeriodProblem, type BulletinDetailResponse, type BulletinInput } from '../../../shared/bulletin';
 import { compareDepartments } from '../../../shared/departments';
 import { newOperationId } from '../tasks/common';
 import { bulletinApi } from './bulletinApi';
@@ -56,6 +56,8 @@ export function BulletinForm({ mode, initial, base, candidateId, note, departmen
 
   function firstProblem(): string | null {
     if (!title.trim()) return '件名を入力してください。';
+    const long = bulletinLengthProblem(title.trim(), body.replace(/\r\n/g, '\n').trimEnd());
+    if (long) return long.message;
     if (!everyone && chosen.length === 0) return '表示する部局を一つ以上選ぶか、「委員全員」にしてください。';
     // A new notice cannot end before today; a correction may keep the days it had.
     return bulletinPeriodProblem(startsOn || null, endsOn || null, mode === 'new' || (endsOn || null) !== initial.endsOn ? today : null);
@@ -100,12 +102,12 @@ export function BulletinForm({ mode, initial, base, candidateId, note, departmen
 
       <div className="field">
         <label htmlFor={`${id}-title-input`}>件名</label>
-        <input id={`${id}-title-input`} type="text" value={title} maxLength={BULLETIN_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required aria-required="true" data-testid="bulletin-title" />
+        <input id={`${id}-title-input`} type="text" value={title} onChange={(e) => setTitle(e.target.value)} required aria-required="true" data-testid="bulletin-title" />
       </div>
 
       <div className="field">
         <label htmlFor={`${id}-body`}>本文</label>
-        <textarea id={`${id}-body`} rows={8} value={body} maxLength={BULLETIN_LIMITS.body} onChange={(e) => setBody(e.target.value)} data-testid="bulletin-body" />
+        <textarea id={`${id}-body`} rows={8} value={body} onChange={(e) => setBody(e.target.value)} data-testid="bulletin-body" />
         <p className="hint">改行はそのまま出ます。https:// で始まる URL はリンクになります。</p>
       </div>
 

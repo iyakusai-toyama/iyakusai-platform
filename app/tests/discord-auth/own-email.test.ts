@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AccountError, EMAIL_CODE_TRIES, EMAIL_SEND_GAP_MS, OwnEmailError } from '../../src/server/discord-auth/service.js';
+import { AccountError, EMAIL_CODE_TRIES, OwnEmailError } from '../../src/server/discord-auth/service.js';
+import { EMAIL_SEND_GAP_MS } from '../../src/server/discord-auth/rate-limits.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // A member sets or changes their own login e-mail (2026-12-01): the password, then a code sent to the new address.

@@ -1,9 +1,8 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { BOOKS_LIMITS, type AccountView, type BooksMe } from '../../../../shared/books';
+import type { AccountView, BooksMe } from '../../../../shared/books';
 import { isSuspenseAccount } from '../../../../shared/books-ledger';
 import {
   ruleCategoryFits,
-  STATEMENT_RULE_LIMITS,
   STATEMENT_RULE_MATCH_LABELS,
   STATEMENT_RULE_MATCHES,
   type StatementRuleInput,
@@ -175,12 +174,12 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
       <h4>{editing ? `${editing.name} を編集` : '明細のルールを追加'}</h4>
       <label>
         名前
-        <input type="text" value={input.name} maxLength={STATEMENT_RULE_LIMITS.name} onChange={(e) => set('name', e.target.value)} aria-invalid={error?.field === 'name'} data-testid="stmt-rule-name" />
+        <input type="text" value={input.name} onChange={(e) => set('name', e.target.value)} aria-invalid={error?.field === 'name'} data-testid="stmt-rule-name" />
       </label>
       {fieldError('name')}
       <label>
-        説明（何のためのルールか。空でもよい）
-        <input type="text" value={input.note} maxLength={STATEMENT_RULE_LIMITS.note} onChange={(e) => set('note', e.target.value)} aria-invalid={error?.field === 'note'} data-testid="stmt-rule-note" />
+        説明（任意。何のためのルールか）
+        <input type="text" value={input.note} onChange={(e) => set('note', e.target.value)} aria-invalid={error?.field === 'note'} data-testid="stmt-rule-note" />
       </label>
       {fieldError('note')}
       <fieldset className="stmt-rule-where">
@@ -194,7 +193,7 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
         </label>
         <label>
           摘要の文字（ネットバンキングの明細のとおり。半角カナ・小さい「ョ」などの違いは同じとみなします）
-          <input type="text" value={input.text} maxLength={STATEMENT_RULE_LIMITS.text} onChange={(e) => set('text', e.target.value)} aria-invalid={error?.field === 'text'} data-testid="stmt-rule-text" />
+          <input type="text" value={input.text} onChange={(e) => set('text', e.target.value)} aria-invalid={error?.field === 'text'} data-testid="stmt-rule-text" />
         </label>
         {fieldError('text')}
         <label>
@@ -245,12 +244,12 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
         {fieldError('categoryId')}
         <label>
           相手先
-          <input type="text" value={input.counterparty} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => set('counterparty', e.target.value)} aria-invalid={error?.field === 'counterparty'} data-testid="stmt-rule-counterparty" />
+          <input type="text" value={input.counterparty} onChange={(e) => set('counterparty', e.target.value)} aria-invalid={error?.field === 'counterparty'} data-testid="stmt-rule-counterparty" />
         </label>
         {fieldError('counterparty')}
         <label>
           部局
-          <input type="text" value={input.department} maxLength={BOOKS_LIMITS.department} onChange={(e) => set('department', e.target.value)} aria-invalid={error?.field === 'department'} data-testid="stmt-rule-department" />
+          <input type="text" value={input.department} onChange={(e) => set('department', e.target.value)} aria-invalid={error?.field === 'department'} data-testid="stmt-rule-department" />
         </label>
         {fieldError('department')}
       </fieldset>

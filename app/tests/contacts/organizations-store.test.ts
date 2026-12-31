@@ -65,7 +65,7 @@ describe('the organizations store', () => {
     expect(store.page({ terms: [], fiscalYear: 2026, status: '入金済み' }, 10, 0).total).toBe(1);
   });
 
-  it('lets only the member who made a batch take it for sending, one at a time; a cut-off message is never sent again', () => {
+  it('gives a batch to one sending request at a time; a cut-off message is never sent again', () => {
     const made = store.createBatch(
       { id: 'mb_0000000000000001', client_token: 'token-0000000000000001', created_by: 'u1', created_at: NOW, mailbox_id: 'sponsorship', mailbox_address: 'sponsorship@committee.example', template_name: null, subject: '件名' },
       [
@@ -79,22 +79,45 @@ describe('the organizations store', () => {
     // Tokens are unique per message (the sending service keeps them).
     expect(new Set(store.batchItems(made.id).map((i) => i.send_token)).size).toBe(3);
 
-    expect(store.claimBatch(made.id, 'u2', LATER, '2026-11-03T00:50:00.000Z')).toBe(false);
-    expect(store.claimBatch(made.id, 'u1', LATER, '2026-11-03T00:50:00.000Z')).toBe(true);
-    // While it is held, nobody else can take it, not even the creator again.
-    expect(store.claimBatch(made.id, 'u1', LATER, '2026-11-03T00:50:00.000Z')).toBe(false);
+    expect(store.claimBatch(made.id, LATER, '2026-11-03T00:50:00.000Z')).toBe(true);
+    // While it is held, nobody can take it.
+    expect(store.claimBatch(made.id, LATER, '2026-11-03T00:50:00.000Z')).toBe(false);
+    // It is not offered to be continued either, until it was held too long (the app stopped in the middle).
+    expect(store.openBatches('u1', ['sponsorship'], '2026-11-03T00:50:00.000Z')).toEqual([]);
+    expect(store.openBatches('u2', ['sponsorship'], '2026-11-04T00:50:00.000Z').map((b) => b.id)).toEqual([made.id]);
     store.setItem(made.id, 0, { status: 'sent', receiptId: 'rc_0000000000000001', sentAt: LATER });
     store.setItem(made.id, 2, { status: 'sending' });
     // The batch was cut off: the message left "sending" is unknown after ten minutes, and never listed for sending.
-    store.finishBatch(made.id, null, LATER);
+    store.finishBatch(made.id, LATER, null, LATER);
     expect(store.batch(made.id)).toMatchObject({ status: 'partial' });
     expect(store.nextItems(made.id, 5, true)).toEqual([]);
+    // Offered to its maker and to those who may send from its mailbox, not to anyone else.
+    expect(store.openBatches('u1', [], LATER).map((b) => b.id)).toEqual([made.id]);
+    expect(store.openBatches('u2', ['sponsorship'], LATER).map((b) => b.id)).toEqual([made.id]);
+    expect(store.openBatches('u2', ['contact'], LATER)).toEqual([]);
 
     // After ten minutes a new request takes the batch: the cut-off message becomes unknown, not pending.
-    expect(store.claimBatch(made.id, 'u1', '2026-11-03T03:00:00.000Z', '2026-11-03T02:50:00.000Z')).toBe(true);
+    expect(store.claimBatch(made.id, '2026-11-03T03:00:00.000Z', '2026-11-03T02:50:00.000Z')).toBe(true);
     expect(store.batchItems(made.id)[2]).toMatchObject({ status: 'unknown' });
-    store.finishBatch(made.id, '確かめてください', '2026-11-03T03:00:00.000Z');
+    store.finishBatch(made.id, '2026-11-03T03:00:00.000Z', '確かめてください', '2026-11-03T03:00:00.000Z');
     expect(store.batch(made.id)).toMatchObject({ status: 'done', notice: '確かめてください' });
+  });
+
+  it('keeps a request that was taken over from ending the batch, or taking a message, of the one that took it', () => {
+    const made = store.createBatch(
+      { id: 'mb_0000000000000003', client_token: 'token-0000000000000003', created_by: 'u1', created_at: NOW, mailbox_id: 'sponsorship', mailbox_address: 'sponsorship@committee.example', template_name: null, subject: '件名' },
+      [{ org_id: 'og_0000000000000001', org_name: '合成商事', to_address: 'a@partner.example', to_name: '', subject: 'A', body: 'B', skip_reason: null }],
+    );
+    const TAKEN = '2026-11-03T03:00:00.000Z';
+    expect(store.claimBatch(made.id, LATER, NOW)).toBe(true);
+    expect(store.claimBatch(made.id, TAKEN, '2026-11-03T02:50:00.000Z')).toBe(true);
+    expect(store.takeItem(made.id, 0, 'pending')).toBe(true);
+    expect(store.takeItem(made.id, 0, 'pending')).toBe(false);
+    store.finishBatch(made.id, LATER, 'いない人の知らせ', TAKEN);
+    expect(store.batch(made.id)).toMatchObject({ status: 'sending', locked_at: TAKEN, notice: null });
+    store.setItem(made.id, 0, { status: 'sent', receiptId: null, sentAt: TAKEN });
+    store.finishBatch(made.id, TAKEN, null, TAKEN);
+    expect(store.batch(made.id)).toMatchObject({ status: 'done', locked_at: null });
   });
 
   it('lists a failed message again only when asked (再送), and never an unknown one', () => {
@@ -105,7 +128,7 @@ describe('the organizations store', () => {
         { org_id: 'og_0000000000000003', org_name: '別の団体', to_address: 'b@partner.example', to_name: '', subject: 'C', body: 'D', skip_reason: null },
       ],
     );
-    store.claimBatch(made.id, 'u1', LATER, '2026-11-03T00:50:00.000Z');
+    store.claimBatch(made.id, LATER, '2026-11-03T00:50:00.000Z');
     store.setItem(made.id, 0, { status: 'failed', error: '宛先が受け付けられませんでした' });
     store.setItem(made.id, 1, { status: 'unknown', error: '届いたか確認できません' });
     expect(store.nextItems(made.id, 5, false)).toEqual([]);

@@ -3,7 +3,7 @@ import { yen, type AccountView, type ClaimView } from '../../../../shared/books'
 import type { RefundSummary } from '../../../../shared/books-claims';
 import type { ApiError } from '../../../../shared/api';
 import { api, ApiFailure, toFailure } from '../../../api';
-import { failureOf, todayInJapan } from '../common';
+import { failureOf, LateReceipts, todayInJapan } from '../common';
 import { payBackBlocked, payBackReachText } from './payBackReach';
 import { refundText } from './RefundAccount';
 import './claims-refund.css';
@@ -82,7 +82,7 @@ export function outOfFile(c: ClaimView, r: RefundSummary | undefined): string | 
 async function saveTransferFile(ids: string[]): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`/api/books/claims/transfer-file?claims=${ids.map(encodeURIComponent).join(',')}`, { credentials: 'same-origin' });
+    res = await fetch('/api/books/claims/transfer-file', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SMM-CSRF': '1' }, body: JSON.stringify({ claims: ids }) });
   } catch (err) {
     throw toFailure(err);
   }
@@ -275,6 +275,7 @@ export function ClaimPayBack({
                       <span className="row-meta">
                         <span>{c.spentOn}</span>
                         <span>{c.number}</span>
+                        <LateReceipts claim={c} />
                       </span>
                     </span>
                   </label>

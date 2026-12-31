@@ -16,6 +16,7 @@ import {
   type FileboxFilter,
   type FileboxItemView,
   type FileboxList,
+  type FileboxSplitPart,
   type FileboxSplitResponse,
   type FileboxTarget,
 } from '../../../shared/books-filebox.js';
@@ -29,7 +30,7 @@ import { journalViews } from '../views.js';
 import { registerFileboxFromMailRoutes } from './from-mail.js';
 import { registerFileboxIngestRoutes } from './ingest-routes.js';
 import { fileboxPdfPages, FileboxPdfError, openFileboxPdf } from './pdf.js';
-import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
+import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, type FileboxRow, type StagedReceipt } from './store.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
 // (FILEBOX_FEATURE, off by default: 404).
@@ -55,7 +56,7 @@ const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; messag
   target_missing: { code: 'validation', message: '添付する先の仕訳・取引・立替精算が見つかりません。選び直してください。' },
   target_voided: { code: 'validation', message: '取り消された仕訳・取引と、取り下げた立替精算には添付できません。選び直してください。' },
   wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を再読み込みしてから選び直してください。' },
-  target_full: { code: 'validation', message: `添付する先には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を削除するか、別の先を選んでください。` },
+  target_full: { code: 'validation', message: `1 件に付けられる領収書は ${BOOKS_LIMITS.receipts} 枚までです。添付する先に入りきらないので、添付していません。証憑を減らすか、別の先を選んでください。` },
   split: { code: 'conflict', message: 'ページで分けた元の PDF は未処理に戻せません（戻すと同じページが 2 回出ます）。分けてできた証憑を使ってください。' },
   split_other: { code: 'conflict', message: 'この PDF はほかの人が先にページで分けました。画面を再読み込みしてください。' },
   split_whole: { code: 'conflict', message: 'ページで分けた元の PDF は帳簿に付けられません。分けてできた証憑を付けてください。' },
@@ -72,11 +73,10 @@ export const fileboxRefusal = (err: FileboxRefused): DomainError => {
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
 
-/** Files of 証憑 sent with what they go on (each with the version the screen read): 1 to the most receipts, each once. */
+/** Files of 証憑 sent with what they go on (each with the version the screen read), each once. Too many: target_full. */
 export const fileboxRefs = z
   .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) }))
   .min(1)
-  .max(BOOKS_LIMITS.receipts)
   .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。');
 
 /**
@@ -102,6 +102,17 @@ const target = z.discriminatedUnion('kind', [
 ]);
 
 const fold = (text: string) => text.normalize('NFKC').toLowerCase();
+
+/** How many candidates to answer with (the screen’s さらに表示 asks for more). */
+export const candidateLimit = z.coerce.number().int().min(1).max(100_000).default(FILEBOX_LIMITS.candidates);
+
+/** What is asked of the candidates: words to search, how many, only those of the same amount, and claims among them or not. */
+export interface CandidatesAsked {
+  query?: string;
+  limit?: number;
+  sameOnly?: boolean;
+  withClaims?: boolean;
+}
 
 export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps, store } = ctx;
@@ -415,8 +426,8 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
   /**
    * ページで分ける (2026-12-14): an open PDF cut into files of its own, by pages (`parts`: first to last, in page order,
    * every page once). Who put it in, or 会計の確定. The PDF is read and cut here first (pdf.ts, a few ms for a scan of
-   * 5 receipts), then the files and the rows go in in one transaction (store.ts split); the same parts sent again
-   * answer what was made.
+   * 5 receipts), each file written down as it is made, then the files and the rows go in in one transaction (store.ts
+   * split); the same parts sent again answer what was made.
    */
   app.post('/api/books/filebox/:fileboxId/split', async (request): Promise<FileboxSplitResponse> => {
     const user = viewer(request);
@@ -443,37 +454,39 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     } catch {
       throw new DomainError('not_found', 'PDF のファイルが見つかりません。システム課に連絡してください。');
     }
-    let cut: Buffer[];
-    let pageCount: number;
+    const stem = row.file_name.replace(/\.pdf$/i, '');
+    const nameOf = (p: FileboxSplitPart) => {
+      const suffix = `_p${pagesLabel(p).replace('〜', '-')}.pdf`;
+      return receiptName(`${stem.slice(0, Math.max(1, BOOKS_LIMITS.receiptName - suffix.length))}${suffix}`, 'application/pdf');
+    };
+    const staged: StagedReceipt[] = [];
     try {
       const pdf = await openFileboxPdf(data);
-      pageCount = pdf.pageCount;
-      if (pageCount > FILEBOX_LIMITS.splitPages) throw new FileboxPdfError(`ページで分けられるのは ${FILEBOX_LIMITS.splitPages} ページまでの PDF です。`);
-      if (!checkSplitParts(body.parts, pageCount)) throw new DomainError('validation', `分け方が PDF のページ（1〜${pageCount}）と合いません。画面を再読み込みしてから、もう一度選んでください。`);
-      cut = await pdf.cut(body.parts);
+      if (pdf.pageCount > FILEBOX_LIMITS.splitPages) throw new FileboxPdfError(`ページで分けられるのは ${FILEBOX_LIMITS.splitPages} ページまでの PDF です（この PDF は ${pdf.pageCount} ページ）。`);
+      if (!checkSplitParts(body.parts, pdf.pageCount)) throw new DomainError('validation', `分け方が PDF のページ（1〜${pdf.pageCount}）と合いません。画面を再読み込みしてから、もう一度選んでください。`);
+      for await (const part of pdf.cut(body.parts)) staged.push(files.stage(part));
+      const saved = refusing(() => files.split(fileboxId, body.expectedVersion, body.parts.map((p, i) => ({ ...p, staged: staged[i]!, name: nameOf(p) })), user.id, deps.clock()));
+      ctx.changed();
+      return answer(saved);
     } catch (err) {
       if (err instanceof FileboxPdfError) throw new DomainError('validation', err.message);
       throw err;
+    } finally {
+      files.unstage(staged);
     }
-    const stem = row.file_name.replace(/\.pdf$/i, '');
-    const parts = body.parts.map((p, i) => {
-      const suffix = `_p${pagesLabel(p).replace('〜', '-')}.pdf`;
-      return { ...p, data: cut[i]!, name: receiptName(`${stem.slice(0, Math.max(1, BOOKS_LIMITS.receiptName - suffix.length))}${suffix}`, 'application/pdf') };
-    });
-    const saved = refusing(() => files.split(fileboxId, body.expectedVersion, parts, user.id, deps.clock()));
-    ctx.changed();
-    return answer(saved);
   });
 
   /**
    * What a file may be attached to, in the book in use: the same amount first (or what the search names), the days
-   * nearest the file's day first. Journals and transactions taken back are left out.
+   * nearest the file's day first. Journals and transactions taken back are left out. The first `limit` of them and how
+   * many there are; the screen asks again with a larger limit. `same`: those of the same amount only, all of them (none:
+   * an empty list, not the nearest days), for the word about a record already in the books.
    */
   app.get('/api/books/filebox/:fileboxId/candidates', async (request): Promise<FileboxCandidates> => {
     editor(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
-    const q = deps.parse(z.strictObject({ q: z.string().max(FILEBOX_LIMITS.query).optional() }), request.query);
-    return candidatesFor(rowOr404(fileboxId, ctx.editor(request)), q.q);
+    const q = deps.parse(z.strictObject({ q: z.string().max(FILEBOX_LIMITS.query).optional(), limit: candidateLimit, same: z.literal('1').optional() }), request.query);
+    return candidatesFor(rowOr404(fileboxId, ctx.editor(request)), { query: q.q, limit: q.limit, sameOnly: q.same === '1' });
   });
 
   /**
@@ -490,6 +503,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
           .transform((v) => v.split(','))
           .pipe(z.array(z.string().regex(FILEBOX_ID)).min(1).max(BOOKS_LIMITS.receipts)),
         q: z.string().max(FILEBOX_LIMITS.query).optional(),
+        limit: candidateLimit,
       }),
       request.query,
     );
@@ -497,19 +511,19 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const amounts = rows.map((r) => r.amount_yen);
     const days = rows.map((r) => r.doc_date).filter((d): d is string => d !== null).sort();
     const sum = amounts.every((a): a is number => a !== null) ? amounts.reduce((a, b) => a + b, 0) : null;
-    return candidatesAround({ amountYen: sum, day: days.at(-1) ?? null, adding: rows.length }, q.q);
+    return candidatesAround({ amountYen: sum, day: days.at(-1) ?? null, adding: rows.length }, { query: q.q, limit: q.limit });
   });
 
   /**
    * What a file may be attached to, in the book in use: the same amount first (or what the search names), the days
    * nearest the file's day first. Journals and transactions taken back are left out, and so are claims taken back.
    */
-  function candidatesFor(row: FileboxRow, query: string | undefined, withClaims = true): FileboxCandidates {
-    return candidatesAround({ amountYen: row.amount_yen, day: row.doc_date, adding: 1 }, query, withClaims);
+  function candidatesFor(row: FileboxRow, asked: CandidatesAsked): FileboxCandidates {
+    return candidatesAround({ amountYen: row.amount_yen, day: row.doc_date, adding: 1 }, asked);
   }
 
   /** candidatesFor, around an amount and a day; `adding` files are to go on the one chosen. */
-  function candidatesAround(around: { amountYen: number | null; day: string | null; adding: number }, query: string | undefined, withClaims = true): FileboxCandidates {
+  function candidatesAround(around: { amountYen: number | null; day: string | null; adding: number }, { query, limit = FILEBOX_LIMITS.candidates, sameOnly = false, withClaims = true }: CandidatesAsked): FileboxCandidates {
     const day = around.day ?? ctx.today();
     const year = ctx.yearOf(day);
     const full = (n: number) => n + around.adding > BOOKS_LIMITS.receipts;
@@ -553,14 +567,14 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       chosen = all.filter((c) => fold(`${c.number} ${c.counterparty} ${c.memo} ${c.accountTitle ?? ''} ${c.amountYen}`).includes(words));
     } else if (around.amountYen !== null) {
       const same = all.filter((c) => c.amountYen === around.amountYen);
-      if (same.length > 0) {
+      if (same.length > 0 || sameOnly) {
         basis = 'amount';
         chosen = same;
       }
-    }
+    } else if (sameOnly) chosen = [];
     const distance = (d: string) => Math.abs(Date.parse(`${d}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`));
     chosen = [...chosen].sort((a, b) => distance(a.date) - distance(b.date) || b.number.localeCompare(a.number));
-    return { candidates: chosen.slice(0, FILEBOX_LIMITS.candidates), basis };
+    return { candidates: sameOnly ? chosen : chosen.slice(0, limit), total: chosen.length, basis };
   }
 
   app.post('/api/books/filebox/:fileboxId/attach', async (request) => {

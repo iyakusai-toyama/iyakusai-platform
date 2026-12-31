@@ -158,9 +158,9 @@ describe('who', () => {
       version: 0,
       canEdit: true,
       unreadable: null,
-      line: { monthlyLimit: { source: 'file', value: 200, file: 200, saved: null, max: 200 }, groups: { source: 'file', allowed: true, file: true } },
+      line: { monthlyLimit: { source: 'file', value: 200, file: 200, saved: null }, groups: { source: 'file', allowed: true, file: true } },
       minutes: { retention: { source: 'file', value: 14, file: 14, min: 1, max: 14 } },
-      restrictedSenders: { file: ['bank.example.jp'], added: [], own: ['committee.example', 'committee-alias.example'], max: 50 },
+      restrictedSenders: { file: ['bank.example.jp'], added: [], own: ['committee.example', 'committee-alias.example'] },
       availability: { serviceAccount: 'iyakusai-test@synthetic-project.iam.gserviceaccount.com' },
       history: [],
     });
@@ -192,19 +192,29 @@ describe('who', () => {
 });
 
 describe('saving', () => {
-  it('refuses a value looser than the file (422) and a stale version (409), and writes nothing then', async () => {
+  it('refuses a value that cannot be (422), recordings kept longer than the file says (422) and a stale version (409), and writes nothing then', async () => {
     await build();
     const { chair } = await people();
-    const refused = await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 201, expectedVersion: 0 });
+    const refused = await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 0, expectedVersion: 0 });
     expect(refused.status).toBe(422);
-    expect(refused.json.message).toMatch(/1〜200 通/);
+    expect(refused.json.message).toMatch(/1〜100,000 通/);
     expect((await call(chair, 'PUT', '/api/feature-settings/minutes-retention', { value: 30, expectedVersion: 0 })).status).toBe(422);
     expect((await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: '100', expectedVersion: 0 })).status).toBe(400);
     expect((await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 100, expectedVersion: 3 })).status).toBe(409);
     expect(settings.state().version).toBe(0);
   });
 
-  it('stops sending to groups, and refuses it when line.json already stops them', async () => {
+  it('raises the monthly limit above the file, and goes back to it', async () => {
+    await build();
+    const { chair } = await people();
+    const raised = await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 5000, expectedVersion: 0 });
+    expect(raised.status).toBe(200);
+    expect(raised.json.line.monthlyLimit).toMatchObject({ source: 'saved', value: 5000, file: 200, saved: 5000 });
+    expect(settings.effective().line?.monthlyLimit).toBe(5000);
+    expect((await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: null, expectedVersion: 1 })).json.line.monthlyLimit).toMatchObject({ source: 'file', value: 200 });
+  });
+
+  it('stops sending to groups, and allows it again', async () => {
     await build();
     const { chair } = await people();
     const stopped = await call(chair, 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: 0 });
@@ -216,13 +226,19 @@ describe('saving', () => {
     expect(back.json.history[0]).toMatchObject({ item: 'lineGroupSending', before: 'stopped', after: 'allowed', reset: true });
   });
 
-  it('cannot change group sending when line.json already stops it', async () => {
+  it('allows group sending that line.json stops, and stops it again', async () => {
     await build({ line: { monthlyLimit: 200, allowGroups: false } });
     const { chair } = await people();
     expect((await call(chair, 'GET', '/api/feature-settings')).json.line.groups).toMatchObject({ allowed: false, file: false, source: 'file' });
-    const refused = await call(chair, 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: 0 });
-    expect(refused.status).toBe(422);
-    expect(refused.json.message).toMatch(/設定ファイル/);
+    // As it is already: nothing is saved.
+    expect((await call(chair, 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: 0 })).json.version).toBe(0);
+    const allowed = await call(chair, 'PUT', '/api/feature-settings/line-groups', { stopped: false, expectedVersion: 0 });
+    expect(allowed.status).toBe(200);
+    expect(allowed.json.line.groups).toMatchObject({ allowed: true, file: false, source: 'saved', updatedByName: '合成 委員長' });
+    expect(settings.effective().line?.allowGroups).toBe(true);
+    const stopped = await call(chair, 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: 1 });
+    expect(stopped.json.line.groups).toMatchObject({ allowed: false, file: false, source: 'file' });
+    expect(stopped.json.history.map((h: { before: string; after: string }) => [h.before, h.after])).toEqual([['allowed', 'stopped'], ['stopped', 'allowed']]);
   });
 
   it('has no LINE part without sending (404 for its saves)', async () => {
@@ -255,10 +271,19 @@ describe('the senders shown to the access administrators only', () => {
     // Searching does not find it for members either.
     expect((await call(member, 'GET', '/api/inbox?q=%E6%98%8E%E7%B4%B0')).json.total).toBe(0);
 
-    // Only added: the file's cannot be added again, and nothing removes one from the screen.
+    // The file's cannot be added again, nor removed from the screen.
     expect((await call(chair, 'POST', '/api/feature-settings/restricted-senders', { domain: 'bank.example.jp', expectedVersion: 1 })).status).toBe(422);
     expect((await call(chair, 'POST', '/api/feature-settings/restricted-senders', { domain: 'committee.example', expectedVersion: 1 })).status).toBe(422);
     expect(JSON.parse(readFileSync(path.join(dir, 'mail', FEATURE_SETTINGS_FILE), 'utf8')).restrictedSenderDomains.added).toEqual(['pay.example.net']);
+    expect((await call(chair, 'POST', '/api/feature-settings/restricted-senders/remove', { domain: 'bank.example.jp', expectedVersion: 1 })).json.message).toMatch(/設定ファイル/);
+    expect((await call(member, 'POST', '/api/feature-settings/restricted-senders/remove', { domain: 'pay.example.net', expectedVersion: 1 })).status).toBe(404);
+
+    // One added here can be removed: the members see its mail again at once.
+    const removed = await call(chair, 'POST', '/api/feature-settings/restricted-senders/remove', { domain: 'pay.example.net', expectedVersion: 1 });
+    expect(removed.status).toBe(200);
+    expect(removed.json.restrictedSenders).toMatchObject({ file: ['bank.example.jp'], added: [] });
+    expect(removed.json.history[0]).toMatchObject({ item: 'restrictedSenderDomains', before: 'pay.example.net', after: null });
+    expect(await subjects(member)).toEqual(['ご利用明細のお知らせ', '見積書の送付'].sort());
   });
 });
 
@@ -309,10 +334,10 @@ describe('the calendar check', () => {
     expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'not an id' })).status).toBe(422);
   });
 
-  it('is limited to ten in ten minutes', async () => {
+  it('is limited to a hundred in ten minutes, far over what is pressed by hand', async () => {
     await build();
     const { chair } = await people();
-    for (let i = 0; i < 10; i += 1) expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'member@example.com' })).status).toBe(200);
+    for (let i = 0; i < 100; i += 1) expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'member@example.com' })).status).toBe(200);
     expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'member@example.com' })).status).toBe(429);
   });
 

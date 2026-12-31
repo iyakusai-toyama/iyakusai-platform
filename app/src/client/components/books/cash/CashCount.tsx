@@ -5,13 +5,13 @@ import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, newClientToken, type Failure } from '../common';
-import { FieldName, WitnessSelect } from './cashParts';
+import { CountReason, FieldName, WitnessSelect } from './cashParts';
 import { CountDifference, differenceWords } from './CountDifference';
 
 // 実査: counting the safe. The pieces of each note and coin add up here; the book's balance of the account at the end
 // of the day comes from the server (ledger/read.ts moneyBalance, the same figure as the 出納帳), and the difference is
-// shown before the count is kept, so its reason can be written at once. A count is never changed or deleted (a wrong
-// one is counted again). N5 (2026-12-20): once kept, the form closes and the result stays alone, with 差を記帳する
+// shown before the count is kept, so its reason can be written at once, or later from the list. The figures of a count
+// are never changed or deleted (a wrong one is counted again). N5 (2026-12-20): once kept, the form closes and the result stays alone, with 差を記帳する
 // (CountDifference) to put the book right; nothing entered shows no difference; the newest count of an account with a
 // difference still left offers the same in the list, and a count says which movements booked its difference.
 
@@ -24,7 +24,7 @@ function CountResult({ screen, count, booked, onBooked, onAgain }: { screen: Cas
       {booked ? (
         <p className="status ok" role="status" data-testid="cash-count-settled">
           {`差 ${yen(booked.amountYen)} を ${booked.number}（${booked.categoryTitle}・${booked.kind === 'expense' ? '出金' : '入金'}）として記帳しました。この実査の差は、これで帳簿に入りました。`}
-          {booked.state === 'pending' && `${booked.witnessName}さんの確認を待っています。`}
+          {booked.state === 'pending' && '「会計を見る」の権限があるほかの人の確認を待っています。'}
         </p>
       ) : (
         count.unbookedYen !== 0 &&
@@ -41,7 +41,7 @@ function CountResult({ screen, count, booked, onBooked, onAgain }: { screen: Cas
   );
 }
 
-function CountRow({ screen, c, open, onOpen, onBooked }: { screen: CashScreen; c: CashCountView; open: boolean; onOpen: () => void; onBooked: () => void }) {
+function CountRow({ screen, c, open, onOpen, onBooked, onReason }: { screen: CashScreen; c: CashCountView; open: boolean; onOpen: () => void; onBooked: () => void; onReason: () => void }) {
   const canSettle = screen.me.canEdit && c.latest && c.unbookedYen !== 0;
   return (
     <li className="cash-row" data-testid="cash-count-row">
@@ -53,7 +53,7 @@ function CountRow({ screen, c, open, onOpen, onBooked }: { screen: CashScreen; c
             <span className={`pay-badge ${c.differenceYen === 0 ? 'paid' : 'partial'}`}>{c.differenceYen === 0 ? '一致' : '差あり'}</span>
           </span>
           <strong className="cash-row-title">{`数えた額 ${yen(c.countedYen)}・帳簿 ${yen(c.bookYen)}`}</strong>
-          {c.differenceYen !== 0 && <span className="cash-sub">{`${differenceWords(c.differenceYen)}：${c.reason}`}</span>}
+          {c.differenceYen !== 0 && <span className="cash-sub">{`${differenceWords(c.differenceYen)}${c.reason ? `：${c.reason}` : ''}`}</span>}
           {c.booked.length > 0 && <span className="cash-sub">{`差は ${c.booked.map((b) => `${b.number}（${b.categoryTitle}）`).join('・')} で帳簿に記帳済みです。`}</span>}
           {c.latest && c.unbookedYen !== 0 && <span className="cash-sub cash-warn">{`まだ帳簿に入れていない差：${differenceWords(c.unbookedYen)}`}</span>}
           <span className="cash-sub">
@@ -63,6 +63,7 @@ function CountRow({ screen, c, open, onOpen, onBooked }: { screen: CashScreen; c
           </span>
         </div>
       </div>
+      {screen.me.canEdit && c.differenceYen !== 0 && <CountReason count={c} onChanged={onReason} />}
       {canSettle &&
         (open ? (
           <CountDifference screen={screen} count={c} onBooked={onBooked} />
@@ -141,6 +142,7 @@ export function CashCount({ screen, onChanged }: { screen: CashScreen; onChanged
                 c={shown && !formOpen && c.id === shown.id ? { ...c, latest: false } : c}
                 open={rowOpen === c.id}
                 onOpen={() => setRowOpen(c.id)}
+                onReason={onChanged}
                 onBooked={() => {
                   setRowOpen(null);
                   onChanged();
@@ -288,19 +290,19 @@ function CountForm({
       {!book && <LoadStatus loader={balance} what="帳簿の残高" compact />}
       {book && book.pendingCount > 0 && <p className="hint">{`この日までの出し入れのうち ${book.pendingCount} 件は確認待ちです（帳簿の残高には入っています）。`}</p>}
       <label>
-        <FieldName name="差の理由" required={diff !== null && diff !== 0} note="差があるとき" />
-        <input type="text" value={reason} maxLength={CASH_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="cash-count-reason" />
-        <span className="hint">差があるときは、まず「出し入れ」と「出納帳」に記帳し忘れが無いか確かめます。分からなければ「原因不明」と書いて記録します。帳簿の側は、記録のあとに出る［差を記帳する］で数えた額に合わせます。</span>
+        <FieldName name="差の理由" />
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="cash-count-reason" />
+        <span className="hint">差があるときは、まず「出し入れ」と「出納帳」に記帳し忘れが無いか確かめます。理由は空のまま記録して、あとから書くこともできます。帳簿の側は、記録のあとに出る［差を記帳する］で数えた額に合わせます。</span>
       </label>
       {fieldError('reason')}
-      <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} required={false} invalid={error?.field === 'witnessId'} testId="cash-count-witness" />
+      <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} invalid={error?.field === 'witnessId'} testId="cash-count-witness" />
       {fieldError('witnessId')}
       {error && (error.field === null || !['accountId', 'countedOn', 'denominations', 'reason', 'witnessId'].includes(error.field)) && (
         <p className="status error" role="alert">
           {error.message}
         </p>
       )}
-      <p className="hint">数えた人と日時も記録されます。実査の記録はあとから修正・削除できません。数え間違えたときは、数え直してもう一度記録します。</p>
+      <p className="hint">数えた人と日時も記録されます。数えた枚数と金額はあとから修正・削除できません（差の理由は、あとから書けます）。数え間違えたときは、数え直してもう一度記録します。</p>
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="cash-count-submit">
           {busy ? '記録中…' : '実査を記録する'}

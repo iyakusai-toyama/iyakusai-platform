@@ -4,6 +4,7 @@ import { japaneseDay, jstDay, type ThreadDueView } from '../../shared/mailDue';
 import type { InboxItem, InboxResponse } from '../../shared/line';
 import { REAUTH_REQUIRED } from '../../shared/mailbox';
 import { api, fmtListDate } from '../api';
+import { overLimit } from '../textLimit';
 import { useLoader } from '../useLoader';
 import { LineLabelEditor } from './LineLabelEditor';
 import { LoadStatus } from './LoadStatus';
@@ -240,8 +241,9 @@ export function ThreadList(props: {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (draft.q.length > LIMITS.queryMaxLength) {
-      setFormError(`検索語は ${LIMITS.queryMaxLength} 文字以内で入力してください。`);
+    const tooLong = overLimit('検索語', draft.q, LIMITS.queryMaxLength);
+    if (tooLong) {
+      setFormError(tooLong);
       return;
     }
     setFormError(null);

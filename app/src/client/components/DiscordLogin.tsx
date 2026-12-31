@@ -178,7 +178,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
         <form className="account-form" onSubmit={submitRegister}>
           <h2>初回登録</h2>
           <p className="hint">
-            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを設定してください。<code>/register</code> のコードは 5 分間有効です。
+            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを設定してください。<code>/register</code> のコードは 30 分間有効です。
           </p>
           <label>
             ログインID（DM に書かれた iy- で始まる番号）

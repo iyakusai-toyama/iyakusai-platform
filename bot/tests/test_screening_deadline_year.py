@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from iyakusai_bot import screening_logic as L  # noqa: E402
+from iyakusai_bot import screening_logic as L, taskdraft_logic as TD  # noqa: E402
 
 ROUTES = [L.Route("yakuin", "役員会", 200, "全体")]
 
@@ -46,6 +46,15 @@ class DeadlineYearTests(unittest.TestCase):
                     self.assertIn("今日以降で最も近いその日付", prompt)
                     # 年を決める基準(「現在」)が、年の決め方の説明より前に出ている
                     self.assertLess(prompt.index("現在: "), prompt.index("今日以降で最も近いその日付"))
+
+    def test_a_deadline_in_a_later_year_is_kept(self):
+        # 1 年より先の期限を黙って空にしていた(2027-01)。年の読み違いのような遠い日付だけを使わない
+        today = date(2027, 1, 1)
+        for read in (L._deadline, TD._deadline):
+            with self.subTest(read=read.__module__):
+                self.assertEqual(read("2028-10-28", today), "2028-10-28")
+                self.assertIsNone(read("2072-01-15", today))
+                self.assertIsNone(read("2026-11-01", today))
 
 
 if __name__ == "__main__":

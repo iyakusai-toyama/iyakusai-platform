@@ -14,12 +14,14 @@ import {
 } from '../../../shared/tasks';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
 import { heldValues, useHeldForm } from '../../heldForms';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { isActive, newOperationId, StateTag } from '../bot/common';
 import { useJobPoll } from '../bot/useJobPoll';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
 import { HeldLine } from '../HeldForms';
-import { AssigneeSelect, DepartmentPicker, failureText, HelperPicker, shortDate } from './common';
+import { OverLimit } from '../OverLimit';
+import { AssigneeSelect, DepartmentPicker, failureText, HelperPicker, shortDate, taskTextTooLong } from './common';
 
 // Task drafting (2026-11-09, contract docs/contracts/bot-front.md §9): the person writes an outline, the Bot proposes
 // how to split it into tasks and who could take each one, and the person checks and corrects the proposal before
@@ -92,10 +94,10 @@ function rowFrom(key: string, item: TaskDraftItem, ctx: { members: Set<string>; 
     key,
     include: true,
     title: item.title,
-    tags: ctx.tagging ? (tags.length ? tags : ctx.fallbackTags).slice(0, TASK_LIMITS.tagsMax) : [],
+    tags: ctx.tagging ? (tags.length ? tags : ctx.fallbackTags) : [],
     deadline: item.deadline ?? '',
     assigneeId: assignee,
-    helperIds: assignee ? item.helperIds.filter((h) => h !== assignee && ctx.members.has(h)) : [],
+    helperIds: item.helperIds.filter((h) => h !== assignee && ctx.members.has(h)),
     reqs: { purpose: item.purpose, deliverable: item.deliverable, completionCriteria: item.completionCriteria, openQuestions: item.openQuestions },
     proposal: item,
     state: 'idle',
@@ -170,6 +172,11 @@ export function TaskDraftPanel({
     const text = cleanText(overview);
     if (!text) {
       setFormError('概略を入力してください。');
+      return;
+    }
+    const tooLong = overLimit('概略', text, TASK_DRAFT_LIMITS.overviewMax);
+    if (tooLong) {
+      setFormError(tooLong);
       return;
     }
     setSending(true);
@@ -314,22 +321,21 @@ export function TaskDraftPanel({
       <HeldLine form={held} disabled={sending} onReset={hold.onReset} />
       <div className="form-grid">
         <label className="field-wide" htmlFor="draft-overview">
-          概略（必須・{TASK_DRAFT_LIMITS.overviewMax} 文字以内）
+          概略（必須）
           <span className="hint" id="draft-overview-hint">
             何を・いつまでに・誰と（決まっていれば）。例：11/23 の片付け。テントの撤去、ゴミの回収、借りた物品の返却まで。
           </span>
           <textarea
             id="draft-overview"
             rows={6}
-            maxLength={TASK_DRAFT_LIMITS.overviewMax}
             value={overview}
             disabled={sending}
             aria-describedby="draft-overview-hint draft-overview-count"
             onChange={(e) => setOverview(e.target.value)}
             data-testid="task-draft-overview"
           />
-          <span id="draft-overview-count" className={`counter ${length >= TASK_DRAFT_LIMITS.overviewMax ? 'over' : ''}`}>
-            {length}／{TASK_DRAFT_LIMITS.overviewMax}字
+          <span id="draft-overview-count" className={`counter ${length > TASK_DRAFT_LIMITS.overviewMax ? 'over' : ''}`}>
+            {length.toLocaleString('ja-JP')}／{TASK_DRAFT_LIMITS.overviewMax.toLocaleString('ja-JP')}字
           </span>
         </label>
         <label>
@@ -344,7 +350,7 @@ export function TaskDraftPanel({
         </label>
         {tagging && (
           <div className="field-wide">
-            <DepartmentPicker departments={departments} value={tags} onChange={setTags} disabled={sending} legend={`関係する部局（任意・${TASK_LIMITS.tagsMax} つまで）`} />
+            <DepartmentPicker departments={departments} value={tags} onChange={setTags} disabled={sending} legend="関係する部局（任意）" />
           </div>
         )}
       </div>
@@ -435,6 +441,11 @@ function DraftReview({
       update(row.key, { state: 'error', error: '部局を 1 つ以上選んでください。' });
       return null;
     }
+    const tooLong = taskTextTooLong(title, row.reqs);
+    if (tooLong) {
+      update(row.key, { state: 'error', error: tooLong });
+      return null;
+    }
     const target = workspaceId ?? DEPARTMENT_WORKSPACE_PREFIX + (row.tags[0] ?? '');
     const payload = {
       title,
@@ -443,7 +454,7 @@ function DraftReview({
       requirements: row.reqs,
       ...(tagging ? { tags: row.tags } : {}),
       ...(parentId ? { parentId } : {}),
-      ...(helping && row.assigneeId && row.helperIds.length ? { helperIds: row.helperIds } : {}),
+      ...(helping && row.helperIds.length ? { helperIds: row.helperIds } : {}),
     };
     // A retry of the same content keeps its operation ID, so a lost answer never creates the task twice.
     const key = JSON.stringify({ target, payload });
@@ -637,7 +648,7 @@ function DraftRow({
   const locked = busy || row.state === 'done' || row.state === 'saving';
   const id = `draft-${row.key}`;
   const p = row.proposal;
-  const chooseAssignee = (value: string | null) => onChange({ assigneeId: value, helperIds: value === null ? [] : row.helperIds.filter((h) => h !== value) });
+  const chooseAssignee = (value: string | null) => onChange({ assigneeId: value, helperIds: row.helperIds.filter((h) => h !== value) });
   const others = p.alternatives.filter((a) => a.id !== row.assigneeId && members.some((m) => m.userId === a.id && m.active));
   return (
     <fieldset className={`task-draft-row ${row.include ? '' : 'excluded'}`} data-testid="task-draft-row" data-state={row.state}>
@@ -652,10 +663,13 @@ function DraftRow({
       {row.include && (
         <>
           <div className="form-grid">
-            <label className="field-wide">
-              タイトル（必須・{TASK_LIMITS.titleMax} 文字以内）
-              <input value={row.title} maxLength={TASK_LIMITS.titleMax} disabled={locked} onChange={(e) => onChange({ title: e.target.value })} data-testid="task-draft-title" />
-            </label>
+            <div className="edit-field field-wide">
+              <label>
+                タイトル（必須）
+                <input value={row.title} disabled={locked} onChange={(e) => onChange({ title: e.target.value })} data-testid="task-draft-title" />
+              </label>
+              <OverLimit label="タイトル" value={row.title.trim()} max={TASK_LIMITS.titleMax} />
+            </div>
             <div>
               <label htmlFor={`${id}-assignee`}>
                 {helping ? '主担当' : '担当者'}
@@ -694,7 +708,7 @@ function DraftRow({
                 </p>
               )}
             </div>
-            {helping && row.assigneeId && (
+            {helping && (
               <div className="field-wide">
                 <label htmlFor={`${id}-helpers`}>副担当（任意）</label>
                 <HelperPicker id={`${id}-helpers`} members={members} assignee={row.assigneeId} value={row.helperIds} disabled={locked} onChange={(v) => onChange({ helperIds: v })} known={row.helperIds.map((h) => ({ id: h, displayName: memberName(h) }))} />
@@ -715,10 +729,13 @@ function DraftRow({
             <summary>内容（目的・成果物・完了条件・不明点）</summary>
             <div className="form-grid">
               {REQUIREMENT_FIELDS.map((f) => (
-                <label key={f}>
-                  {REQUIREMENT_LABELS[f]}（任意）
-                  <textarea rows={3} maxLength={TASK_LIMITS.textMax} value={row.reqs[f]} disabled={locked} onChange={(e) => onChange({ reqs: { ...row.reqs, [f]: e.target.value } })} />
-                </label>
+                <div key={f} className="edit-field">
+                  <label>
+                    {REQUIREMENT_LABELS[f]}（任意）
+                    <textarea rows={3} value={row.reqs[f]} disabled={locked} onChange={(e) => onChange({ reqs: { ...row.reqs, [f]: e.target.value } })} />
+                  </label>
+                  <OverLimit label={REQUIREMENT_LABELS[f]} value={row.reqs[f].trim()} max={TASK_LIMITS.textMax} />
+                </div>
               ))}
             </div>
           </details>

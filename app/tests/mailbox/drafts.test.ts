@@ -12,7 +12,7 @@ import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MAIL_DRAFTS_FILE } from '../../src/server/mailbox/drafts.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
-import { MAIL_DRAFTS_MAX, type MailDraftContent } from '../../src/shared/mailDrafts.js';
+import type { MailDraftContent } from '../../src/shared/mailDrafts.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, MEMBER, OTHER, PASSWORD, register, setup } from '../discord-auth/helpers.js';
 import { COLLECTOR, DOMAIN, OUTSIDE, testMailboxConfig } from './helpers.js';
@@ -165,7 +165,6 @@ describe('mail drafts', () => {
 
     const list = await call('GET', '/api/mail/drafts', { cookie: me.cookie });
     expect(list.json).toEqual({
-      max: MAIL_DRAFTS_MAX,
       drafts: [{ id, version: 1, mailboxId: 'sponsorship', mailboxName: '協賛', to: `取引先 ご担当者様 <${OUTSIDE}>`, subject: '協賛のお願い', snippet: '取引先 ご担当者様 合成の本文です。 二行目。', attachments: 1, updatedAt: first.json.updatedAt }],
     });
 
@@ -216,13 +215,14 @@ describe('mail drafts', () => {
     await call('PUT', '/api/mail/admin/access', { cookie: me.cookie, body: { userId: member.id, mailboxId: 'sponsorship', send: false } });
     expect((await call('POST', '/api/mail/drafts', { cookie: member.cookie, body: { content: content() } })).status).toBe(422);
     const bad = (changes: Record<string, unknown>) => call('POST', '/api/mail/drafts', { cookie: me.cookie, body: { content: { ...content(), ...changes } } });
-    expect((await bad({ subject: 'あ'.repeat(301) })).status).toBe(400);
-    expect((await bad({ body: 'あ'.repeat(100_001) })).status).toBe(400);
-    // The longest body a mail can have is kept (it is larger than the app's usual request limit).
-    expect((await bad({ body: 'あ'.repeat(100_000) })).status).toBe(201);
+    // A text longer than a mail may be is kept too: it is shortened before it is sent (it is larger than the app's usual request limit).
+    expect((await bad({ subject: 'あ'.repeat(301), body: 'あ'.repeat(150_000), note: 'あ'.repeat(10_001) })).status).toBe(201);
+    expect((await bad({ body: 'あ'.repeat(200_001) })).status).toBe(400);
     expect((await bad({ replyDue: '12/20' })).status).toBe(400);
     expect((await bad({ clientToken: 'short' })).status).toBe(400);
-    expect((await bad({ attachments: Array.from({ length: 11 }, (_, i) => ({ filename: `f${i}.pdf`, size: 1 })) })).status).toBe(400);
+    // Every file is named, more than ten too.
+    const files = Array.from({ length: 25 }, (_, i) => ({ filename: `f${i}.pdf`, size: 1 }));
+    expect((await bad({ attachments: files })).json.content.attachments).toEqual(files);
     expect((await bad({ extra: true })).status).toBe(400);
     // A reply (2026-12-07) keeps which message it answers: the ids and the mode only.
     const reply = { receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'replyAll', markDone: false };
@@ -243,14 +243,12 @@ describe('mail drafts', () => {
     expect((await call('DELETE', `/api/mail/drafts/${id}`, { cookie: me.cookie })).status).toBe(200);
   });
 
-  it(`keeps at most ${MAIL_DRAFTS_MAX} drafts a person`, async () => {
+  it('keeps as many drafts as a person writes, and lists them all', async () => {
     const { chair: me } = await people();
-    for (let i = 0; i < MAIL_DRAFTS_MAX; i++) {
+    for (let i = 0; i < 105; i++) {
       expect((await call('POST', '/api/mail/drafts', { cookie: me.cookie, body: { content: content({ subject: `下書き ${i}` }) } })).status).toBe(201);
     }
-    const over = await call('POST', '/api/mail/drafts', { cookie: me.cookie, body: { content: content() } });
-    expect(over.status).toBe(422);
-    expect(over.json.message).toMatch(/100 件まで/);
+    expect((await call('GET', '/api/mail/drafts', { cookie: me.cookie })).json.drafts).toHaveLength(105);
   });
 
   it('follows the idle limit of the mail screens', async () => {

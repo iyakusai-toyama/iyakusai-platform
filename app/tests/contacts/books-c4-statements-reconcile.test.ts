@@ -4,8 +4,6 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LedgerStore, moneyBalance, txList } from '../../src/server/books/ledger/index.js';
-import { blocking, monthChecks } from '../../src/server/books/month-close/checks.js';
-import { BALANCE_DIFFERENCE_STOPS_CLOSE, balancesCloseCheck } from '../../src/server/books/statements/close-check.js';
 import { StatementsStore, type StatementLineRow } from '../../src/server/books/statements/store.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
@@ -68,7 +66,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
   const books = demo.ledger;
   // The demo's own statement (statements/demo.ts) is taken back: each test starts from an empty statement.
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -357,8 +355,7 @@ describe('残高照合 (A-4a)', () => {
 describe('月の締め: 口座ごとに残高が一致 from 残高照合', () => {
   const BASE = '/api/books/ledger/month-close';
 
-  it('is 一致 when the month’s end agrees, and 手で確認 with the difference and its day when not (not stopping the close)', async () => {
-    expect(BALANCE_DIFFERENCE_STOPS_CLOSE).toBe(false);
+  it('is 一致 when the month’s end agrees, and 手で確認 with the difference and its day when not', async () => {
     const d = await demoApp({ on: ['month-close', 'statements'] });
     const check = async () => {
       // January alone (K3, 2026-12-20: the first close offers the month before today's unless one is chosen).
@@ -381,11 +378,10 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     expect(view.target.month).toBe('2026-01');
     expect(balances).toMatchObject({ state: 'unknown', section: 'statements' });
     expect(balances.parts).toContainEqual({ name: '普通預金', state: 'unknown', text: '1/31 の差 +1,000円（帳簿に入れない明細 1 件 +1,000円）。明細は 2026-01-20 まで' });
-    expect(balances.text).toContain('締めは止めません');
-    expect(view.target.ready).toBe(true);
-    // A difference does not stop the close (委員長の決定, 2026-12-12: 手で確認 with the difference and its day).
+    expect(balances.text).toContain('1/31 の残高が明細と合わない口座があります');
+    // The close keeps it among what was left to a person.
     expect((await d.call(EDITOR, 'POST', BASE, { month: '2026-01', expected: null })).status).toBe(200);
-    const rev = d.ledger.revisions('closed', 'ledger', 1)[0]!;
+    const rev = d.ledger.revisions('closed', 'ledger')[0]!;
     expect(rev.reason).toContain('口座ごとに残高が一致');
     // Back, and registered: the month's end agrees.
     expect((await d.call(EDITOR, 'POST', `${BASE}/reopen`, { month: '2026-01', expected: '2026-01-31', reason: '合成の理由' })).status).toBe(200);
@@ -395,24 +391,6 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     ({ balances } = await check());
     expect(balances).toMatchObject({ state: 'ok', text: '口座ごとに、1/31 の残高が明細と一致しています。' });
     expect(balances.parts).toContainEqual({ name: '普通預金', state: 'ok', text: '1/31 の残高が一致（明細は 2026-01-20 まで）' });
-  });
-
-  it('stops the close on a difference when it is made to (BALANCE_DIFFERENCE_STOPS_CLOSE true): 残りあり, its words, blocking', async () => {
-    const d = await demoApp({ on: ['month-close', 'statements'] });
-    await d.importInto(d.bank, statementFrom(800_000, [['2026/01/20', 'ﾌﾘｺﾐ ｺﾞｳｾｲ', 1_000]]));
-    const month = { from: '2026-01-01', to: '2026-01-31' };
-    const on = { store: d.books, featureOn: (key: string) => key === 'statements' };
-    const stopping = balancesCloseCheck(on, month, true);
-    expect(stopping).toMatchObject({ state: 'open', section: 'statements', parts: [{ name: '普通預金', state: 'open' }] });
-    expect(stopping.text).toContain('差がなくなるまで締められません');
-    const checks = monthChecks({ store: d.books, ledger: d.ledger, today: '2026-10-01', featureOn: on.featureOn, own: (key) => (key === 'balances' ? (m) => balancesCloseCheck(on, m, true) : undefined) }, month);
-    expect(blocking(checks).map((c) => c.key)).toContain('balances');
-    // As it is now: the same difference is 手で確認 and does not block.
-    const waiting = balancesCloseCheck(on, month);
-    expect(waiting).toMatchObject({ state: 'unknown', parts: [{ name: '普通預金', state: 'unknown' }] });
-    expect(waiting.text).toContain('締めは止めません');
-    const now = monthChecks({ store: d.books, ledger: d.ledger, today: '2026-10-01', featureOn: on.featureOn, own: (key) => (key === 'balances' ? (m) => balancesCloseCheck(on, m) : undefined) }, month);
-    expect(blocking(now).map((c) => c.key)).not.toContain('balances');
   });
 
   it('is 手で確認 for the screen of 出納帳 while 明細 is off', async () => {

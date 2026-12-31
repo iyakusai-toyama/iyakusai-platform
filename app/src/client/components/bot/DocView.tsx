@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { ASSISTANT_LIMITS, cleanText, DOC_FORMATS, type AssistantJob, type AssistantMeta } from '../../../shared/assistant';
 import { api, toFailure, type ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import type { BotSection } from './BotView';
 import { ErrorLine, FeatureOff, operationFor, type OperationSlots, settleOperation } from './common';
 import { JobPanel } from './JobPanel';
@@ -38,8 +39,9 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       setFormMessage('文書の内容を入力してください。');
       return;
     }
-    if (text.length > ASSISTANT_LIMITS.docContentMax) {
-      setFormMessage(`内容は ${ASSISTANT_LIMITS.docContentMax} 字までです。短くしてから送信してください。`);
+    const tooLong = overLimit('内容', text, ASSISTANT_LIMITS.docContentMax);
+    if (tooLong) {
+      setFormMessage(tooLong);
       return;
     }
     setFormMessage(null);
@@ -85,9 +87,9 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
               ))}
             </select>
             <label htmlFor="doc-content">内容（何を書くか）</label>
-            <textarea id="doc-content" rows={6} maxLength={ASSISTANT_LIMITS.docContentMax} value={content} onChange={(e) => setContent(e.target.value)} aria-describedby="doc-count" data-testid="doc-content" />
-            <p id="doc-count" className={`counter ${content.length >= ASSISTANT_LIMITS.docContentMax ? 'over' : ''}`}>
-              {content.length}／{ASSISTANT_LIMITS.docContentMax}字
+            <textarea id="doc-content" rows={6} value={content} onChange={(e) => setContent(e.target.value)} aria-describedby="doc-count" data-testid="doc-content" />
+            <p id="doc-count" className={`counter ${content.length > ASSISTANT_LIMITS.docContentMax ? 'over' : ''}`}>
+              {content.length.toLocaleString('ja-JP')}／{ASSISTANT_LIMITS.docContentMax.toLocaleString('ja-JP')}字
             </p>
             <label htmlFor="doc-format">形式</label>
             <select id="doc-format" value={format} onChange={(e) => setFormat(e.target.value as (typeof DOC_FORMATS)[number])}>

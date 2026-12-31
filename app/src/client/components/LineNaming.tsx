@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import type { LineConversationDetail, LineMergeTarget } from '../../shared/line';
+import { LINE_LIMITS, type LineConversationDetail, type LineMergeTarget } from '../../shared/line';
 import { api, fmtDate, toFailure } from '../api';
 
 // Naming a conversation and showing a read-only history conversation inside a 1:1 conversation (2026-11-30).
 // The server checks the grants and records both in the conversations' history; these only ask and show.
 
-const NAME_MAX = 60;
+const NAME_MAX = LINE_LIMITS.nameMaxLength;
+/** Conversations drawn at first in the list of まとめ先, and with each さらに表示. */
+const TARGETS_STEP = 30;
 const conversationLink = (accountId: string, conversationId: string) => `#/line/${encodeURIComponent(accountId)}?conv=${encodeURIComponent(conversationId)}`;
 
 /** LINE's own name under the heading, and the form to give the conversation a name of the committee's own. */
@@ -15,6 +17,7 @@ export function ConversationName({ detail, onChanged }: { detail: LineConversati
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const length = Array.from(name.trim()).length;
 
   async function save(next: string) {
     setBusy(true);
@@ -66,13 +69,16 @@ export function ConversationName({ detail, onChanged }: { detail: LineConversati
         >
           <label>
             この会話の名前（アプリの中だけ。相手の LINE には出ません）
-            <input value={name} maxLength={NAME_MAX * 2} onChange={(e) => setName(e.target.value)} disabled={busy} data-testid="line-rename-input" autoFocus />
+            <input value={name} onChange={(e) => setName(e.target.value)} disabled={busy} aria-invalid={length > NAME_MAX ? true : undefined} data-testid="line-rename-input" autoFocus />
           </label>
-          <p className="hint">
-            {NAME_MAX} 文字まで。空にして保存すると自動の名前（{naming.automatic}）に戻ります。
-          </p>
+          {length > NAME_MAX && (
+            <p className="field-error" role="alert">
+              名前は {NAME_MAX} 文字までです（いま {length} 文字）。
+            </p>
+          )}
+          <p className="hint">空にして保存すると自動の名前（{naming.automatic}）に戻ります。</p>
           <div className="actions">
-            <button type="submit" disabled={busy || Array.from(name.trim()).length > NAME_MAX} data-testid="line-rename-save">
+            <button type="submit" disabled={busy || length > NAME_MAX} data-testid="line-rename-save">
               保存
             </button>
             {naming.custom && (
@@ -103,6 +109,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
   const isHistory = detail.account.kind === 'legacy_archive';
   const [targets, setTargets] = useState<LineMergeTarget[] | null>(null);
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(TARGETS_STEP);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,13 +204,21 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
         <div className="line-merge-picker">
           <label>
             まとめ先の会話を検索
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="名前で絞り込む" data-testid="line-merge-search" />
+            <input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setLimit(TARGETS_STEP);
+              }}
+              placeholder="名前で絞り込む"
+              data-testid="line-merge-search"
+            />
           </label>
           {shown.length === 0 ? (
             <p className="hint">当てはまる 1:1 の会話がありません。</p>
           ) : (
             <ul className="line-merge-targets" data-testid="line-merge-targets">
-              {shown.slice(0, 30).map((t) => (
+              {shown.slice(0, limit).map((t) => (
                 <li key={t.conversationId}>
                   <label>
                     <input type="radio" name="line-merge-target" checked={picked === t.conversationId} onChange={() => setPicked(t.conversationId)} />
@@ -216,6 +231,11 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
                 </li>
               ))}
             </ul>
+          )}
+          {shown.length > limit && (
+            <button type="button" className="secondary" onClick={() => setLimit((n) => n + TARGETS_STEP)} data-testid="line-merge-more">
+              さらに表示（残り {shown.length - limit} 件）
+            </button>
           )}
           {choice && (
             <div className="compose-preview" data-testid="line-merge-confirm">

@@ -1,9 +1,9 @@
 // 月の締め (第 3 弾 R8, 担当 D, 2026-12-12; 見直し_v1.md §5.3 (e), 委員長の決定 Q5「会計の確定が締める」). やること shows the
 // next month to close with its checks; 会計の確定 closes it, which moves the book's 締めの日 (ledger.closedThrough, the one
-// 会計設定 › 期首残高と締め changes) to the month's last day, and can take the last close back (with a reason). Months close in
+// 会計設定 › 期首残高と締め changes) to the month's last day, and can take the last close back. Months close in
 // order from the one after the 締めの日; since K3 (2026-12-20) the person chooses up to which month, and the months up to
-// it close at once (the first close offers the month before today's). A closed month has its sheet for the 役員会 (口座の残高・
-// その月の収支・予算の残り・実査の結果). Behind the switch 'month-close' (off by default), after the switch to the
+// it close at once (the first close offers the month before today's). Each month of the book has its sheet for the 役員会
+// (口座の残高・その月の収支・予算の残り・実査の結果); before its close the sheet says that its figures may still change. Behind the switch 'month-close' (off by default), after the switch to the
 // single-entry book (版 '2') only. The design of the checks: app/docs/books-month-close.md.
 
 export const MONTH_CLOSE_FEATURE = 'month-close';
@@ -16,14 +16,13 @@ export const CLOSE_CHECK_KEYS = ['statements', 'filebox', 'claims', 'backup', 'b
 export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
 
 /**
- * A check's state (AI の案, 2026-12-12: which ones stop the close):
+ * A check's state. None of them stops the close (since 2026-12-31): the screen shows what is left, and the close's
+ * reason (the record of the 締めの日) names it.
  * - ok: done;
- * - open: something is left (counted by the app): stops the close;
- * - off: the part is not used (its switch is off, or there is nothing it applies to): does not stop;
- * - unknown: the app cannot check it (残高の一致 without a statement to compare), or what is left does not stop the
- *   close (弥生への未反映: the chair, 2026-12-12; a difference of 残高の一致: the chair, 2026-12-12, A-4a;
- *   控えの未処理: the chair, 2026-12-25): does not
- *   stop; the screen asks the person to check it by hand, and the close's reason (the record of the 締めの日) names it.
+ * - open: something is left, counted by the app;
+ * - off: the part is not used (its switch is off, or there is nothing it applies to);
+ * - unknown: the app cannot check it (残高の一致 without a statement to compare), or it is for a person to look at
+ *   (弥生への未反映, a difference of 残高の一致, 控えの未処理).
  */
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
 
@@ -58,6 +57,8 @@ export interface CloseCheckPart {
 export interface CloseCheckResult {
   state: CloseCheckState;
   text: string;
+  /** What is left in a few words (open): the close's record keeps them after the item's name. */
+  left?: string;
   parts?: CloseCheckPart[];
   /** The screen where it is done, in place of the check's own (残高照合: 口座's statement, 2026-12-12 A-4a). */
   section?: string | null;
@@ -101,7 +102,7 @@ export interface MonthCloseTarget {
   /** Nothing was closed yet: the first month is the book's first (its earliest 期首, else its first transaction). */
   first: boolean;
   checks: CloseCheck[];
-  /** Over, and no check is 'open'. */
+  /** Closing is available once the month has ended. Also read by older screens. */
   ready: boolean;
 }
 
@@ -127,8 +128,10 @@ export interface MonthCloseView {
   closedThrough: string | null;
   target: MonthCloseTarget;
   last: MonthCloseLast | null;
-  /** The closed months whose sheet can be opened, newest first (up to a year). */
+  /** Closed reports for older screens still running when the app is updated. */
   closedMonths: { month: string; label: string }[];
+  /** The months whose sheet can be opened, newest first: from today's month (or the last one closed) to the book's first. */
+  sheetMonths: { month: string; label: string; closed: boolean }[];
   /**
    * The months the close can go up to, oldest first: from target.firstMonth to the last month that is over (the month
    * before today's). Only the first month when none of them is over yet (it is shown, and waits).
@@ -163,7 +166,7 @@ export interface MonthCloseCashCount {
   afterMonth: boolean;
 }
 
-/** The sheet of a closed month for the 役員会 (one page). Counted by ledger/read.ts. */
+/** The sheet of a month for the 役員会 (one page). Counted by ledger/read.ts. */
 export interface MonthCloseSheet {
   month: string;
   label: string;
@@ -172,7 +175,11 @@ export interface MonthCloseSheet {
   fiscalYear: number;
   fiscalFrom: string;
   fiscalTo: string;
-  closedThrough: string;
+  closedThrough: string | null;
+  /** The month is not closed yet: its figures may still change. */
+  provisional: boolean;
+  /** The month is over; until then what is dated later in it (a payment to come) is counted too. */
+  ended: boolean;
   closedAt: string | null;
   closedByName: string | null;
   reason: string;

@@ -1,4 +1,4 @@
-import { BOOKS_LIMITS, yen } from '../../../../shared/books';
+import { yen } from '../../../../shared/books';
 import { FILEBOX_KIND_LABELS, type FileboxItemView } from '../../../../shared/books-filebox';
 
 // The pictures and the one line of a file of 証憑, shared by its screen (FileboxSection) and the entry forms that pick a
@@ -67,7 +67,7 @@ export function bundleFields(items: FileboxItemView[]): { date: string | null; a
     date: days.at(-1) ?? null,
     amountYen: known.length > 0 ? known.reduce((a, b) => a + b, 0) : null,
     partner: partners.length === 1 ? partners[0]! : '',
-    memo: memos.join('・').slice(0, BOOKS_LIMITS.memo),
+    memo: memos.join('・'),
     missing: amounts.length - known.length,
   };
 }

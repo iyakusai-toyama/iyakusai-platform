@@ -33,7 +33,6 @@ export type LedgerRefusal =
   | 'before_opening'
   | 'line_amount'
   | 'line_direction'
-  | 'too_many'
   // the switch (P1, switch.ts)
   | 'plan_changed'
   | 'switch_blocked'
@@ -78,7 +77,6 @@ export const LEDGER_REFUSALS: Record<LedgerRefusal, { code: 'conflict' | 'valida
   before_opening: { code: 'validation', message: 'その口座の期首（起点）の日より前の取引です。日付か期首の日を確認してください。' },
   line_amount: { code: 'validation', message: '結び付ける取引の金額の合計が、明細の行の金額と合いません。' },
   line_direction: { code: 'validation', message: '明細の行と取引の、口座か入金・出金の向きが合いません。' },
-  too_many: { code: 'validation', message: `一度に扱える数を超えています。分けてください。` },
   plan_changed: { code: 'conflict', message: 'プレビューのあとに帳簿か決めた内容が変わりました。プレビューを再読み込みしてから、もう一度切り替えてください。' },
   switch_blocked: { code: 'conflict', message: '切り替えを止めているものが残っています。プレビューの「切り替えを止めているもの」を先に片付けてください。' },
   conversion_check: { code: 'conflict', message: '変換したあとの確認（口座ごとの日ごとの残高・件数）が合わなかったので、切り替えをやめて元に戻しました。' },

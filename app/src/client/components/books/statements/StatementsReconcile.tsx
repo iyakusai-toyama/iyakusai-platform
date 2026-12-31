@@ -164,7 +164,6 @@ export function StatementsReconcile({
           {missing && last && (
             <p data-testid="stmt-rec-missing">
               {missingWords(md(last.date), last.diffYen, missing)}
-              {missing.unsure > 0 ? `うち ${missing.unsure} 行は、候補をまだ調べていない行です。` : ''}
             </p>
           )}
           {more?.next && (

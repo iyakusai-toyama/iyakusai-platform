@@ -4,8 +4,8 @@
 //   here; this row keeps who put it in, who watched, whether it needed the second person's check (the line of that
 //   time), the check, and the withdrawal. `date` is the transaction's day, kept to list a year (the section never
 //   changes a transaction's day).
-// - cash_counts: one row a count of a cash account (実査). Never changed or deleted: a wrong count is counted again.
-//   book_yen is the book's balance of that day when the count was kept (ledger/read.ts moneyBalance).
+// - cash_counts: one row a count of a cash account (実査). Its figures are never changed or deleted: a wrong count is
+//   counted again. The reason of a difference can be written later (the history keeps the one before). book_yen is the book's balance of that day when the count was kept (ledger/read.ts moneyBalance).
 
 export const CASH_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cash_entries(

@@ -17,6 +17,7 @@ import { MEDIA_TTL_MS, sniffImage } from '../../src/server/line/media.js';
 import { MessagingApiConnector, type Fetch } from '../../src/server/line/messaging-api.js';
 import { validateLineConfig } from '../../src/server/line/oa-config.js';
 import { messagesOf } from '../../src/server/line/queries.js';
+import { CONSENT_TTL_MS } from '../../src/server/line/reply.js';
 import { LineStore } from '../../src/server/line/store.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
@@ -603,7 +604,8 @@ describe('history in the committee inbox', () => {
     // A reader without an edit or a send grant sees the names but cannot change them.
     expect((await call('GET', `/api/line/conversations/${id}`, { cookie: member.cookie })).json.naming).toEqual({ custom: null, automatic: '合成商店　合成 太郎', canRename: false });
     expect((await rename(member.cookie, '合成 勝手な名前')).status).toBe(403);
-    expect((await rename(chair.cookie, '合成'.repeat(31))).status).toBe(422);
+    const tooLong = await rename(chair.cookie, '合成'.repeat(101));
+    expect([tooLong.status, tooLong.json.message]).toEqual([422, '名前は 200 文字までです（いま 202 文字）。']);
     expect((await rename(chair.cookie, '合成\n改行')).status).toBe(422);
     expect((await rename(chair.cookie, '  合成商店（模擬店）　合成 太郎  ')).status).toBe(200);
     const named = await detail();
@@ -933,8 +935,10 @@ describe('broadcast', () => {
     lineUsed = 10;
     const ok = await call('POST', '/api/line/accounts/oa/broadcast/preview', { cookie: again.chair.cookie, body: { recipients: 'all', body: 'x', imageId: null } });
     expect(ok.status).toBe(200);
-    ctx.clock.now += 5 * 60 * 1000 + 1;
-    expect((await call('POST', '/api/line/broadcast/send', { cookie: again.chair.cookie, body: { consentId: ok.json.consentId, operationId: crypto.randomUUID(), body: 'x' } })).status).toBe(409);
+    expect(Date.parse(ok.json.expiresAt) - ctx.clock.now).toBe(CONSENT_TTL_MS);
+    ctx.clock.now += CONSENT_TTL_MS + 1;
+    const cookie = await relogin();
+    expect((await call('POST', '/api/line/broadcast/send', { cookie, body: { consentId: ok.json.consentId, operationId: crypto.randomUUID(), body: 'x' } })).status).toBe(409);
     expect(pushes).toHaveLength(0);
   });
 
@@ -1034,12 +1038,23 @@ describe('replies from Discord (contract C)', () => {
     await grantSend(chair, chair.id);
     const preview = await bot('/internal/line/discord/preview', { threadId: THREAD, discordUserId: CHAIR, text: '合成 1' });
     expect(preview.status).toBe(200);
-    ctx.clock.now += 5 * 60 * 1000 + 1;
-    expect(await bot('/internal/line/discord/send', { consentId: preview.json.consentId, discordUserId: CHAIR })).toMatchObject({ status: 409, json: { code: 'expired' } });
+    ctx.clock.now += CONSENT_TTL_MS + 1;
+    expect(await bot('/internal/line/discord/send', { consentId: preview.json.consentId, discordUserId: CHAIR })).toMatchObject({ status: 409, json: { code: 'expired', message: expect.stringContaining('1 日') } });
     const second = await bot('/internal/line/discord/preview', { threadId: THREAD, discordUserId: CHAIR, text: '合成 2' });
     expect((await bot('/internal/line/discord/send', { consentId: second.json.consentId, discordUserId: CHAIR })).json.status).toBe('accepted');
     expect(await bot('/internal/line/discord/preview', { threadId: THREAD, discordUserId: CHAIR, text: '合成 3' })).toMatchObject({ status: 422, json: { code: 'quota' } });
     expect(pushes).toHaveLength(1);
+  });
+
+  it('sends hours after the check; a check made again in the same thread takes the place of the first', async () => {
+    const { chair } = await ready();
+    await grantSend(chair, chair.id);
+    const first = await bot('/internal/line/discord/preview', { threadId: THREAD, discordUserId: CHAIR, text: '合成 はじめの文' });
+    const second = await bot('/internal/line/discord/preview', { threadId: THREAD, discordUserId: CHAIR, text: '合成 直した文' });
+    ctx.clock.now += 20 * 3_600_000;
+    expect(await bot('/internal/line/discord/send', { consentId: first.json.consentId, discordUserId: CHAIR })).toMatchObject({ status: 409, json: { code: 'expired' } });
+    expect((await bot('/internal/line/discord/send', { consentId: second.json.consentId, discordUserId: CHAIR })).json.status).toBe('accepted');
+    expect(pushes.map((x) => x.messages)).toEqual([[{ type: 'text', text: '合成 直した文' }]]);
   });
 
   it('has no internal routes without discord in line.json', async () => {
@@ -1054,6 +1069,33 @@ describe('replies from Discord (contract C)', () => {
 const PDF = Buffer.from('%PDF-1.4\n%synthetic\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 /** Not a real document: the ZIP header and the names an Office package carries (enough for the byte check). */
 const DOCX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('synthetic[Content_Types].xml word/document.xml'), Buffer.alloc(64)]);
+
+/** A ZIP of empty files with these names. */
+function zip(...names: string[]): Buffer {
+  const files: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let at = 0;
+  for (const name of names) {
+    const bytes = Buffer.from(name);
+    const file = Buffer.alloc(30);
+    file.writeUInt32LE(0x04034b50);
+    file.writeUInt16LE(bytes.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50);
+    entry.writeUInt16LE(bytes.length, 28);
+    entry.writeUInt32LE(at, 42);
+    files.push(file, bytes);
+    directory.push(entry, bytes);
+    at += 30 + bytes.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(names.length, 8);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...files, ...directory, end]);
+}
 
 async function uploadFile(cookie: string, data: Buffer, filename: string, accountId = 'oa') {
   const boundary = '----synthetic-boundary-0002';
@@ -1092,7 +1134,7 @@ describe('several images and files sent as links', () => {
     return { chair, member, conversationId: item!.conversationId, config };
   }
 
-  it('keeps only PDF and Office files checked by their bytes, from senders, with a cleaned name', async () => {
+  it('keeps only the kinds it can tell from the bytes, from senders, with a cleaned name', async () => {
     const { chair, member, conversationId } = await ready();
     expect((await uploadFile(member.cookie, PDF, 'a.pdf')).status).toBe(403);
     const html = await uploadFile(chair.cookie, Buffer.from('<html><script>alert(1)</script></html>'), '案内.pdf');
@@ -1114,6 +1156,115 @@ describe('several images and files sent as links', () => {
     // Someone else's file cannot be attached.
     await grantSend(chair, member.id);
     expect((await call('PUT', `/api/line/conversations/${conversationId}/reply/draft`, { cookie: member.cookie, body: { body: 'x', expectedVersion: null, fileIds: [pdf.json.id] } })).status).toBe(404);
+  });
+
+  /** A draft with attachments, its check, and (when that passes) the send. */
+  async function sendDraft(cookie: string, conversationId: string, body: { body: string; imageIds?: string[]; fileIds?: string[] }) {
+    const draft = await call('PUT', `/api/line/conversations/${conversationId}/reply/draft`, { cookie, body: { expectedVersion: null, ...body } });
+    if (draft.status !== 200) return { draft, preview: null, sent: null };
+    const preview = await call('POST', `/api/line/conversations/${conversationId}/reply/preview`, { cookie, body: { draftId: draft.json.id, draftVersion: draft.json.version } });
+    if (preview.status !== 200) return { draft, preview, sent: null };
+    const sent = await call('POST', `/api/line/conversations/${conversationId}/reply/send`, {
+      cookie,
+      body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), draftId: draft.json.id, draftVersion: draft.json.version, body: preview.json.body },
+    });
+    return { draft, preview, sent };
+  }
+
+  it('takes text, CSV and zip, always as a download; a program is refused, alone or in a zip', async () => {
+    const { chair, conversationId } = await ready();
+    // 合成 in Shift_JIS, as Excel in Japan writes a CSV.
+    const shiftJis = Buffer.from([0x8d, 0x87, 0x90, 0xac, 0x2c, 0x31, 0x0d, 0x0a]);
+    const kinds: [Buffer, string, string, string][] = [
+      [Buffer.from('合成の案内\n<script>alert(1)</script>\n'), '案内.txt', 'テキスト', 'text/plain'],
+      [shiftJis, '名簿.csv', 'CSV', 'text/csv'],
+      [zip('index.html', 'js/site.js', '原稿/本文.docx'), '原稿一式.zip', 'zip', 'application/zip'],
+    ];
+    const ids: string[] = [];
+    for (const [data, name, kindLabel] of kinds) {
+      const up = await uploadFile(chair.cookie, data, name);
+      expect([up.status, up.json.name, up.json.kindLabel], name).toEqual([201, name, kindLabel]);
+      ids.push(up.json.id);
+    }
+    const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(200)]);
+    const refused: [Buffer, string, RegExp][] = [
+      [program, 'setup.exe', /種類を確認できませんでした/],
+      // Named as another kind: the bytes decide.
+      [program, 'setup.txt', /種類を確認できませんでした/],
+      [program, 'setup.zip', /種類を確認できませんでした/],
+      [png(10, 10), '画像.csv', /種類を確認できませんでした/],
+      [zip('a.txt'), 'a.txt', /種類を確認できませんでした/],
+      [Buffer.from('<html></html>'), 'a.html', /種類を確認できませんでした/],
+      [zip('説明.txt', 'tools/SETUP.EXE'), '一式.zip', /zip の中にプログラム/],
+      [zip('run.bat '), '一式.zip', /zip の中にプログラム/],
+    ];
+    for (const [data, name, message] of refused) {
+      const up = await uploadFile(chair.cookie, data, name);
+      expect(up.status, name).toBe(422);
+      expect(up.json.message, name).toMatch(message);
+    }
+
+    const { preview, sent } = await sendDraft(chair.cookie, conversationId, { body: '合成', fileIds: ids });
+    expect(sent!.status).toBe(200);
+    for (const [i, [data, name, , type]] of kinds.entries()) {
+      const got = await getPublic(preview!.json.files[i].url);
+      expect(got.statusCode, name).toBe(200);
+      expect(String(got.headers['content-type']).split(';')[0], name).toBe(type);
+      expect(String(got.headers['content-disposition']), name).toMatch(/^attachment;/);
+      expect(got.headers['content-security-policy'], name).toBe("default-src 'none'; sandbox");
+      expect(got.headers['x-content-type-options'], name).toBe('nosniff');
+      expect(got.rawPayload.equals(data), name).toBe(true);
+    }
+  });
+
+  it('carries ten files in one text', async () => {
+    const { chair, conversationId } = await ready();
+    const ids: string[] = [];
+    for (let i = 1; i <= 10; i += 1) ids.push((await uploadFile(chair.cookie, PDF, `出展要項 ${i}.pdf`)).json.id);
+    const { preview, sent } = await sendDraft(chair.cookie, conversationId, { body: '合成の案内です。', fileIds: ids });
+    expect(preview!.json.files).toHaveLength(10);
+    expect(sent!.json.outbox).toMatchObject({ status: 'accepted' });
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.messages).toHaveLength(1);
+    for (const f of preview!.json.files) expect(pushes[0]!.messages[0]!.text).toContain(f.url);
+  });
+
+  it('sends images or files without a text, as a reply and as a broadcast; nothing at all is refused', async () => {
+    const { chair, conversationId } = await ready();
+    const images: string[] = [];
+    for (let i = 0; i < 4; i += 1) images.push((await upload(chair.cookie, { original: jpeg(800 + i, 600), preview: jpeg(400, 300) })).json.id);
+    const file = (await uploadFile(chair.cookie, PDF, '出展要項.pdf')).json;
+
+    // Images alone: LINE refuses an empty text, so there is no text message.
+    const alone = await sendDraft(chair.cookie, conversationId, { body: ' \n', imageIds: images });
+    expect(alone.preview!.json).toMatchObject({ body: '' });
+    expect(alone.preview!.json.notices.join('\n')).toContain('文字は付けず、画像だけを 4 枚送信します');
+    expect(alone.sent!.json.outbox).toMatchObject({ status: 'accepted', body: '' });
+    expect(pushes.at(-1)!.messages.map((m) => m.type)).toEqual(['image', 'image', 'image', 'image']);
+    // A file alone: the text is its link.
+    const link = await sendDraft(chair.cookie, conversationId, { body: '', fileIds: [file.id] });
+    expect(link.preview!.json.body).toMatch(/^📎 添付ファイル/);
+    expect(link.sent!.status).toBe(200);
+    expect(pushes.at(-1)!.messages).toEqual([{ type: 'text', text: link.preview!.json.body }]);
+    // The most one request takes: the text and four images.
+    await sendDraft(chair.cookie, conversationId, { body: '合成', imageIds: images, fileIds: [file.id] });
+    expect(pushes.at(-1)!.messages.map((m) => m.type)).toEqual(['text', 'image', 'image', 'image', 'image']);
+    expect(pushes).toHaveLength(3);
+
+    const nothing = await sendDraft(chair.cookie, conversationId, { body: '  ' });
+    expect([nothing.draft.status, nothing.draft.json.message]).toEqual([422, '本文を入力するか、画像かファイルを付けてください。']);
+
+    const broadcast = async (body: Record<string, unknown>) => {
+      const preview = await call('POST', '/api/line/accounts/oa/broadcast/preview', { cookie: chair.cookie, body: { recipients: 'all', ...body } });
+      if (preview.status !== 200) return preview;
+      return call('POST', '/api/line/broadcast/send', { cookie: chair.cookie, body: { consentId: preview.json.consentId, operationId: crypto.randomUUID(), body: preview.json.body } });
+    };
+    expect((await broadcast({ body: '', imageIds: images.slice(0, 2) })).json).toMatchObject({ statuses: { accepted: 1 } });
+    expect(pushes.at(-1)!.messages.map((m) => m.type)).toEqual(['image', 'image']);
+    expect((await broadcast({ body: '', fileIds: [file.id] })).json).toMatchObject({ statuses: { accepted: 1 } });
+    expect(pushes.at(-1)!.messages[0]!.text).toMatch(/^📎 添付ファイル/);
+    expect((await broadcast({ body: '' })).status).toBe(422);
+    expect(pushes).toHaveLength(5);
   });
 
   it('sends the text with the file links and up to four images; the links open only after the send and until the chosen day', async () => {
