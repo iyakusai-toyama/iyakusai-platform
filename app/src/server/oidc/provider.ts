@@ -20,8 +20,9 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 //   straight back. Anything short of that is the consent page, as before;
 // - a code works once, for 60 seconds, with the redirect URI and the PKCE verifier of its request, and only for the
 //   client that asked, authenticated by its secret (client_secret_basic);
-// - the ID token is signed with ES256 and carries a subject made per client, the sign-in's times and methods (amr,
-//   RFC 8176) and the website's role under the claim name the client's registration gives.
+// - the ID token is signed as the active key's kind says (ML-DSA-87, ES384 or ES256; secrets.ts) and carries a subject
+//   made per client, the sign-in's times and methods (amr, RFC 8176) and the website's role under the claim name the
+//   client's registration gives.
 // Requests, codes and access tokens are kept in memory: a restart ends them (the person signs in again).
 
 const REQUEST_MS = 10 * 60_000;
@@ -119,10 +120,14 @@ export interface TokenAnswer {
 
 const b64json = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
-/** A compact JWS signed with ES256 (r‖s, 64 bytes, as JWS wants). */
+/** A compact JWS, signed as the key's kind says: ML-DSA over the input itself (RFC 9964), ECDSA as r‖s (RFC 7518 §3.4). */
 export function signJwt(payload: Record<string, unknown>, key: SigningKey): string {
-  const input = `${b64json({ alg: 'ES256', typ: 'JWT', kid: key.kid })}.${b64json(payload)}`;
-  const signature = sign('sha256', Buffer.from(input), { key: key.privateKey, dsaEncoding: 'ieee-p1363' });
+  const input = `${b64json({ alg: key.alg, typ: 'JWT', kid: key.kid })}.${b64json(payload)}`;
+  const data = Buffer.from(input);
+  const signature =
+    key.alg === 'ML-DSA-87'
+      ? sign(null, data, key.privateKey)
+      : sign(key.alg === 'ES384' ? 'sha384' : 'sha256', data, { key: key.privateKey, dsaEncoding: 'ieee-p1363' });
   return `${input}.${signature.toString('base64url')}`;
 }
 
@@ -205,6 +210,7 @@ export class OidcProvider {
 
   discovery(): Record<string, unknown> {
     const i = this.o.issuer;
+    const { active, keys } = this.o.secrets;
     return {
       issuer: i,
       authorization_endpoint: `${i}/oidc/authorize`,
@@ -215,7 +221,9 @@ export class OidcProvider {
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code'],
       subject_types_supported: ['pairwise'],
-      id_token_signing_alg_values_supported: ['ES256'],
+      // The one that signs now first, then those of the other keys published: a client that keeps this document knows the
+      // next one before it signs (the steps of a key's replacement, ../../../docs/oidc.md §4).
+      id_token_signing_alg_values_supported: [...new Set([active.alg, ...keys.map((k) => k.alg)])],
       token_endpoint_auth_methods_supported: ['client_secret_basic'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: ['openid', 'profile'],

@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, timingSafeEqual, verify, constants, type JsonWebKey, type KeyObject } from 'node:crypto';
+import { isMlDsaAlg, ML_DSA, mlDsaAvailable, mlDsaPublicKey, verifyMlDsa } from '../ml-dsa.js';
 import type { ClientDocumentFetch } from './client-metadata.js';
 
 // How an assistant proves it is itself at the token endpoint (2026-12-18, ../../../docs/mcp.md §3), beyond the
@@ -7,23 +8,29 @@ import type { ClientDocumentFetch } from './client-metadata.js';
 //   in its metadata document (`jwks`) or at a `jwks_uri` on the document's host. ChatGPT names itself so.
 // - a client secret given once by the registration endpoint (registrations.ts), sent in the Basic header or the form.
 //
-// The JWS is checked by hand with node:crypto (no library): one algorithm, the one the client's document names (RS256,
-// PS256 or ES256); the key chosen by `kid` among the client's keys of that kind (all of them when none of them has a
-// kid); iss = sub = client_id; aud this
-// issuer or its token endpoint; a short life (exp within ASSERTION_MAX_MS, a minute of clock skew either way); a jti
-// never seen before for that client while the assertion lives. Its ID is noted only once the signature holds.
+// The JWS is checked by hand with node:crypto (no library): one algorithm, the one the client's document names (one of
+// JWS_ALGS); the key chosen by `kid` among the client's keys of that kind (all of them when none of them has a kid);
+// iss = sub = client_id; aud this issuer or its token endpoint; a short life (exp within ASSERTION_MAX_MS, a minute of
+// clock skew either way); a jti never seen before for that client while the assertion lives. Its ID is noted only once
+// the signature holds.
 //
 // Keys at a jwks_uri are read like a metadata document (the same fetch: https, public addresses, no redirects, 5
 // seconds, 64 KB) and kept an hour; a kid not among them reads them again, once a minute at most per address.
 
-export const JWS_ALGS = ['RS256', 'PS256', 'ES256'] as const;
-export type JwsAlg = (typeof JWS_ALGS)[number];
+const ALL_JWS_ALGS = ['ML-DSA-87', 'ML-DSA-65', 'ES384', 'PS256', 'RS256', 'ES256'] as const;
+export type JwsAlg = (typeof ALL_JWS_ALGS)[number];
+/**
+ * What this server checks, as its metadata lists it: the strongest first (2026-12-31, docs/post-quantum.md at the
+ * repository's root). RS256, PS256 and ES256 stay for the assistants of today (ChatGPT). ML-DSA only where this Node
+ * can check it.
+ */
+export const JWS_ALGS: readonly JwsAlg[] = ALL_JWS_ALGS.filter((alg) => mlDsaAvailable || !isMlDsaAlg(alg));
 export const isJwsAlg = (v: unknown): v is JwsAlg => (JWS_ALGS as readonly unknown[]).includes(v);
 export const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 
-/** A public signing key of a client, as its JWKS gives it (RSA, or EC on P-256). */
+/** A public signing key of a client, as its JWKS gives it (RSA; EC on P-384 or P-256; ML-DSA, RFC 9964's AKP). */
 export interface PublicJwk {
-  kty: 'RSA' | 'EC';
+  kty: 'RSA' | 'EC' | 'AKP';
   kid?: string;
   alg?: string;
   n?: string;
@@ -31,12 +38,16 @@ export interface PublicJwk {
   crv?: string;
   x?: string;
   y?: string;
+  pub?: string;
 }
 
 const CLOCK_SKEW_MS = 60_000;
 /** An assertion may not live longer than this from now. */
 export const ASSERTION_MAX_MS = 10 * 60_000;
-const ASSERTION_MAX_LENGTH = 8192;
+/** Room for ML-DSA-87: its signature alone is 6170 characters (8192 before 2026-12-31). */
+const ASSERTION_MAX_LENGTH = 16_384;
+/** The body of a token request: the assertion beside the code, the way back and the rest. */
+export const TOKEN_FORM_MAX_BYTES = 16_384;
 const KEYS_MAX = 20;
 const KID_MAX = 200;
 const JTI_MAX = 256;
@@ -48,8 +59,17 @@ const JWKS_STALE_MS = 86_400_000;
 export const JWKS_REFETCH_MS = 60_000;
 const JWKS_MAX_CACHED = 50;
 
+/** The curve of each ECDSA algorithm: JOSE's name, Node's, the hash and the signature's length (r‖s, RFC 7518 §3.4). */
+const EC_ALGS = {
+  ES256: { crv: 'P-256', node: 'prime256v1', hash: 'sha256', signatureBytes: 64 },
+  ES384: { crv: 'P-384', node: 'secp384r1', hash: 'sha384', signatureBytes: 96 },
+} as const;
+const EC_CURVES: readonly unknown[] = Object.values(EC_ALGS).map((c) => c.crv);
+
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const b64 = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 2048 && B64URL.test(v);
+const b64 = (v: unknown, max = 2048): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && B64URL.test(v);
+/** Whether this is a public key of the algorithm's exact length. */
+const isMlDsaPub = (v: unknown, alg: keyof typeof ML_DSA): v is string => b64(v, 4096) && Buffer.from(v, 'base64url').length === ML_DSA[alg].publicKeyBytes;
 
 /**
  * The usable public signing keys of a JWKS, or null when it is no JWKS. Keys for encryption, keys with private parts,
@@ -63,29 +83,37 @@ export function parseJwks(raw: unknown): PublicJwk[] | null {
     if (k.use !== undefined && k.use !== 'sig') continue;
     if (k.key_ops !== undefined && !(Array.isArray(k.key_ops) && k.key_ops.includes('verify'))) continue;
     // A published private key is no key to trust.
-    if (['d', 'p', 'q', 'dp', 'dq', 'qi', 'k'].some((part) => k[part] !== undefined)) continue;
+    if (['d', 'p', 'q', 'dp', 'dq', 'qi', 'k', 'priv'].some((part) => k[part] !== undefined)) continue;
     if (k.kid !== undefined && (typeof k.kid !== 'string' || k.kid.length === 0 || k.kid.length > KID_MAX)) continue;
     if (k.alg !== undefined && typeof k.alg !== 'string') continue;
     const common = { ...(typeof k.kid === 'string' ? { kid: k.kid } : {}), ...(typeof k.alg === 'string' ? { alg: k.alg } : {}) };
     if (k.kty === 'RSA' && b64(k.n) && b64(k.e)) keys.push({ kty: 'RSA', n: k.n, e: k.e, ...common });
-    else if (k.kty === 'EC' && k.crv === 'P-256' && b64(k.x) && b64(k.y)) keys.push({ kty: 'EC', crv: 'P-256', x: k.x, y: k.y, ...common });
+    else if (k.kty === 'EC' && typeof k.crv === 'string' && EC_CURVES.includes(k.crv) && b64(k.x) && b64(k.y)) keys.push({ kty: 'EC', crv: k.crv, x: k.x, y: k.y, ...common });
+    // An AKP key must name its algorithm (RFC 9964 §3), and be as long as that one's keys are.
+    else if (k.kty === 'AKP' && isMlDsaAlg(k.alg) && isMlDsaPub(k.pub, k.alg)) keys.push({ kty: 'AKP', pub: k.pub, ...common });
   }
   return keys;
 }
 
-/** Whether a key is one for this algorithm: RSA for RS256 and PS256, EC P-256 for ES256, and no other `alg` named. */
+/**
+ * Whether a key is one for this algorithm: RSA for RS256 and PS256, EC on its curve for ES256 and ES384, AKP for ML-DSA
+ * (which must name the algorithm itself), and no other `alg` named.
+ */
 function suits(key: PublicJwk, alg: JwsAlg): boolean {
   if (key.alg !== undefined && key.alg !== alg) return false;
-  return alg === 'ES256' ? key.kty === 'EC' && key.crv === 'P-256' : key.kty === 'RSA';
+  if (isMlDsaAlg(alg)) return key.kty === 'AKP' && key.alg === alg;
+  if (alg === 'ES256' || alg === 'ES384') return key.kty === 'EC' && key.crv === EC_ALGS[alg].crv;
+  return key.kty === 'RSA';
 }
 
 /** The key as node:crypto's, or null when it cannot be one or is too weak (RSA under 2048 bits). */
 function keyObject(key: PublicJwk): KeyObject | null {
   try {
-    const jwk: JsonWebKey = key.kty === 'RSA' ? { kty: 'RSA', n: key.n, e: key.e } : { kty: 'EC', crv: 'P-256', x: key.x, y: key.y };
+    if (key.kty === 'AKP') return isMlDsaAlg(key.alg) ? mlDsaPublicKey(key.alg, Buffer.from(key.pub ?? '', 'base64url')) : null;
+    const jwk: JsonWebKey = key.kty === 'RSA' ? { kty: 'RSA', n: key.n, e: key.e } : { kty: 'EC', crv: key.crv, x: key.x, y: key.y };
     const k = createPublicKey({ key: jwk, format: 'jwk' });
     if (key.kty === 'RSA') return k.asymmetricKeyType === 'rsa' && (k.asymmetricKeyDetails?.modulusLength ?? 0) >= RSA_MIN_BITS ? k : null;
-    return k.asymmetricKeyType === 'ec' && k.asymmetricKeyDetails?.namedCurve === 'prime256v1' ? k : null;
+    return k.asymmetricKeyType === 'ec' && Object.values(EC_ALGS).some((c) => c.crv === key.crv && c.node === k.asymmetricKeyDetails?.namedCurve) ? k : null;
   } catch {
     return null;
   }
@@ -95,7 +123,8 @@ function signatureHolds(alg: JwsAlg, key: KeyObject, data: Buffer, signature: Bu
   try {
     if (alg === 'RS256') return verify('sha256', data, { key, padding: constants.RSA_PKCS1_PADDING }, signature);
     if (alg === 'PS256') return verify('sha256', data, { key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 }, signature);
-    return signature.length === 64 && verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
+    if (isMlDsaAlg(alg)) return verifyMlDsa(alg, data, key, signature);
+    return signature.length === EC_ALGS[alg].signatureBytes && verify(EC_ALGS[alg].hash, data, { key, dsaEncoding: 'ieee-p1363' }, signature);
   } catch {
     return false;
   }

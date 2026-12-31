@@ -4,12 +4,15 @@ import path from 'node:path';
 import { ConfigError } from '../auth.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 import { OIDC_CLIENT_ID } from '../../shared/oidc.js';
+import { isMlDsaKey, mlDsaAvailable } from '../ml-dsa.js';
 
 // The provider's secrets (2026-12-12), outside the app's configuration and state: a folder of the machine's secrets,
 // given as SMM_OIDC_DIR (mounted read-only). Every file is readable by its owner only.
 //
-//   <SMM_OIDC_DIR>/signing/<kid>.pem      EC P-256 private keys (PKCS#8). Every one is published in the JWKS.
-//   <SMM_OIDC_DIR>/signing/active         one line: the kid of the key that signs now.
+//   <SMM_OIDC_DIR>/signing/<kid>.pem      private keys (PKCS#8): ML-DSA-87, EC P-384 or EC P-256. Every one is published
+//                                         in the JWKS.
+//   <SMM_OIDC_DIR>/signing/active         one line: the kid of the key that signs now. The kind of that key is how the ID
+//                                         tokens are signed (ML-DSA-87, ES384, ES256): there is no other setting.
 //   <SMM_OIDC_DIR>/subject.key            the key of the per-client subject (sub). Never replaced: a new one makes every
 //                                         member someone else at every client.
 //   <SMM_OIDC_DIR>/clients/<id>.secret    a client's secret (base64url or hex, 32 bytes or more), the same text the
@@ -20,11 +23,29 @@ import { OIDC_CLIENT_ID } from '../../shared/oidc.js';
 const KID = /^[A-Za-z0-9_-]{1,64}$/;
 const SECRET_TEXT = /^[A-Za-z0-9_-]{43,256}$/;
 
+/** The ways an ID token may be signed (2026-12-31: ES256 alone before), each for one kind of key. */
+export type SigningAlg = 'ML-DSA-87' | 'ES384' | 'ES256';
+
 export interface SigningKey {
   kid: string;
+  alg: SigningAlg;
   privateKey: KeyObject;
-  /** The public half as published: kty, crv, x, y with kid, use and alg. */
-  jwk: JsonWebKey & { kid: string; use: 'sig'; alg: 'ES256' };
+  /** The public half as published: kty, crv, x, y (EC) or kty, pub (ML-DSA, RFC 9964) with kid, use and alg. */
+  jwk: JsonWebKey & { kid: string; use: 'sig'; alg: SigningAlg };
+}
+
+/** How this key signs, by its kind; null for a kind the provider does not use. */
+function signingAlgOf(key: KeyObject): SigningAlg | null {
+  if (isMlDsaKey(key, 'ML-DSA-87')) return 'ML-DSA-87';
+  if (key.asymmetricKeyType !== 'ec') return null;
+  const curve = key.asymmetricKeyDetails?.namedCurve;
+  return curve === 'secp384r1' ? 'ES384' : curve === 'prime256v1' ? 'ES256' : null;
+}
+
+/** The public half as the JWKS gives it: the public members by name, so no private one can come along. */
+function publicJwk(kid: string, alg: SigningAlg, privateKey: KeyObject): SigningKey['jwk'] {
+  const { kty, crv, x, y, pub } = createPublicKey(privateKey).export({ format: 'jwk' });
+  return { kty, ...(alg === 'ML-DSA-87' ? { pub } : { crv, x, y }), kid, use: 'sig', alg };
 }
 
 export interface OidcSecrets {
@@ -67,11 +88,11 @@ export function loadOidcSecrets(dir: string): OidcSecrets {
       privateKey = createPrivateKey(readSecretFile(path.join(signingDir, name), '署名の鍵'));
     } catch (err) {
       if (err instanceof ConfigError) throw err;
-      throw new ConfigError(`署名の鍵（${kid}）を読めません。EC P-256 の秘密鍵（PKCS#8 の PEM）にしてください。`);
+      throw new ConfigError(`署名の鍵（${kid}）を読めません。ML-DSA-87・EC P-384・EC P-256 のどれかの秘密鍵（PKCS#8 の PEM）にしてください。${mlDsaAvailable ? '' : 'この Node は ML-DSA の鍵を読めません（Node 26 で動かしてください）。'}`);
     }
-    if (privateKey.asymmetricKeyType !== 'ec' || privateKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new ConfigError(`署名の鍵（${kid}）は EC P-256 にしてください（ES256 で署名します）。`);
-    const { kty, crv, x, y } = createPublicKey(privateKey).export({ format: 'jwk' });
-    keys.push({ kid, privateKey, jwk: { kty, crv, x, y, kid, use: 'sig', alg: 'ES256' } });
+    const alg = signingAlgOf(privateKey);
+    if (!alg) throw new ConfigError(`署名の鍵（${kid}）は ML-DSA-87・EC P-384・EC P-256 のどれかにしてください。`);
+    keys.push({ kid, alg, privateKey, jwk: publicJwk(kid, alg, privateKey) });
   }
   if (keys.length === 0) throw new ConfigError('SMM_OIDC_DIR の signing フォルダに署名の鍵（<kid>.pem）がありません。');
   const activeFile = path.join(signingDir, 'active');

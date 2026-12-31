@@ -6,7 +6,7 @@ import path from 'node:path';
 import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
 import { MfaRequiredError, type RelyingParty } from '../../src/server/discord-auth/service.js';
 import { OidcProvider } from '../../src/server/oidc/provider.js';
-import { loadOidcSecrets } from '../../src/server/oidc/secrets.js';
+import { loadOidcSecrets, type SigningAlg } from '../../src/server/oidc/secrets.js';
 import { ClientRegistry, SiteRoleTable, type StoredClient } from '../../src/server/oidc/state.js';
 import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
 
@@ -17,11 +17,15 @@ export const RP: RelyingParty = { id: 'app.example.invalid', origin: ISSUER, nam
 export const REDIRECT = 'https://cms.example.invalid/login/callback';
 const SCRIPT = path.resolve('scripts/oidc-keys.mjs');
 
-export function keysDir(): string {
+/** Runs scripts/oidc-keys.mjs; returns what it said. */
+export const oidcKeys = (...args: string[]): string => execFileSync(process.execPath, [SCRIPT, ...args], { stdio: 'pipe' }).toString();
+
+/** A folder of keys as the script makes it; ES256 unless asked, as every folder made before 2026-12-31. */
+export function keysDir(alg: SigningAlg = 'ES256'): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-'));
-  execFileSync(process.execPath, [SCRIPT, 'init', dir], { stdio: 'pipe' });
-  execFileSync(process.execPath, [SCRIPT, 'client', dir, 'cms'], { stdio: 'pipe' });
-  execFileSync(process.execPath, [SCRIPT, 'client', dir, 'other'], { stdio: 'pipe' });
+  oidcKeys('init', dir, '--alg', alg);
+  oidcKeys('client', dir, 'cms');
+  oidcKeys('client', dir, 'other');
   return dir;
 }
 
@@ -33,9 +37,9 @@ export function pkce() {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
-export async function world() {
+export async function world(alg: SigningAlg = 'ES256') {
   const ctx = setup({ emailLogin: true });
-  const dir = keysDir();
+  const dir = keysDir(alg);
   const stateDir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-state-'));
   mkdirSync(stateDir, { recursive: true });
   const clients = new ClientRegistry(path.join(stateDir, 'oidc-clients.json'));
@@ -73,13 +77,14 @@ export async function freshMember(w: World) {
   return { sessionToken: done.sessionToken, deviceToken: done.deviceToken, secret };
 }
 
-/** A JWT's parts, with its ES256 signature checked against the JWKS. */
+/** A JWT's parts, with its signature checked against the JWKS by the algorithm the key there names. */
 export function readJwt(token: string, jwks: { keys: Record<string, unknown>[] }) {
   const [h, p, s] = token.split('.');
   const header = JSON.parse(Buffer.from(h!, 'base64url').toString()) as { alg: string; kid: string; typ: string };
   const jwk = jwks.keys.find((k) => k.kid === header.kid)!;
   const key = createPublicKey({ key: jwk as never, format: 'jwk' });
-  const ok = verify('sha256', Buffer.from(`${h}.${p}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s!, 'base64url'));
+  const hash = { ES256: 'sha256', ES384: 'sha384', 'ML-DSA-87': null }[jwk.alg as SigningAlg];
+  const ok = header.alg === jwk.alg && verify(hash, Buffer.from(`${h}.${p}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s!, 'base64url'));
   return { header, payload: JSON.parse(Buffer.from(p!, 'base64url').toString()) as Record<string, unknown>, ok, signatureBytes: Buffer.from(s!, 'base64url').length };
 }
 
