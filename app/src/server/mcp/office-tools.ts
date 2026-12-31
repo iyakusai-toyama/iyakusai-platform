@@ -149,6 +149,7 @@ export function registerOfficeTools({ server, run, read, origin }: OfficeToolDep
         const { decision: d, chain, history } = await get<DecisionDetailResponse>('決定事項', `/api/decisions/${args.decisionId}`);
         return {
           decisionId: d.id,
+          version: d.version,
           title: d.title,
           body: d.body,
           departments: d.departments,
@@ -184,7 +185,7 @@ export function registerOfficeTools({ server, run, read, origin }: OfficeToolDep
     async (args) =>
       run('calendar_list_events', undefined, async () => {
         const r = await get<CalendarListResponse>('予定', '/api/calendar/events', args);
-        return { events: r.events.map((e) => ({ eventId: e.id, date: e.date, time: e.time, title: e.title, kind: CALENDAR_KIND_LABELS[e.kind], departments: e.departments, memo: e.memo, yearly: e.yearly, updatedBy: e.updatedByName, updatedAt: e.updatedAt })) };
+        return { events: r.events.map((e) => ({ eventId: e.id, version: e.version, date: e.date, ...(e.occurrence ? { baseDate: e.baseDate } : {}), time: e.time, title: e.title, kind: CALENDAR_KIND_LABELS[e.kind], departments: e.departments, memo: e.memo, yearly: e.yearly, remindDays: e.remindDays, updatedBy: e.updatedByName, updatedAt: e.updatedAt })) };
       }),
   );
 

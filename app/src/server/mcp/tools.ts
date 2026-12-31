@@ -35,8 +35,10 @@ import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
 import { registerOfficeTools } from './office-tools.js';
+import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
 import { registerRecordsTools } from './records-tools.js';
+import { registerTriageTools } from './triage-tools.js';
 import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
 
 // The tools an AI assistant is given (2026-12-18, ../../../docs/mcp.md). Each acts as the member who made the
@@ -62,6 +64,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// メールの整理 (mail:triage) is in triage-tools.ts, and 予定・決定事項に書く (office:write) in office-write-tools.ts (2027-01-01).
 // 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
 // 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
 // 事務 (office:read, 2027-01-01) is in office-tools.ts: the board, News, the decision register, the calendar and the
@@ -84,8 +87,8 @@ export interface McpMember {
    */
   read: (url: string) => Promise<{ status: number; body: unknown }>;
   /**
-   * One of the write routes of BOOKS_WRITES, sent as this member with a JSON body: the answer their browser would get.
-   * The gate refuses any other route. The address is always made here, from BOOKS_WRITES.
+   * One of the write routes of BOOKS_WRITES or OFFICE_WRITES, sent as this member with a JSON body: the answer their
+   * browser would get. The gate refuses any other route. The address is always made in a tool, from those lists.
    */
   write: (method: InternalWriteRoute['method'], url: string, body: unknown) => Promise<{ status: number; body: unknown }>;
 }
@@ -103,6 +106,9 @@ const BOOKS_WRITES = {
 } as const satisfies Record<string, InternalWriteRoute>;
 
 export const MCP_WRITE_ROUTES: readonly InternalWriteRoute[] = Object.values(BOOKS_WRITES);
+
+/** The write routes the gate lets the tools reach: only those of the scopes mcp.json offers. */
+export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : [])];
 
 export interface McpToolDeps {
   /** The committee mailbox; null without it. */
@@ -146,6 +152,7 @@ function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
   const body = clip(withQuoted ? r.text : withoutQuotedHistory(r.text), maxChars);
   return {
     receiptId: r.receiptId,
+    version: r.triage.version,
     receivedAt: r.receivedAt,
     from: fmtAddress(r.from),
     ...(r.viaGroup ? { viaGroup: true, originalFrom: r.originalFrom ? fmtAddress(r.originalFrom) : null } : {}),
@@ -159,6 +166,7 @@ function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
     status: STATUS_LABELS[r.triage.status],
     assignee: r.triage.assignee?.displayName ?? null,
     labels: r.triage.labels,
+    ...(r.due ? { responseDue: r.due.responseDue, replyDue: r.due.replyWait?.dueOn ?? null } : {}),
     notes: r.notes.map((n) => ({ by: n.authorName, at: n.createdAt, body: n.body })),
   };
 }
@@ -309,7 +317,11 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
 
   if (mail && has('mail:outgoing')) registerOutgoingMailTools({ server, run, mail, reader: mailReader, revise: has('mail:revise'), clientName: member.clientName, clock: deps.clock, origin: deps.origin });
 
+  // What is changed is read with mail_get_thread: without mail:read there is nothing to name.
+  if (mail && has('mail:read') && has('mail:triage')) registerTriageTools({ server, run, mail, reader: mailReader, clock: deps.clock });
+
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
+  if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
   if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
   if (has('line:read')) registerLineTools({ server, run, read: member.read });
 

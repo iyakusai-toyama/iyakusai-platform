@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write', 'office:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -18,9 +18,10 @@ export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft
 /**
  * Scopes a member turns on by hand (2026-12-21, review): left out when a client asks for no scope (or none known), and
  * unticked when the consent page opens, so a connection made for mail or tasks does not book anything by itself, nor
- * changes a mail others wrote (mail:revise, 2026-12-31), nor sends the names people paid under (books:records, 2027-01-01).
+ * changes a mail others wrote (mail:revise, 2026-12-31), sorts the mail (mail:triage) or writes in the calendar and the
+ * decisions (office:write, 2027-01-01), nor sends the names people paid under (books:records, 2027-01-01).
  */
-export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'books:records', 'books:write'];
+export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'mail:triage', 'office:write', 'books:records', 'books:write'];
 
 export const isMcpScope =(v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
 
@@ -30,9 +31,11 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'mail:draft': 'メールの下書きを作る・AI が作った下書きを書き直す（送信はできません）',
   'mail:outgoing': '送る前のメールを読む（承認待ち・予約の一覧と全文、自分が画面で書いた下書き。承認・差し戻し・送信はできません）',
   'mail:revise': '承認待ちのメールの本文を直す（あなたが校閲する受信箱の、ほかの委員が書いたもの。直したあとも承認待ちのまま。宛先・件名の変更、承認、送信はできません。「送る前のメールを読む」も要ります。最初は印が外れています）',
+  'mail:triage': '届いたメールを整理する（対応状況・担当・ラベル・期限・対応メモ。送信・移動・削除はできません。最初は印が外れています）',
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
   'office:read': '事務を読む（掲示板・News・決定事項・委員会の予定・議事録。投稿や変更はできません）',
+  'office:write': '事務に書く（委員会の予定を足す・直す、決定事項を登録する・直す・取り消す。掲示板への投稿や、予定の削除はできません。最初は印が外れています）',
   'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません）',
   'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません）',
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
