@@ -2325,6 +2325,7 @@ describe('MCP: 予定と決定事項に書く・メールを整理する（offic
     expect(mcpWriteRoutes(['mail:read', 'office:read'])).toEqual([]);
     expect(mcpWriteRoutes(['books:write'])).toEqual(MCP_WRITE_ROUTES);
     expect(mcpWriteRoutes(['office:write']).map((w) => `${w.method} ${w.route}`)).toEqual(['POST /api/calendar/events', 'PUT /api/calendar/events/:eventId', 'POST /api/decisions', 'PUT /api/decisions/:decisionId', 'POST /api/decisions/:decisionId/change', 'POST /api/decisions/:decisionId/revoke']);
+    for (const w of mcpWriteRoutes(['office:write'])) expect(app.hasRoute({ method: w.method, url: w.route }), w.route).toBe(true);
   });
 
   it('adds and changes an event as the member, once per ask, and refuses a stale change', async () => {
