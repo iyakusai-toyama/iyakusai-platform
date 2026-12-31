@@ -61,7 +61,7 @@ function batchNoticeText(notice: ApprovalNotice, batch: NonNullable<ApprovalNoti
     case 'requested':
       return `📨 ${what}の承認依頼が届きました（書いた人：${notice.authorName}）。\n${comment}内容を確かめて、承認か差し戻しをしてください。${where}`;
     case 'approved':
-      return `✅ 依頼した${what}が ${by}に承認され、送信を始めました。\n${where}`;
+      return `✅ 依頼した${what}が ${by}に承認され、送信を始めました。\n${comment}${where}`;
     case 'returned':
       return `↩️ 依頼した${what}が ${by}から差し戻されました。\n理由を確かめて、直して出し直すか取り下げてください。${where}`;
     default:

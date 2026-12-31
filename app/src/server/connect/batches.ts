@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { batchLeft, mergeText, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
-import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX } from '../../shared/mailbox.js';
+import { batchLeft, mergeText, type BatchChecksResponse, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
+import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, parseRecipient } from '../../shared/mailbox.js';
+import { screenMail } from '../../shared/mailScreen.js';
+import { rowsFindings } from '../../shared/mergeChecks.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import type { ApprovalNoticeKind, ApprovalNotifier } from '../mailbox/approval-notice.js';
 import type { OutgoingAttachment } from '../mailbox/compose.js';
@@ -138,6 +140,7 @@ export class Batches {
       replyDue: options.mail?.replyDue ?? null,
       note: row.note,
       returnComment: row.state === 'returned' ? row.comment : null,
+      approvalComment: row.approval === 1 && ['sending', 'paused', 'stopped', 'done'].includes(row.state) ? row.comment : null,
       decidedByName: row.decided_by ? this.name(row.decided_by) : null,
       canControl: mine || this.canReview(user, row),
       attachments: this.store.files(row.id).map((f) => ({ idx: f.idx, filename: f.filename, size: f.size })),
@@ -190,6 +193,17 @@ export class Batches {
     const item = this.store.item(row.id, idx);
     if (!item) throw notFound();
     return { to: this.deps.ports[row.kind]!.recipientLabel(JSON.parse(item.recipient_json) as string[]), subject: row.kind === 'mail' ? item.subject : null, body: item.body };
+  }
+
+  /** The checks before sending, over every message: what the reviewer goes by, since no one looks at 100 mails alike. */
+  checks(user: User, id: string): BatchChecksResponse {
+    const row = this.readable(user, id);
+    if (row.kind !== 'mail' || !this.canReview(user, row)) return { findings: [] };
+    const mail = (JSON.parse(row.options_json) as BatchOptions).mail!;
+    const parsed = (values: string[]) => values.flatMap((v) => parseRecipient(v) ?? []);
+    const every = { cc: parsed(mail.cc), replyTo: mail.replyTo ? parseRecipient(mail.replyTo) : null, fromAddress: this.box(row).address ?? '', fromName: this.deps.ports.mail!.fromName, attachments: this.store.files(row.id).length, now: new Date(this.deps.now()) };
+    const rows = this.store.items(row.id).map((i) => ({ key: String(i.idx), line: i.line, title: i.title, item: i }));
+    return { findings: rowsFindings(rows, ({ item }) => screenMail({ ...every, subject: item.subject, body: item.body, to: parsed(JSON.parse(item.recipient_json) as string[]) })) };
   }
 
   file(user: User, id: string, idx: number): { filename: string; content: Buffer } {
@@ -329,11 +343,18 @@ export class Batches {
     return row;
   }
 
-  approve(user: User, id: string, version: number): BatchDetail {
+  private comment(value: string, label: string): string {
+    const text = value.replace(/\r\n/g, '\n').trim();
+    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`${label}は ${MAIL_APPROVAL_COMMENT_MAX} 文字以内にしてください。`, 'comment');
+    return text;
+  }
+
+  approve(user: User, id: string, version: number, words = ''): BatchDetail {
     const row = this.reviewable(user, id, version);
+    const comment = this.comment(words, '申し送り') || null;
     const author = this.deps.people.lookup(row.author_id);
     if (!author || author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できません。差し戻すか、書いた人に確認してください。');
-    if (!this.store.change(row.id, version, ['pending'], { state: 'sending', decided_by: user.id }, [{ actorId: user.id, action: 'approved' }], this.at())) throw conflict();
+    if (!this.store.change(row.id, version, ['pending'], { state: 'sending', comment, decided_by: user.id }, [{ actorId: user.id, action: 'approved', detail: comment }], this.at())) throw conflict();
     this.notify('approved', user, row.id);
     this.kick(row.kind);
     return this.get(user, row.id);
@@ -341,9 +362,8 @@ export class Batches {
 
   returnToAuthor(user: User, id: string, version: number, comment: string): BatchDetail {
     const row = this.reviewable(user, id, version);
-    const text = comment.replace(/\r\n/g, '\n').trim();
+    const text = this.comment(comment, '差し戻しの理由');
     if (!text) throw validation('差し戻す理由（修正してほしい所）を書いてください。', 'comment');
-    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`差し戻しの理由は ${MAIL_APPROVAL_COMMENT_MAX} 文字以内にしてください。`, 'comment');
     if (!this.store.change(row.id, version, ['pending'], { state: 'returned', comment: text, decided_by: user.id }, [{ actorId: user.id, action: 'returned', detail: text }], this.at())) throw conflict();
     this.notify('returned', user, row.id);
     return this.get(user, row.id);
@@ -400,7 +420,7 @@ export class Batches {
       const targets = (kind === 'requested' ? (this.deps.ports.mail?.reviewers(row.box_id, row.author_id) ?? []) : author ? [author] : []).filter((u) => !u.disabled);
       if (targets.length === 0) return;
       const { from, title, count } = this.summary(actor, row);
-      this.deps.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, hasComment: kind === 'requested' && row.note !== '', batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
+      this.deps.notifier({ kind, requestId: row.id, version: row.version, actor, targets, mailboxName: from.name, authorName: this.name(row.author_id), subject: title, hasComment: kind === 'requested' ? row.note !== '' : kind === 'approved' && row.comment !== null, batch: { kind: row.kind, count, boxId: row.box_id, ...(trouble ? { trouble } : {}) } });
     } catch {
       // The step is done; the screens show it.
     }

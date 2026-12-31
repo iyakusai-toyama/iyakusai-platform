@@ -73,6 +73,10 @@ export class MailSender {
     return this.config.send;
   }
 
+  get fromName(): string {
+    return this.send.fromName;
+  }
+
   /**
    * Mailboxes this person sends from at once, in mailbox order: a send grant (theirs or a department's), the server's
    * list, and not marked 承認必須 there (2026-11-11: such mail goes through approval.ts).

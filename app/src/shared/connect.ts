@@ -6,6 +6,7 @@
 import { parseRecipient, splitRecipients } from './mailbox.js';
 import { CsvError, orgNameKey, parseCsvRecords } from './organizations.js';
 import type { LinePublicDays } from './line.js';
+import type { RowsFinding } from './mergeChecks.js';
 import type { PickedAddress } from './recipientLabels.js';
 
 export interface TableRow {
@@ -376,6 +377,8 @@ export interface BatchDetail extends BatchSummary {
   replyDue: string | null;
   note: string;
   returnComment: string | null;
+  /** What the reviewer wrote to the author with the approval. */
+  approvalComment: string | null;
   decidedByName: string | null;
   /** This person may stop it, go on with it or send the failed ones again. */
   canControl: boolean;
@@ -394,6 +397,11 @@ export interface BatchMessage {
   to: string;
   subject: string | null;
   body: string;
+}
+
+/** GET /api/connect/batches/:id/checks: the checks before sending over every message, for its reviewer. */
+export interface BatchChecksResponse {
+  findings: RowsFinding[];
 }
 
 /** GET /api/connect/batches?kind=… */

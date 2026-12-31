@@ -2,6 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { columnNames, guessColumns, guessHeader, parsePastedTable, TABLE_ROWS_MAX, tablePeople, tableWidth, type BatchSkipped, type ConnectView, type SheetReadResponse, type TablePerson, type TableRow } from '../../../shared/connect';
 import { CsvError } from '../../../shared/organizations';
 import { api, toFailure } from '../../api';
+import { n } from './count';
 
 // 「シートから選ぶ」 under the 宛先 of the mail and the official LINE forms (2026-12-31), folded like 「ラベルで選ぶ」: the
 // address of a Google spreadsheet, or a table pasted from one → which columns hold what (guessed, and changed here) →
@@ -38,7 +39,6 @@ interface Loaded {
 const FILTER_FROM = 12;
 /** Rows drawn at once; the rest with a button (all of them are counted and ticked). */
 const SHOWN = 200;
-const n = (v: number) => v.toLocaleString('ja-JP');
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 
 /** What the picker holds, kept by the form around it. */

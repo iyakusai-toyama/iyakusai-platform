@@ -2,13 +2,13 @@ import { useState } from 'react';
 import type { ConnectView, TablePerson } from '../../../shared/connect';
 import { addressesIn, type PickedAddress } from '../../../shared/recipientLabels';
 import type { MailRecipientField } from '../MailLabelPicker';
+import { n } from './count';
 import { SheetPicker, type PickedTable, type RowState, type SheetPick } from './SheetPicker';
 
 // 「シートから選ぶ」 of the mail form (2026-12-31). The rows become either one mail each, with the row's cells in the
 // text (差し込み送信), or recipients of the one mail being written. The first is offered first: nobody sees another
 // recipient, and the text can differ.
 
-const n = (v: number) => v.toLocaleString('ja-JP');
 const INTO: Record<MailRecipientField, string> = { to: '宛先に', cc: ' CC に', bcc: ' BCC に' };
 
 const rowState = (p: TablePerson): RowState =>

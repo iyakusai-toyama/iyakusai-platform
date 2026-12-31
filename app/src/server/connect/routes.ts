@@ -49,7 +49,9 @@ const detailQuery = z.strictObject({ watch: z.literal('1').optional() });
 const accountParams = z.strictObject({ accountId: shortId });
 const sheetBody = z.strictObject({ url: z.string().min(1).max(2000), tab: z.number().int().min(0).max(2 ** 31).optional() });
 const versionBody = z.strictObject({ expectedVersion: version });
-const returnBody = z.strictObject({ expectedVersion: version, comment: z.string().max(MAIL_APPROVAL_COMMENT_MAX * 2) });
+const commentText = z.string().max(MAIL_APPROVAL_COMMENT_MAX * 2);
+const approveBody = z.strictObject({ expectedVersion: version, comment: commentText.optional() });
+const returnBody = z.strictObject({ expectedVersion: version, comment: commentText });
 
 const line = z.number().int().min(1).max(10_000_000);
 const title = z.string().max(TABLE_CELL_MAX);
@@ -107,6 +109,11 @@ export function registerConnectRoutes(app: FastifyInstance, deps: ConnectRouteDe
     return batches.get(user, parse(batchParams, request.params).id);
   });
 
+  app.get('/api/connect/batches/:id/checks', async (request) => {
+    const user = reader(request, true);
+    return batches.checks(user, parse(batchParams, request.params).id);
+  });
+
   app.get('/api/connect/batches/:id/items/:idx', async (request) => {
     const user = reader(request, true);
     const { id, idx } = parse(itemParams, request.params);
@@ -136,7 +143,6 @@ export function registerConnectRoutes(app: FastifyInstance, deps: ConnectRouteDe
   });
 
   const steps = {
-    approve: (user: User, id: string, v: number) => batches.approve(user, id, v),
     withdraw: (user: User, id: string, v: number) => batches.withdraw(user, id, v),
     pause: (user: User, id: string, v: number) => batches.pause(user, id, v),
     resume: (user: User, id: string, v: number) => batches.resume(user, id, v),
@@ -149,6 +155,11 @@ export function registerConnectRoutes(app: FastifyInstance, deps: ConnectRouteDe
       return step(user, parse(batchParams, request.params).id, parse(versionBody, request.body).expectedVersion);
     });
   }
+  app.post('/api/connect/batches/:id/approve', async (request) => {
+    const user = reader(request, true);
+    const body = parse(approveBody, request.body);
+    return batches.approve(user, parse(batchParams, request.params).id, body.expectedVersion, body.comment);
+  });
   app.post('/api/connect/batches/:id/return', async (request) => {
     const user = reader(request, true);
     const body = parse(returnBody, request.body);

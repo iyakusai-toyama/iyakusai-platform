@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { emptyReason, findingRows, leftReason, sentOf, type MergedRow, type RowsFinding } from './mergeRows';
+import { findingRows, type RowsFinding } from '../../../shared/mergeChecks';
 import { n } from './count';
+import { emptyReason, leftReason, sentOf, type MergedRow } from './mergeRows';
 
 // The parts of a 差し込み送信 that the mail and the official LINE forms share (2026-12-31): the columns to press while
 // writing, and the messages as each row gets them, looked through one by one before they are sent.
@@ -110,7 +111,7 @@ export function MergePreview({ rows, onSend, at, onAt, unit, busy }: { rows: Mer
 }
 
 /** The checks of all the messages: each once, with the rows it is about and a way to see the first. */
-export function MergeChecks({ findings, clean, onShow, testId }: { findings: RowsFinding[]; clean: string; onShow: (key: string) => void; testId: string }) {
+export function MergeChecks({ findings, clean, onShow, testId }: { findings: RowsFinding[]; clean: string; onShow?: (key: string) => void; testId: string }) {
   return (
     <section className="compose-screen" aria-label="送信前のチェック" data-testid={testId}>
       <h5>送信前のチェック</h5>
@@ -122,7 +123,7 @@ export function MergeChecks({ findings, clean, onShow, testId }: { findings: Row
             <li key={`${f.level}${f.text}`} className={`screen-${f.level}`}>
               <strong>{f.level === 'warning' ? '注意' : '参考'}</strong> {f.text}
               {findingRows(f)}
-              {!f.rows.all && (
+              {!f.rows.all && onShow && (
                 <button type="button" className="quiet merge-show" onClick={() => onShow(f.rows.first.key)}>
                   この行を表示
                 </button>

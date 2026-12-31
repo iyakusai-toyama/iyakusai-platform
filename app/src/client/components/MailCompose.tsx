@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { mergedColumns, mergeText, type BatchDetail, type MailBatchRequest } from '../../shared/connect';
+import { rowsFindings } from '../../shared/mergeChecks';
 import { MAIL_LIMITS } from '../../shared/mailDraft';
 import type { BotReplyRequest } from '../../shared/mailHandoff';
 import {
@@ -30,9 +31,10 @@ import { MailReview } from './MailReview';
 import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
 import { n } from './connect/count';
+import { insertAt } from './connect/insertAt';
 import { MailSheetPicker } from './connect/MailSheetPicker';
 import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
-import { leftRows, mergeRows, rowsFindings, sentOf, type MergeRow } from './connect/mergeRows';
+import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
 import { useSheetPick, type PickedTable } from './connect/SheetPicker';
 import { RecipientInput } from './RecipientInput';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
@@ -248,6 +250,7 @@ export function MailCompose({
   const subjectInput = useRef<HTMLInputElement>(null);
   /** Where a pressed column goes: the field the cursor was in last. */
   const lastField = useRef<'subject' | 'body'>('body');
+  const usedFields = useRef(new Set<'subject' | 'body'>());
   const tableLine = useRef<HTMLDivElement>(null);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
   // something (a reply to all brings CC), so the form does not show eight fields at once.
@@ -312,6 +315,7 @@ export function MailCompose({
     });
   }, [table, preview, mergeRowList, addressesOfRow, draft.subject, rowChoice, options.maxRecipients]);
   const mergedCount = sentOf(merged);
+  const fromAddress = from?.address ?? '';
   const rowChecks = useMemo(() => {
     const out = new Map<string, ScreenFinding[]>();
     if (!table || !preview) return out;
@@ -321,10 +325,10 @@ export function MailCompose({
     for (const r of mergeRowList) {
       const subject = mergeText(draft.subject, table.columns, r.cells, true).text;
       const body = mergeText(preview.body, table.columns, r.cells).text;
-      out.set(r.key, screenMail({ subject, body, to: addressesOfRow.get(r.key) ?? [], cc, replyTo, fromAddress: from?.address ?? '', fromName: options.fromName, attachments: fileCount, signatures }));
+      out.set(r.key, screenMail({ subject, body, to: addressesOfRow.get(r.key) ?? [], cc, replyTo, fromAddress, fromName: options.fromName, attachments: fileCount, signatures }));
     }
     return out;
-  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, from?.address, fileCount]);
+  }, [table, preview, mergeRowList, addressesOfRow, draft.subject, draft.mailboxId, options, fromAddress, fileCount]);
   const mergedFindings = rowsFindings(merged.filter((r) => r.send), (r) => rowChecks.get(r.key) ?? []);
   const warnings = (table ? mergedFindings : findings).filter((f) => f.level === 'warning').length;
   // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
@@ -372,13 +376,12 @@ export function MailCompose({
     const key = lastField.current;
     const el = key === 'subject' ? subjectInput.current : bodyInput.current;
     if (!el) return;
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? start;
-    const written = `{${name}}`;
-    edit(key, el.value.slice(0, start) + written + el.value.slice(end));
+    const { text, caret } = insertAt(el, `{${name}}`, usedFields.current.has(key));
+    usedFields.current.add(key);
+    edit(key, text);
     requestAnimationFrame(() => {
       el.focus();
-      el.setSelectionRange(start + written.length, start + written.length);
+      el.setSelectionRange(caret, caret);
     });
   }
 
@@ -810,6 +813,7 @@ export function MailCompose({
             onChange={(e) => edit('subject', e.target.value)}
             onFocus={() => {
               lastField.current = 'subject';
+              usedFields.current.add('subject');
             }}
             {...field('subject')}
             data-testid="compose-subject"
@@ -838,7 +842,7 @@ export function MailCompose({
           ) : (
             <label htmlFor={`${p}-body`}>本文</label>
           )}
-          <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} onFocus={() => (lastField.current = 'body')} {...field('body')} data-testid="compose-body" />
+          <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} onFocus={() => { lastField.current = 'body'; usedFields.current.add('body'); }} {...field('body')} data-testid="compose-body" />
           {errorOf('body')}
           <div className="compose-files">
             <span className="compose-files-label">添付ファイル</span>

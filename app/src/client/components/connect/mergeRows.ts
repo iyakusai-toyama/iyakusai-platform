@@ -1,6 +1,4 @@
 import { mergeText, type BatchSkipped } from '../../../shared/connect.js';
-import type { ScreenFinding } from '../../../shared/mailScreen.js';
-import { n } from './count.js';
 
 // The messages of a 差し込み送信 as the screen shows them before they are asked for (2026-12-31): every row written
 // into the subject and the text by the rules the server uses (shared/connect.ts), which rows go out, and why the
@@ -45,31 +43,3 @@ export const leftReason = (row: Pick<MergedRow, 'problem' | 'empty'>) => row.pro
 export const sentOf = (rows: readonly MergedRow[]) => rows.reduce((sum, r) => sum + (r.send ? 1 : 0), 0);
 
 export const leftRows = (rows: readonly MergedRow[]): BatchSkipped[] => rows.filter((r) => !r.send).map((r) => ({ line: r.line, title: r.title, reason: leftReason(r) }));
-
-export interface RowsFinding extends ScreenFinding {
-  /** The rows it is about: all of them, or how many and the first. */
-  rows: { count: number; all: boolean; first: Pick<MergeRow, 'line' | 'title' | 'key'> };
-}
-
-/** 「（3 通：4 行目「…」など）」 after a check that is not about every message. */
-export function findingRows(f: RowsFinding): string {
-  if (f.rows.all) return '';
-  const first = `${n(f.rows.first.line)} 行目「${f.rows.first.title}」`;
-  return f.rows.count === 1 ? `（${first}）` : `（${n(f.rows.count)} 通：${first}など）`;
-}
-
-/** The checks of every message, each said once with the rows it is about; warnings first. */
-export function rowsFindings(rows: readonly MergedRow[], check: (row: MergedRow) => readonly ScreenFinding[]): RowsFinding[] {
-  const out = new Map<string, RowsFinding>();
-  for (const row of rows) {
-    for (const f of check(row)) {
-      const key = `${f.level}\u0000${f.text}`;
-      const known = out.get(key);
-      if (known) known.rows.count += 1;
-      else out.set(key, { ...f, rows: { count: 1, all: false, first: { line: row.line, title: row.title, key: row.key } } });
-    }
-  }
-  const found = [...out.values()];
-  for (const f of found) f.rows.all = f.rows.count === rows.length;
-  return found.sort((a, b) => Number(b.level === 'warning') - Number(a.level === 'warning'));
-}

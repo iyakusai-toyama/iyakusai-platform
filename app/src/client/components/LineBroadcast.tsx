@@ -1,11 +1,19 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { mergedColumns, mergeText, type BatchDetail, type LineBatchRequest, type LineUsageResponse } from '../../shared/connect';
 import { LINE_ATTACH_LIMITS, LINE_LIMITS, type BroadcastOptionsResponse, type BroadcastPreviewResponse, type BroadcastSendResponse, type LinePublicDays } from '../../shared/line';
 import { composeLineReviewRequest } from '../../shared/lineReview';
 import { screenLine } from '../../shared/lineScreen';
+import { rowsFindings } from '../../shared/mergeChecks';
 import { lineOwnText } from '../../shared/signature';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { BotReview } from './BotReview';
+import { BatchRow, useBatches } from './connect/BatchList';
+import { n } from './connect/count';
+import { insertAt } from './connect/insertAt';
+import { LineSheetPicker, useLineSheetPick, type LineTable } from './connect/LineSheetPicker';
+import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
+import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
 import { LineAttachPicker, PreviewAttachments, type PickedFile } from './LineAttachPicker';
 import type { PickedImage } from './LineImagePicker';
 import { LineRecipientField } from './LineRecipientField';
@@ -18,8 +26,10 @@ import { useLineSignature } from './useLineSignature';
  * text (and one image) to the 1:1 conversations picked in 宛先, or to everyone it can be sent to. Write → check
  * what will be sent (the server confirms the exact list, this month's count and LINE's own count; the fixed checks
  * run on that text) → tick → send once. The Bot can proofread it below. Each conversation shows its own record.
+ * With the rows of a table in place of the 宛先 (差し込み送信, 2026-12-31, connect/), each person gets the text with
+ * their row's cells in it; the whole of it is one request, and the server sends it on.
  */
-export function LineBroadcast({ accountId, refresh, onSent, onClose }: { accountId: string; refresh: number; onSent: () => void; onClose: () => void }) {
+export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch }: { accountId: string; refresh: number; onSent: () => void; onClose: () => void; onOpenBatch: (id: string) => void }) {
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -50,22 +60,82 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
   }
 
   const o = options.data;
+  const connect = o?.connect ?? null;
+  const batches = useBatches('line', !!connect, refresh);
+  const held = useLineSheetPick(connect?.sheetAccount ?? null);
+  // 差し込み送信: the rows in place of the 宛先, what the person decided for single rows, and the one shown.
+  const [table, setTable] = useState<LineTable | null>(null);
+  const [rowChoice, setRowChoice] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [rowAt, setRowAt] = useState(0);
+  /** Set while the messages are shown before sending: the form's token, and LINE's own count read just before. */
+  const [mergeCheck, setMergeCheck] = useState<{ token: string; usage: LineUsageResponse } | null>(null);
+  const bodyInput = useRef<HTMLTextAreaElement>(null);
+  const bodyUsed = useRef(false);
+  const tableLine = useRef<HTMLDivElement>(null);
   const count = all ? (o?.recipients.length ?? 0) : selected.length;
   const length = body.trim().length;
   // A body with the signature alone counts as empty.
   const own = lineOwnText(body, signature);
   const friendOf = new Map((o?.recipients ?? []).map((r) => [r.conversationId, r.friend]));
 
+  const mergeRowList = useMemo<MergeRow[]>(() => {
+    const names = new Map((o?.recipients ?? []).map((r) => [r.conversationId, r.title]));
+    return (table?.rows ?? []).map((r) => ({ key: `${r.line}:${r.conversationId}`, line: r.line, title: r.title, to: names.get(r.conversationId) ?? '（会話が見つかりません）', cells: r.cells }));
+  }, [table, o?.recipients]);
+  const merged = useMemo(
+    () =>
+      table && mergeCheck
+        ? mergeRows(mergeRowList, table.columns, { subject: '', body: body.trim() }, rowChoice, (_row, _subject, text) => (text.trim() === '' ? '本文が空になります' : text.length > LINE_LIMITS.replyMaxLength ? `本文が ${n(LINE_LIMITS.replyMaxLength)} 文字を超えます` : null))
+        : [],
+    [table, mergeCheck, mergeRowList, body, rowChoice],
+  );
+  const mergedCount = sentOf(merged);
+  const conversationOf = new Map((table?.rows ?? []).map((r) => [`${r.line}:${r.conversationId}`, r.conversationId]));
+
+  /** From now on each of these rows gets its own text, or these rows instead of the ones before. */
+  function mergeTo(next: LineTable) {
+    setTable(next);
+    setRowChoice(new Map());
+    setRowAt(0);
+    changed();
+    setErrors((e) => ({ ...e, to: undefined }));
+    requestAnimationFrame(() => tableLine.current?.focus());
+  }
+
+  function stopMerging() {
+    setTable(null);
+    setRowChoice(new Map());
+    changed();
+    requestAnimationFrame(() => document.getElementById('line-send-to')?.focus());
+  }
+
+  /** {列名} into the text, where the cursor was. */
+  function insertColumn(name: string) {
+    const el = bodyInput.current;
+    if (!el) return;
+    const { text, caret } = insertAt(el, `{${name}}`, bodyUsed.current);
+    bodyUsed.current = true;
+    setBody(text);
+    changed();
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  }
+
   function changed() {
     setPreview(null);
+    setMergeCheck(null);
     setOperationId(null);
     setConfirmed(false);
   }
 
   function check(): boolean {
     const next: typeof errors = {};
-    if (count === 0) next.to = '宛先を選んでください。';
+    const unknown = table ? mergeText(body, table.columns, []).unknown : [];
+    if (!table && count === 0) next.to = '宛先を選んでください。';
     if (own.length === 0) next.body = '本文を入力してください。';
+    else if (unknown.length > 0) next.body = `${unknown.join('、')} という列は、読み込んだ表にありません。列の名前を直してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -75,6 +145,18 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
     if (!check()) return;
     setBusy(true);
     setMessage(null);
+    if (table) {
+      try {
+        const usage = await api<LineUsageResponse>('GET', `/api/connect/line/${encodeURIComponent(accountId)}/usage`);
+        setMergeCheck({ token: crypto.randomUUID().replace(/-/g, ''), usage });
+        setConfirmed(false);
+      } catch (err) {
+        setMessage({ kind: 'error', text: toFailure(err).message });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const p = await api<BroadcastPreviewResponse>('POST', `/api/line/accounts/${encodeURIComponent(accountId)}/broadcast/preview`, {
         recipients: all ? 'all' : selected,
@@ -119,6 +201,49 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
     }
   }
 
+  /** The whole 差し込み送信 as one request: only the columns the text uses go with it. */
+  async function sendBatch() {
+    if (!table || !mergeCheck || !confirmed || mergedCount === 0 || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setMessage(null);
+    const used = mergedColumns([body], table.columns);
+    const request: LineBatchRequest = {
+      clientToken: mergeCheck.token,
+      accountId,
+      source: table.source,
+      columns: used.map((i) => table.columns[i]!),
+      rows: merged.filter((r) => r.send).map((r) => ({ line: r.line, title: r.title, conversationId: conversationOf.get(r.key)!, cells: used.map((i) => r.cells[i] ?? '') })),
+      skipped: [...table.skipped, ...leftRows(merged)].sort((a, b) => a.line - b.line),
+      body,
+      imageIds: images.map((i) => i.id),
+      fileIds: files.map((f) => f.id),
+      publicDays,
+    };
+    try {
+      const made = await api<BatchDetail>('POST', '/api/connect/batches/line', request);
+      onSent();
+      onOpenBatch(made.id);
+    } catch (err) {
+      const failure = toFailure(err);
+      const unsure = failure.status === 0 || failure.status >= 500;
+      if (!unsure) changed();
+      setMessage({ kind: 'error', text: unsure ? `${failure.message} 始まったかどうかは、もう一度押すと確認できます（二重には送信されません）。` : failure.message });
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const attached = images.length + files.length > 0;
+  const mergedFindings = rowsFindings(
+    merged.filter((r) => r.send),
+    (r) => screenLine({ body: r.body, recipients: [{ title: r.to, friend: friendOf.get(conversationOf.get(r.key)!) }], attached }),
+  );
+  const mergeWarnings = mergedFindings.filter((f) => f.level === 'warning').length;
+  const openBatches = batches.data?.open ?? [];
+  const doneBatches = batches.data?.done ?? [];
+
   const findings = preview ? screenLine({ body: preview.body, recipients: preview.recipients.map((r) => ({ title: r.title, friend: friendOf.get(r.conversationId) })), attached: (preview.images?.length ?? 0) + (preview.files?.length ?? 0) > 0 }) : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
   const field = (name: keyof typeof errors) => (errors[name] ? { 'aria-invalid': true as const, 'aria-describedby': `line-send-${name}-error` } : {});
@@ -144,8 +269,20 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
       </div>
       <LoadStatus loader={options} what="公式LINE の宛先" />
       {o?.mock && <p className="status info">模擬モードです。実際の LINE には送信されません。</p>}
+      {!preview && !mergeCheck && openBatches.length > 0 && (
+        <section className="approval-section" aria-labelledby="line-batches-title" data-testid="line-batches">
+          <h4 className="section-label" id="line-batches-title">
+            送信中の差し込み送信
+          </h4>
+          <ul className="rows-list">
+            {openBatches.map((b) => (
+              <BatchRow key={b.id} item={b} selected={false} onSelect={onOpenBatch} showAuthor={!b.mine} />
+            ))}
+          </ul>
+        </section>
+      )}
       {o &&
-        (!preview ? (
+        (!preview && !(table && mergeCheck) ? (
           <form
             className="compose-form"
             noValidate
@@ -158,41 +295,82 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
             <p className="compose-static" data-testid="line-send-account">
               {o.account.name}
             </p>
-            <label htmlFor="line-send-to">宛先</label>
-            <LineRecipientField
-              id="line-send-to"
-              recipients={o.recipients}
-              unsendable={o.unsendable ?? []}
-              selected={selected}
-              onSelected={(ids) => {
-                setSelected(ids);
-                changed();
-              }}
-              all={all}
-              onAll={(next) => {
-                setAll(next);
-                changed();
-              }}
-              disabled={busy}
-              invalid={!!errors.to}
-              describedBy={errors.to ? 'line-send-to-error' : 'line-send-to-hint'}
-              below={
-                <>
-                  <p className="field-hint" id="line-send-to-hint">
-                    宛先にできるのは、友だち解除・ブロックされていない 1:1 の相手です。
+            {table ? (
+              <>
+                <span className="compose-label">宛先</span>
+                <div className="merge-to" ref={tableLine} tabIndex={-1} data-testid="merge-table">
+                  <p>
+                    <strong>
+                      「{table.source}」の {n(table.count)} 行に、1 人ずつ{o.mock ? '模擬送信' : '送信'}します
+                    </strong>
+                    （差し込み送信{table.rows.length !== table.count ? `・${n(table.rows.length)} 人` : ''}）
                   </p>
-                  {errorOf('to')}
-                </>
-              }
-            />
+                  {count > 0 && <p className="field-hint">選んであった宛先には送信しません。差し込み送信をやめると元に戻ります。</p>}
+                  <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
+                    差し込み送信をやめる
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label htmlFor="line-send-to">宛先</label>
+                <LineRecipientField
+                  id="line-send-to"
+                  recipients={o.recipients}
+                  unsendable={o.unsendable ?? []}
+                  selected={selected}
+                  onSelected={(ids) => {
+                    setSelected(ids);
+                    changed();
+                  }}
+                  all={all}
+                  onAll={(next) => {
+                    setAll(next);
+                    changed();
+                  }}
+                  disabled={busy}
+                  invalid={!!errors.to}
+                  describedBy={errors.to ? 'line-send-to-error' : 'line-send-to-hint'}
+                  below={
+                    <>
+                      <p className="field-hint" id="line-send-to-hint">
+                        宛先にできるのは、友だち解除・ブロックされていない 1:1 の相手です。
+                      </p>
+                      {errorOf('to')}
+                    </>
+                  }
+                />
+              </>
+            )}
+            {connect && (
+              <LineSheetPicker
+                view={connect}
+                held={held}
+                recipients={o.recipients}
+                selected={selected}
+                onSelected={(ids) => {
+                  setSelected(ids);
+                  setAll(false);
+                  changed();
+                }}
+                onMerge={mergeTo}
+                merging={!!table}
+                disabled={busy}
+              />
+            )}
+            {table && <MergeColumns columns={table.columns} where="本文" onInsert={insertColumn} disabled={busy} />}
             <label htmlFor="line-send-body">本文</label>
             <textarea
               id="line-send-body"
+              ref={bodyInput}
               rows={10}
               value={body}
               onChange={(e) => {
                 setBody(e.target.value);
                 changed();
+              }}
+              onFocus={() => {
+                bodyUsed.current = true;
               }}
               disabled={busy}
               {...field('body')}
@@ -235,7 +413,59 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               </button>
             </div>
           </form>
-        ) : (
+        ) : table && mergeCheck ? (
+          <div className="compose-preview" data-testid="line-merge-preview">
+            <h4>送信内容の確認</h4>
+            <dl>
+              <dt>送信元</dt>
+              <dd>{o.account.name}</dd>
+              <dt>宛先</dt>
+              <dd data-testid="broadcast-count">
+                「{table.source}」の {n(mergedCount)} 人に 1 人ずつ（通数として {n(mergedCount)} 通）
+              </dd>
+              <dt>今月</dt>
+              <dd data-testid="broadcast-month">
+                このアプリから {n(o.monthUsed)} 通{o.monthlyLimit !== null ? `／上限 ${n(o.monthlyLimit)} 通` : ''}（送信すると {n(o.monthUsed + mergedCount)} 通）
+              </dd>
+              <dt>LINE 側</dt>
+              <dd data-testid="broadcast-line">
+                {mergeCheck.usage.used === null ? '読み取れませんでした' : `${n(mergeCheck.usage.used)} 通${mergeCheck.usage.limit !== null ? `／上限 ${n(mergeCheck.usage.limit)} 通` : ''}`}
+              </dd>
+              <PreviewAttachments images={images} files={files} publicUntil={null} />
+              {attached && (
+                <>
+                  <dt>公開</dt>
+                  <dd>送信を始めてから {publicDays} 日間、開けます</dd>
+                </>
+              )}
+            </dl>
+            <MergePreview
+              rows={merged}
+              onSend={(key, send) => {
+                setRowChoice((m) => new Map(m).set(key, send));
+                setConfirmed(false);
+              }}
+              at={rowAt}
+              onAt={setRowAt}
+              unit="人"
+              busy={busy}
+            />
+            <MergeChecks findings={mergedFindings} clean="書きかけ・日付と曜日・画像で、気になる点は見つかりませんでした。" onShow={(key) => setRowAt(merged.findIndex((r) => r.key === key))} testId="line-screen" />
+            <p className="status warning">送信したものは、相手の LINE に届き、取り消せません。途中で一時停止はできます。</p>
+            <label className="confirm-check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || mergedCount === 0} data-testid="broadcast-confirm" />
+              {mergeWarnings > 0 ? `注意 ${mergeWarnings} 件を確認したうえで、` : ''}この内容で、{n(mergedCount)} 人に 1 人ずつ送信します
+            </label>
+            <div className="actions">
+              <button type="button" onClick={() => void sendBatch()} disabled={!confirmed || busy || mergedCount === 0} data-testid="broadcast-send">
+                {busy ? '送信を始めています…' : o.mock ? `${n(mergedCount)} 人に模擬送信する` : `${n(mergedCount)} 人に LINE で送信する`}
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={changed}>
+                編集に戻る
+              </button>
+            </div>
+          </div>
+        ) : preview ? (
           <div className="compose-preview" data-testid="broadcast-preview">
             <h4>送信内容の確認</h4>
             <dl>
@@ -295,7 +525,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               </button>
             </div>
           </div>
-        ))}
+        ) : null)}
       {message && (
         <p className={`status ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'} data-testid="broadcast-message">
           {message.text}
@@ -303,12 +533,22 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
       )}
       {o && (
         <BotReview
-          request={composeLineReviewRequest({ accountName: o.account.name, audience: audienceOf(count), body })}
+          request={composeLineReviewRequest({ accountName: o.account.name, audience: table ? `1:1 の相手 ${table.rows.length} 人（1 人ずつ、{ } の所が変わる文を送信する）` : audienceOf(count), body })}
           empty={own.length === 0}
           intro="誤字・敬語、資料との食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の人数・本文が Bot に渡り、相手の名前と LINE の ID は渡しません。"
           changedWhat="本文か宛先の人数"
           testId="line-review"
         />
+      )}
+      {doneBatches.length > 0 && !preview && !mergeCheck && (
+        <details className="line-to-list" data-testid="line-batches-done">
+          <summary>済んだ差し込み送信（{doneBatches.length} 件）</summary>
+          <ul className="rows-list">
+            {doneBatches.map((b) => (
+              <BatchRow key={b.id} item={b} selected={false} onSelect={onOpenBatch} showAuthor={!b.mine} />
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

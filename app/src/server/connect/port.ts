@@ -36,6 +36,8 @@ interface Port {
 }
 
 export interface MailPort extends Port {
+  /** The committee's name as the From line writes it. */
+  readonly fromName: string;
   /** Whether this person's mail from the mailbox goes at once or after an approval; throws when they may not write from it. */
   mode(user: User, mailboxId: string): 'direct' | 'approval';
   canReview(user: User, mailboxId: string, authorId: string): boolean;

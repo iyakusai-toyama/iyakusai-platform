@@ -1,0 +1,59 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BATCH_STATE_LABELS, type BatchKind, type BatchListResponse, type BatchState, type BatchSummary } from '../../../shared/connect';
+import { api, fmtListDate } from '../../api';
+import { useLoader } from '../../useLoader';
+import { batchProgress } from './batchText';
+
+// The batches (差し込み送信, 2026-12-31) as rows: in 「承認待ち・予約」 of the mail, and above the form of the official
+// LINE. While one is being sent the list looks again by itself, so its count moves.
+
+const LOOK_AGAIN_MS = 5_000;
+
+export function BatchStateChip({ state }: { state: BatchState }) {
+  return <span className={`chip approval-state batch-${state}`}>{BATCH_STATE_LABELS[state]}</span>;
+}
+
+export function useBatches(kind: BatchKind, enabled: boolean, refresh: number) {
+  const [tick, setTick] = useState(0);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      void tick;
+      return enabled ? api<BatchListResponse>('GET', `/api/connect/batches?kind=${kind}`, undefined, signal) : Promise.resolve(null);
+    },
+    [kind, enabled, refresh, tick],
+  );
+  const loader = useLoader(load);
+  const { data } = loader;
+  const moving = data?.open.some((b) => b.state === 'sending') ?? false;
+  useEffect(() => {
+    if (!moving) return;
+    const t = window.setTimeout(() => setTick((v) => v + 1), LOOK_AGAIN_MS);
+    return () => window.clearTimeout(t);
+  }, [moving, data]);
+  return loader;
+}
+
+export function BatchRow({ item, selected, onSelect, showAuthor }: { item: BatchSummary; selected: boolean; onSelect: (id: string) => void; showAuthor: boolean }) {
+  return (
+    <li className={`row ${selected ? 'selected' : ''}`}>
+      <button type="button" className={`row-open thread ${selected ? 'selected' : ''}`} aria-current={selected ? 'true' : undefined} onClick={() => onSelect(item.id)} data-testid="batch-row">
+        <span className="row-line">
+          <span className="subject">{item.title || '（件名なし）'}</span>
+          <BatchStateChip state={item.state} />
+          <span className="date">{fmtListDate(item.updatedAt)}</span>
+        </span>
+        <span className="row-meta">
+          <span className="mailbox-badge">{item.from.name}</span>
+          {showAuthor && <span>書いた人：{item.authorName}</span>}
+          <span>{batchProgress(item)}</span>
+        </span>
+        {item.reason && (
+          <span className="row-meta">
+            <span className="approval-row-delayed">{item.reason}</span>
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}

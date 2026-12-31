@@ -42,6 +42,10 @@ export class CommitteeMailPort implements MailPort {
     readonly gapMs: number = GAP_MS,
   ) {}
 
+  get fromName(): string {
+    return this.sender.fromName;
+  }
+
   box(id: string): BatchBox | null {
     const box = this.addresses.mailboxes.find((m) => m.id === id);
     return box ? { id: box.id, name: box.name, address: box.address } : null;
