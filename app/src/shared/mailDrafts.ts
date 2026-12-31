@@ -30,6 +30,8 @@ export interface MailDraftContent {
   dueSentence: boolean;
   /** The words to the reviewer, for a mailbox where the mail waits for an approval. */
   note: string;
+  /** The time to send it at, as typed ("2027-01-01T00:00", Japan time; 2026-12-31). Absent: at once. */
+  sendAt?: string;
   clientToken: string;
   /** Files that were attached when it was saved (names and sizes only; the files themselves are not kept). */
   attachments: { filename: string; size: number }[];

@@ -17,15 +17,18 @@ import {
   type MailSendOptions,
 } from '../../shared/mailbox';
 import { isDueDate, japaneseDay, jstDay } from '../../shared/mailDue';
+import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
 import { screenMail } from '../../shared/mailScreen';
 import { api, fmtDate, fmtListDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { RecipientInput } from './RecipientInput';
+import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
 // Approval before sending (2026-11-11): the list of mail that waits (for this person's approval, or their own
 // requests) and one request with what a reviewer or its author can do. The list is in the mailbox's list column
-// and the request in its detail column, as a thread is.
+// and the request in its detail column, as a thread is. Since 2026-12-31 a mail is approved for now or for a time, with
+// words to its author, and mail that waits for its time (予約済み) is here too, with what can still be done to it.
 
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -35,8 +38,12 @@ const ACTION_LABELS: Record<MailApprovalAction, string> = {
   edited: '校閲者が修正',
   returned: '差し戻し',
   approved: '承認',
+  scheduled: '送信を予約',
+  rescheduled: '送信日時を変更',
+  unscheduled: '予約を取り消し',
   sent: '送信',
-  send_failed: '送信できず（承認待ちに戻りました）',
+  sent_on_time: '予約の日時に送信',
+  send_failed: '送信できませんでした',
   send_unknown: '送信できたか確認できず',
   withdrawn: '取り下げ',
 };
@@ -62,6 +69,14 @@ function Row({ item, selectedId, onSelect, showAuthor }: { item: MailApprovalSum
           {showAuthor && <span>書いた人：{item.authorName}</span>}
           <span>宛先：{item.to.join('、')}</span>
         </span>
+        {item.sendAt && (
+          <span className="row-meta">
+            <span className={item.state === 'scheduled' ? 'approval-row-time' : undefined}>
+              {item.state === 'scheduled' ? '送信予定' : item.direct ? '予約していた日時' : '希望日時'}：{sendAtLabel(item.sendAt)}
+            </span>
+            {item.delayed && <span className="approval-row-delayed">送信できず、自動で再試行中</span>}
+          </span>
+        )}
       </button>
     </li>
   );
@@ -90,6 +105,7 @@ export function MailApprovalList({
   );
   const list = useLoader(load);
   const data = list.data;
+  const scheduled = data?.scheduled ?? [];
   const section = (id: string, title: string, items: MailApprovalSummary[], showAuthor: boolean, hint?: string) => (
     <section className="approval-section" aria-labelledby={`approval-${id}-title`} data-testid={`approval-${id}`}>
       <h3 className="section-label" id={`approval-${id}-title`}>
@@ -110,16 +126,19 @@ export function MailApprovalList({
       <button type="button" className="quiet approval-back" onClick={onBack}>
         ← 受信箱の一覧へ
       </button>
-      <h2>承認待ちのメール</h2>
-      <p className="hint">{mock ? '校閲者が承認すると模擬送信されるメールです。デモなので、承認しても相手には届きません。' : '校閲者が承認すると送信されるメールです。承認されるまで、相手には届きません。'}</p>
+      <h2>承認待ち・予約のメール</h2>
+      <p className="hint">
+        {mock ? '校閲者が承認すると模擬送信されるメールと、送信の日時を待っているメールです。デモなので、相手には届きません。' : '校閲者が承認すると送信されるメールと、送信の日時を待っているメールです。送信されるまで、相手には届きません。'}
+      </p>
       <LoadStatus loader={list} what="承認待ちのメール" compact />
       {data && (
         <>
           {data.reviewer && data.review.length === 0 && <p className="empty">あなたの承認を待っているメールはありません。</p>}
           {data.review.length > 0 && section('review', '承認する', data.review, true, '古い順')}
+          {scheduled.length > 0 && section('scheduled', '予約済み', scheduled, true, '送信が早い順')}
           {data.mine.length > 0 && section('mine', '自分の依頼', data.mine, false)}
-          {!data.reviewer && data.mine.length === 0 && data.done.length === 0 && (
-            <p className="empty">依頼したメールはまだありません。</p>
+          {!data.reviewer && scheduled.length === 0 && data.mine.length === 0 && data.done.length === 0 && (
+            <p className="empty">依頼・予約したメールはまだありません。</p>
           )}
           {data.done.length > 0 && section('done', '済んだもの', data.done, true, '新しい順・最近の 30 件')}
         </>
@@ -293,9 +312,14 @@ export function MailApprovalDetailView({
   // The answer of the last action here: newer than what was loaded.
   const [acted, setActed] = useState<MailApprovalDetail | null>(null);
   const detail = acted && (!loader.data || acted.version >= loader.data.version) ? acted : loader.data;
-  const [mode, setMode] = useState<'view' | 'edit' | 'return' | 'withdraw'>('view');
+  const [mode, setMode] = useState<'view' | 'edit' | 'return' | 'withdraw' | 'reschedule' | 'sendnow' | 'unschedule'>('view');
   const [confirmed, setConfirmed] = useState(false);
   const [comment, setComment] = useState('');
+  // Approving (2026-12-31): when to send it (null: not chosen here, so the author's wish or now) and the words to the author.
+  const [choice, setChoice] = useState<{ at: boolean; local: string } | null>(null);
+  const [handover, setHandover] = useState('');
+  // Another time for a scheduled mail.
+  const [newTime, setNewTime] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error' | 'warning'; text: string } | null>(null);
   const notFound = loader.error?.status === 404;
@@ -308,19 +332,22 @@ export function MailApprovalDetailView({
     setMode('view');
     setConfirmed(false);
     setComment('');
+    setChoice(null);
+    setHandover('');
     setMessage({ kind: 'ok', text });
     onChanged();
   };
   const conflict = (text: string) => {
     setMode('view');
     setConfirmed(false);
+    setChoice(null);
     setActed(null);
     setMessage({ kind: 'warning', text });
     loader.retry();
     onChanged();
   };
 
-  async function act(what: 'approve' | 'return' | 'withdraw', body: Record<string, unknown>, text: string) {
+  async function act(what: 'approve' | 'return' | 'withdraw' | 'schedule' | 'unschedule', body: Record<string, unknown>, text: string) {
     if (!detail || busy) return;
     setBusy(true);
     setMessage(null);
@@ -358,7 +385,23 @@ export function MailApprovalDetailView({
     : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
   const waitingMine = detail.mine && detail.state === 'pending';
-  const returnedMine = detail.mine && detail.state === 'returned';
+  // Mail that is back with its author: returned, or its scheduled send was cancelled or failed.
+  const redoMine = detail.mine && (detail.state === 'returned' || detail.state === 'stopped');
+  const direct = detail.direct === true;
+  const verb = mock ? '模擬送信' : '送信';
+  // The time to approve for: what was chosen here, else the author's wish, else now.
+  const wish = m.sendAt ? sendAtToLocal(m.sendAt) : '';
+  const when = choice ?? { at: wish !== '', local: wish };
+  const whenIso = when.at && when.local && !sendTimeProblem(when.local) ? sendAtFromLocal(when.local) : null;
+  const whenProblem = when.at && when.local ? sendTimeProblem(when.local) : null;
+  const choose = (next: { at: boolean; local: string }) => {
+    setChoice(next);
+    // What was ticked names the time.
+    setConfirmed(false);
+  };
+  const scheduledLabel = detail.state === 'scheduled' && detail.sendAt ? sendAtLabel(detail.sendAt) : null;
+  const overdue = !!scheduledLabel && hasPassed(detail.sendAt!);
+  const newTimeProblem = newTime ? sendTimeProblem(newTime) : null;
 
   return (
     <div className="thread-detail approval-detail" data-testid="approval-detail">
@@ -387,13 +430,34 @@ export function MailApprovalDetailView({
           <span className="approval-comment">{detail.returnComment}</span>
         </p>
       )}
+      {detail.sendError && (
+        <p className="status warning" role="alert" data-testid="approval-send-error">
+          <span>
+            {detail.state === 'scheduled' ? 'まだ送信できていません：' : '予約した日時に送信できませんでした：'}
+            {detail.sendError}
+            {detail.state === 'scheduled' ? ' 自動でもう一度送信します。' : detail.state === 'stopped' ? ' 修正して送り直すか、取り下げてください。' : detail.canReview ? ' 内容を確認して、もう一度承認するか差し戻してください。' : ' 承認待ちに戻っています。'}
+          </span>
+        </p>
+      )}
+      {scheduledLabel && (
+        <p className="status info" role="status" data-testid="approval-scheduled">
+          <span>
+            <strong>
+              {scheduledLabel} に{verb}します
+            </strong>
+            {detail.decidedByName ? `（承認：${detail.decidedByName}${detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）` : ''}。
+            {overdue && !detail.sendError && '日時になったので、順番に送信しています。'}
+          </span>
+        </p>
+      )}
+      {detail.state === 'stopped' && !detail.sendError && <p className="status info">{detail.mine ? `このままでは送信されません。${direct ? `修正して${verb}するか` : '修正して再提出するか'}、取り下げてください。` : '書いた人が予約を取り消しました。送信されません。'}</p>}
       {waitingMine && <p className="status info">{mock ? '校閲者の承認を待っています。承認されると模擬送信されます（外部には送られません）。' : '校閲者の承認を待っています。承認されると、委員会のアドレスから送信されます。'}</p>}
       {detail.state === 'pending' && !detail.mine && !detail.canReview && <p className="status info">この受信箱の校閲権限が無いため、承認・差し戻しはできません。</p>}
       {detail.state === 'sending' && <p className="status info">承認され、いま送信しています。少し待ってから開き直してください。</p>}
       {detail.state === 'sent' && (
         <p className="status ok" role="status">
-          {mock ? '模擬送信済みです' : '送信済みです'}（承認：{detail.decidedByName ?? '校閲者'}
-          {detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）。
+          {mock ? '模擬送信済みです' : '送信済みです'}
+          {!direct && `（承認：${detail.decidedByName ?? '校閲者'}${detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）`}。
           {mock && '相手には届いていません。送信箱に記録しました。'}
           {detail.sentThreadId && !mock && (
             <button type="button" className="secondary" onClick={() => onOpenThread(detail.sentThreadId!)} data-testid="approval-open-sent">
@@ -409,6 +473,12 @@ export function MailApprovalDetailView({
       )}
       {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
 
+      {detail.approvalComment && (
+        <section className="approval-note-box" aria-label="申し送り" data-testid="approval-handover">
+          <h3 className="section-label">申し送り（{detail.decidedByName ?? '校閲者'}）</h3>
+          <p className="mail-text">{detail.approvalComment}</p>
+        </section>
+      )}
       {detail.note && (
         <section className="approval-note-box" aria-label="校閲者へのひとこと">
           <h3 className="section-label">校閲者へのひとこと（{detail.authorName}）</h3>
@@ -467,6 +537,12 @@ export function MailApprovalDetailView({
               <>
                 <dt>回答期限</dt>
                 <dd>{japaneseDay(m.replyDue, today)}まで（送信したあと「返事待ち」になります）</dd>
+              </>
+            )}
+            {m.sendAt && !direct && (
+              <>
+                <dt>希望日時</dt>
+                <dd data-testid="approval-wish">{sendAtLabel(m.sendAt)}</dd>
               </>
             )}
             {m.replyToReceiptId && (
@@ -532,14 +608,69 @@ export function MailApprovalDetailView({
             </form>
           ) : (
             <>
+              <fieldset className="approval-when">
+                <legend>送信する日時</legend>
+                <label>
+                  <input type="radio" name="approval-when" checked={!when.at} disabled={busy} onChange={() => choose({ at: false, local: when.local })} data-testid="approval-when-now" />
+                  承認したらすぐ
+                </label>
+                <label>
+                  <input type="radio" name="approval-when" checked={when.at} disabled={busy} onChange={() => choose({ at: true, local: when.local || wish })} data-testid="approval-when-at" />
+                  日時を指定
+                </label>
+                {when.at && (
+                  <>
+                    <label htmlFor="approval-send-at" className="sr-only">
+                      送信する日時
+                    </label>
+                    <SendTimeInput
+                      id="approval-send-at"
+                      value={when.local}
+                      onChange={(local) => choose({ at: true, local })}
+                      error={whenProblem && when.local === wish ? `書いた人が希望した日時（${sendAtLabel(m.sendAt!)}）を過ぎています。「承認したらすぐ」か、今より後の日時を選んでください。` : whenProblem}
+                      {...(when.local ? {} : { hint: '日付と時刻の両方を入力すると、承認できます。' })}
+                      disabled={busy}
+                      testId="approval-send-at"
+                    />
+                  </>
+                )}
+                {wish && when.local !== wish && (
+                  <button type="button" className="quiet approval-wish-back" disabled={busy} onClick={() => choose({ at: true, local: wish })}>
+                    書いた人の希望（{sendAtLabel(m.sendAt!)}）に戻す
+                  </button>
+                )}
+              </fieldset>
+              <div className="approval-handover">
+                <label htmlFor="approval-handover-text">申し送り（任意）</label>
+                <textarea id="approval-handover-text" rows={2} value={handover} maxLength={MAIL_APPROVAL_COMMENT_MAX} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="approval-handover-hint" data-testid="approval-handover-text" />
+                <p className="field-hint" id="approval-handover-hint">
+                  書いた人に伝えたいことがあれば書きます。書いた人とこの受信箱の校閲者に見えます。相手には送信されません。
+                </p>
+              </div>
               <label className="confirm-check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="approval-confirm" />
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || (when.at && !whenIso)} data-testid="approval-confirm" />
                 {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
-                {mock ? 'この宛先と内容で、模擬送信します（外部には送られません）' : 'この宛先と内容で、委員会のアドレスから送信します'}
+                {whenIso
+                  ? `この宛先と内容で、${sendAtLabel(whenIso)} に${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
+                  : mock
+                    ? 'この宛先と内容で、模擬送信します（外部には送られません）'
+                    : 'この宛先と内容で、委員会のアドレスから送信します'}
               </label>
               <div className="actions">
-                <button type="button" disabled={!confirmed || busy} onClick={() => void act('approve', {}, mock ? '承認して模擬送信しました（相手には届いていません）。送信箱に記録しました。' : '承認して送信しました。')} data-testid="approval-approve">
-                  {busy ? '送信中…' : mock ? '承認して模擬送信' : '承認して送信'}
+                <button
+                  type="button"
+                  disabled={!confirmed || busy || (when.at && !whenIso)}
+                  onClick={() => {
+                    if (whenIso) rememberSendTime(when.local);
+                    void act(
+                      'approve',
+                      { sendAt: whenIso, comment: handover },
+                      whenIso ? `承認しました。${sendAtLabel(whenIso)} に${verb}します。` : mock ? '承認して模擬送信しました（相手には届いていません）。送信箱に記録しました。' : '承認して送信しました。',
+                    );
+                  }}
+                  data-testid="approval-approve"
+                >
+                  {busy ? (when.at ? '予約中…' : '送信中…') : whenIso ? `承認して ${sendAtLabel(whenIso)} に${verb}` : when.at ? `承認して${verb}を予約` : `承認して${verb}`}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('edit')} data-testid="approval-edit-open">
                   編集
@@ -553,7 +684,80 @@ export function MailApprovalDetailView({
         </section>
       )}
 
-      {(waitingMine || returnedMine) && (
+      {detail.canReschedule && scheduledLabel && (
+        <section className="approval-actions" aria-label="この予約の操作" data-testid="approval-schedule-actions">
+          {mode === 'reschedule' ? (
+            <form
+              className="compose-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const iso = newTimeProblem ? null : sendAtFromLocal(newTime);
+                if (!iso) return;
+                rememberSendTime(newTime);
+                void act('schedule', { sendAt: iso }, `送信する日時を ${sendAtLabel(iso)} に変更しました。`);
+              }}
+            >
+              <label htmlFor="approval-new-time">新しい送信日時</label>
+              <SendTimeInput id="approval-new-time" value={newTime} onChange={setNewTime} error={newTimeProblem} disabled={busy} testId="approval-new-time" />
+              <div className="actions">
+                <button type="submit" disabled={busy || !newTime || !!newTimeProblem} data-testid="approval-new-time-save">
+                  {busy ? '変更中…' : '日時を変更'}
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
+                  キャンセル
+                </button>
+              </div>
+            </form>
+          ) : mode === 'sendnow' ? (
+            <div className="actions">
+              <span className="approval-ask">
+                {scheduledLabel} を待たずに、今すぐ{mock ? '模擬送信' : '委員会のアドレスから送信'}しますか？
+              </span>
+              <button type="button" disabled={busy} onClick={() => void act('schedule', { sendAt: null }, `${verb}しました。`)} data-testid="approval-send-now-yes">
+                {busy ? '送信中…' : `今すぐ${verb}`}
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
+                戻る
+              </button>
+            </div>
+          ) : mode === 'unschedule' ? (
+            <div className="actions">
+              <span className="approval-ask">
+                {detail.mine ? `予約を取り消しますか？送信されなくなります。内容と添付ファイルは残り、修正して出し直せます${direct ? '' : '（もう一度承認が必要です）'}。` : '予約を取り消して、承認待ちに戻しますか？'}
+              </span>
+              <button type="button" className="danger" disabled={busy} onClick={() => void act('unschedule', {}, detail.mine ? '予約を取り消しました。' : '予約を取り消して、承認待ちに戻しました。')} data-testid="approval-unschedule-yes">
+                {busy ? '取り消しています…' : '予約を取り消す'}
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
+                戻る
+              </button>
+            </div>
+          ) : (
+            <div className="actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setNewTime(sendAtToLocal(detail.sendAt!));
+                  setMode('reschedule');
+                }}
+                data-testid="approval-reschedule"
+              >
+                日時を変更…
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('sendnow')} data-testid="approval-send-now">
+                今すぐ{verb}…
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('unschedule')} data-testid="approval-unschedule">
+                予約を取り消す…
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {(waitingMine || redoMine) && (
         <section className="approval-actions" aria-label="この依頼の操作">
           {mode === 'withdraw' ? (
             <div className="actions">
@@ -567,9 +771,9 @@ export function MailApprovalDetailView({
             </div>
           ) : (
             <div className="actions">
-              {returnedMine && (
+              {redoMine && (
                 <button type="button" onClick={() => onResubmit(detail)} data-testid="approval-resubmit">
-                  修正して再提出
+                  {direct ? `修正して${verb}` : '修正して再提出'}
                 </button>
               )}
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('withdraw')} data-testid="approval-withdraw">
@@ -587,10 +791,11 @@ export function MailApprovalDetailView({
           {detail.history.map((h, i) => (
             <li key={i}>
               <span>
-                {ACTION_LABELS[h.action]}
+                {h.action === 'rescheduled' && !h.detail ? '日時を待たずに送信' : ACTION_LABELS[h.action]}
                 {h.action === 'edited' && h.detail ? `（${h.detail}）` : ''}
+                {(h.action === 'scheduled' || h.action === 'rescheduled') && h.detail ? `（${sendAtLabel(h.detail)}）` : ''}
               </span>
-              {h.action === 'returned' && h.detail && <span className="approval-comment">{h.detail}</span>}
+              {(h.action === 'returned' || h.action === 'approved' || h.action === 'send_failed') && h.detail && <span className="approval-comment">{h.detail}</span>}
               <span className="history-meta">
                 {h.actorName}・{fmtDate(h.at)}
               </span>

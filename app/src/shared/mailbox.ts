@@ -146,6 +146,18 @@ export interface MailSendRequest {
   replyTo?: string | null;
   /** Reply deadline (YYYY-MM-DD): the message then waits for the partner's reply (2026-11-03). Null or absent: none. */
   replyDue?: string | null;
+  /**
+   * When to send it (an ISO instant, 2026-12-31). Null or absent: at once. For mail that waits for an approval it is the
+   * author's wish: the reviewer chooses the time when approving.
+   */
+  sendAt?: string | null;
+}
+
+/** POST /api/mail/send with a `sendAt`: kept until then (予約送信, 2026-12-31). It is read under 承認待ち・予約. */
+export interface MailScheduledResponse {
+  status: 'scheduled';
+  requestId: string;
+  sendAt: string;
 }
 
 export interface MailSendResponse {
@@ -172,13 +184,18 @@ export const APPROVAL_NEEDED = 'approval_needed';
  * pending: waits for a reviewer. returned: sent back with a comment; the author changes it and asks again, or
  * withdraws it. sending: approved, being handed to the mail server. sent. unknown: approved, but the connection
  * ended while it was handed over (it may have been sent; never sent again). withdrawn: taken back by the author.
+ * Since 2026-12-31 — scheduled: approved (or needing no approval), sent by the server at its time. stopped: the author
+ * cancelled the scheduled send, or a scheduled mail that needs no approval could not be sent; the author changes it and
+ * sends or asks again, or withdraws it.
  */
-export const MAIL_APPROVAL_STATES = ['pending', 'returned', 'sending', 'sent', 'unknown', 'withdrawn'] as const;
+export const MAIL_APPROVAL_STATES = ['pending', 'returned', 'scheduled', 'stopped', 'sending', 'sent', 'unknown', 'withdrawn'] as const;
 export type MailApprovalState = (typeof MAIL_APPROVAL_STATES)[number];
 
 export const MAIL_APPROVAL_STATE_LABELS: Record<MailApprovalState, string> = {
   pending: '承認待ち',
   returned: '差し戻し',
+  scheduled: '予約済み',
+  stopped: '未送信',
   sending: '送信中',
   sent: '送信済み',
   unknown: '送信できたか不明',
@@ -187,8 +204,6 @@ export const MAIL_APPROVAL_STATE_LABELS: Record<MailApprovalState, string> = {
 
 export const MAIL_APPROVAL_NOTE_MAX = 500;
 export const MAIL_APPROVAL_COMMENT_MAX = 1000;
-/** Requests of one author that may wait (pending or returned) at the same time. */
-export const MAIL_APPROVAL_OPEN_MAX = 10;
 
 /** GET /api/mail/status: what waits for this person. */
 export interface MailApprovalCounts {
@@ -196,6 +211,8 @@ export interface MailApprovalCounts {
   toReview: number;
   /** This person's own requests that were sent back. */
   returned: number;
+  /** This person's own scheduled mail that could not be sent at its time (2026-12-31); absent: none. */
+  failed?: number;
 }
 
 /** What a request would send; the same fields as MailSendRequest without the token. */
@@ -209,6 +226,8 @@ export interface MailApprovalMessage {
   replyDue: string | null;
   replyToReceiptId: string | null;
   markThreadDone: boolean;
+  /** When the author wants it sent (an ISO instant, 2026-12-31); null or absent (older requests): once it is approved. */
+  sendAt?: string | null;
 }
 
 /** The fields a reviewer may change before approving (attachments stay the author's). */
@@ -243,9 +262,29 @@ export interface MailApprovalSummary {
   /** Who approved or returned it, and when; null while nobody has. */
   decidedByName: string | null;
   decidedAt: string | null;
+  /** When it will be sent (scheduled), or the author's wish while nobody has approved it; null: none (2026-12-31). */
+  sendAt?: string | null;
+  /** Scheduled mail that needs no approval: only its author reads it (2026-12-31). */
+  direct?: boolean;
+  /** Its time came but the mail server did not take it: the server tries again on its own (2026-12-31). */
+  delayed?: boolean;
 }
 
-export type MailApprovalAction = 'submitted' | 'resubmitted' | 'edited' | 'returned' | 'approved' | 'sent' | 'send_failed' | 'send_unknown' | 'withdrawn';
+/** scheduled, rescheduled: detail is the time (ISO). approved: detail is the reviewer's words to the author. sent_on_time: sent by the server at the scheduled time. */
+export type MailApprovalAction =
+  | 'submitted'
+  | 'resubmitted'
+  | 'edited'
+  | 'returned'
+  | 'approved'
+  | 'scheduled'
+  | 'rescheduled'
+  | 'unscheduled'
+  | 'sent'
+  | 'sent_on_time'
+  | 'send_failed'
+  | 'send_unknown'
+  | 'withdrawn';
 
 export interface MailApprovalDetail extends MailApprovalSummary {
   message: MailApprovalMessage;
@@ -257,6 +296,12 @@ export interface MailApprovalDetail extends MailApprovalSummary {
   note: string;
   /** The reviewer's words with the return; null unless it was returned. */
   returnComment: string | null;
+  /** 申し送り (2026-12-31): the reviewer's words to the author with the approval; null while it is not approved, or none. */
+  approvalComment?: string | null;
+  /** Why a scheduled send has not gone out: it could not be sent, or is tried again soon (2026-12-31). Null: nothing wrong. */
+  sendError?: string | null;
+  /** The signed-in person may change the time of this scheduled mail, send it now or cancel it (2026-12-31). */
+  canReschedule?: boolean;
   attachments: { idx: number; filename: string; contentType: string; size: number }[];
   /** The thread a reply continues, when it can still be read. */
   replyThread: { threadId: string; subject: string } | null;
@@ -275,8 +320,25 @@ export interface MailApprovalsResponse {
   review: MailApprovalSummary[];
   /** The signed-in person's own requests that are not finished, newest first. */
   mine: MailApprovalSummary[];
+  /** Scheduled mail the person wrote or may review, the next to go first (2026-12-31). */
+  scheduled?: MailApprovalSummary[];
   /** Finished ones (sent, withdrawn, unknown) the person wrote or decided, newest first, the latest only. */
   done: MailApprovalSummary[];
+}
+
+/** POST /api/mail/approvals/:id/approve. */
+export interface MailApprovalApproveRequest {
+  expectedVersion: number;
+  /** When to send it (an ISO instant), or null: at once. A request with the author's wish needs one of them. */
+  sendAt?: string | null;
+  /** 申し送り: words to the author; the mailbox's reviewers read them too. */
+  comment?: string;
+}
+
+/** POST /api/mail/approvals/:id/schedule: another time for a scheduled mail, or null: now. */
+export interface MailApprovalScheduleRequest {
+  expectedVersion: number;
+  sendAt: string | null;
 }
 
 /** The "message" part of POST /api/mail/approvals and PUT /api/mail/approvals/:id (multipart; files are "attachments"). */

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import type { MailAccessResponse, MailApprovalDetail, MailApprovalEditRequest, MailApprovalMark, MailApprovalMarksRequest, MailApprovalMessage, MailApprovalSubmitRequest, MailSendOptions } from '../../src/shared/mailbox.js';
+import type { MailAccessResponse, MailApprovalApproveRequest, MailApprovalDetail, MailApprovalEditRequest, MailApprovalMark, MailApprovalMarksRequest, MailApprovalMessage, MailApprovalSubmitRequest, MailSendOptions } from '../../src/shared/mailbox.js';
 import { expect, test } from './fixtures.js';
 
 // Approval before sending (2026-11-11) on the production UI with synthetic responses: asking from the compose
@@ -16,7 +16,7 @@ function readForm(body: Buffer): { message: MailApprovalSubmitRequest; files: st
   return { message: JSON.parse(json) as MailApprovalSubmitRequest, files: [...text.matchAll(/name="attachments"; filename="([^"]*)"/g)].map((m) => m[1]!) };
 }
 
-const messageOf = (m: MailApprovalSubmitRequest): MailApprovalMessage => ({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, replyTo: m.replyTo ?? null, replyDue: m.replyDue ?? null, replyToReceiptId: m.replyToReceiptId, markThreadDone: m.markThreadDone });
+const messageOf = (m: MailApprovalSubmitRequest): MailApprovalMessage => ({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, replyTo: m.replyTo ?? null, replyDue: m.replyDue ?? null, replyToReceiptId: m.replyToReceiptId, markThreadDone: m.markThreadDone, sendAt: m.sendAt ?? null });
 
 function request(id: string, changes: Partial<MailApprovalDetail> = {}): MailApprovalDetail {
   const message: MailApprovalMessage = { to: ['取引先 ご担当者様 <sender@partner.example>'], cc: [], bcc: [], subject: '協賛のお願い', body: '取引先 ご担当者様\n\nお世話になっております。\n\n合成 医学薬学祭実行委員会\n合成 花子', replyTo: null, replyDue: null, replyToReceiptId: null, markThreadDone: false };
@@ -33,11 +33,12 @@ function request(id: string, changes: Partial<MailApprovalDetail> = {}): MailApp
 async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boolean; requests?: MailApprovalDetail[] } = {}) {
   const requests = o.requests ?? [];
   const forms: { method: string; path: string; message: MailApprovalSubmitRequest; files: string[] }[] = [];
+  const approvals: MailApprovalApproveRequest[] = [];
   const options: MailSendOptions = {
     enabled: true, from: [{ mailboxId: box.id, name: box.name, address: box.address }], approvalMailboxIds: o.approvalFrom === false ? [] : [box.id],
     fromName: '合成 医学薬学祭実行委員会', bcc: 'archive@committee.example', maxAttachmentBytes: 15 * 1024 * 1024, maxRecipients: 30, senderName: ME,
   };
-  const open = (r: MailApprovalDetail) => r.state === 'pending' || r.state === 'returned' || r.state === 'sending';
+  const open = (r: MailApprovalDetail) => ['pending', 'returned', 'stopped', 'sending'].includes(r.state);
   const step = (r: MailApprovalDetail, action: MailApprovalDetail['history'][number]['action'], actorName: string, detail: string | null = null) => {
     r.version += 1;
     r.history = [...r.history, { at: '2026-11-11T02:00:00Z', actorName, action, detail }];
@@ -61,17 +62,27 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
     if (path === '/api/line/accounts' || path === '/api/inbox/labels') return respond([]);
     if (path === '/api/inbox') return respond({ items: [], total: 0, page: 1, pageSize: 20, counts: { email: 0, line: 0 }, lineEnabled: false });
     if (path === '/api/mail/approvals' && method === 'GET') {
-      return respond({ reviewer: !!o.reviewer, review: requests.filter((r) => r.canReview && r.state === 'pending'), mine: requests.filter((r) => r.mine && open(r)), done: requests.filter((r) => !open(r)) });
+      return respond({ reviewer: !!o.reviewer, review: requests.filter((r) => r.canReview && r.state === 'pending'), mine: requests.filter((r) => r.mine && open(r)), scheduled: requests.filter((r) => r.state === 'scheduled').sort((a, b) => a.sendAt!.localeCompare(b.sendAt!)), done: requests.filter((r) => !open(r) && r.state !== 'scheduled') });
+    }
+    if (path === '/api/mail/send') {
+      // Mail that needs no approval: kept until its time, or sent.
+      const form = readForm(route.request().postDataBuffer()!);
+      forms.push({ method, path, ...form });
+      const message = messageOf(form.message);
+      if (!message.sendAt) return respond({ status: 'sent', messageId: '<x@committee.example>', threadId: null, receiptId: null, threadUpdated: false, due: null });
+      const made = request(`ar_${String(requests.length + 1).padStart(16, '0')}`, { state: 'scheduled', direct: true, sendAt: message.sendAt, canReschedule: true, mine: true, canReview: false, authorName: ME, message, subject: message.subject, to: message.to, history: [{ at: '2026-11-11T02:00:00Z', actorName: ME, action: 'scheduled', detail: message.sendAt }] });
+      requests.push(made);
+      return respond({ status: 'scheduled', requestId: made.id, sendAt: message.sendAt });
     }
     if (path === '/api/mail/approvals' && method === 'POST') {
       const form = readForm(route.request().postDataBuffer()!);
       forms.push({ method, path, ...form });
       const message = messageOf(form.message);
-      const made = request(`ar_${String(requests.length + 1).padStart(16, '0')}`, { mine: true, canReview: false, authorName: ME, message, subject: message.subject, to: message.to, note: form.message.note, attachments: form.files.map((filename, idx) => ({ idx, filename, contentType: 'application/octet-stream', size: 2048 })), history: [{ at: '2026-11-11T02:00:00Z', actorName: ME, action: 'submitted', detail: null }] });
+      const made = request(`ar_${String(requests.length + 1).padStart(16, '0')}`, { mine: true, canReview: false, authorName: ME, message, sendAt: message.sendAt ?? null, subject: message.subject, to: message.to, note: form.message.note, attachments: form.files.map((filename, idx) => ({ idx, filename, contentType: 'application/octet-stream', size: 2048 })), history: [{ at: '2026-11-11T02:00:00Z', actorName: ME, action: 'submitted', detail: null }] });
       requests.push(made);
       return respond(made, 201);
     }
-    const one = /^\/api\/mail\/approvals\/(ar_[0-9a-f]{16})(?:\/(approve|return|withdraw))?$/.exec(path);
+    const one = /^\/api\/mail\/approvals\/(ar_[0-9a-f]{16})(?:\/(approve|return|withdraw|schedule|unschedule))?$/.exec(path);
     const r = one ? requests.find((x) => x.id === one[1]) : undefined;
     if (one && !r) return respond({ error: 'not_found', message: '見つかりません。' }, 404);
     if (one && r) {
@@ -81,6 +92,11 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
       if (method === 'PUT') {
         const form = readForm(route.request().postDataBuffer()!);
         forms.push({ method, path, ...form });
+        if (r.direct && form.message.sendAt) {
+          Object.assign(r, { state: 'scheduled', sendAt: form.message.sendAt, canReschedule: true, message: messageOf(form.message), subject: form.message.subject, to: form.message.to });
+          step(r, 'scheduled', ME, form.message.sendAt);
+          return respond(r);
+        }
         const kept = r.attachments.filter((a) => form.message.keepAttachments?.includes(a.idx));
         Object.assign(r, { state: 'pending', message: messageOf(form.message), subject: form.message.subject, to: form.message.to, note: form.message.note, returnComment: null, submitted: null, changedFields: [], attachments: [...kept, ...form.files.map((filename) => ({ filename, contentType: 'application/octet-stream', size: 2048 }))].map((a, idx) => ({ ...a, idx })) });
         step(r, 'resubmitted', ME);
@@ -96,8 +112,27 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
         return respond(r);
       }
       if (one[2] === 'approve') {
+        const { sendAt, comment } = route.request().postDataJSON() as MailApprovalApproveRequest;
+        approvals.push(route.request().postDataJSON() as MailApprovalApproveRequest);
+        if (sendAt) {
+          Object.assign(r, { state: 'scheduled', sendAt, canReview: false, canReschedule: true, approvalComment: comment?.trim() || null, decidedByName: CHAIR, decidedAt: '2026-11-11T02:00:00Z' });
+          step(r, 'approved', CHAIR, comment?.trim() || null);
+          step(r, 'scheduled', CHAIR, sendAt);
+          return respond(r);
+        }
         Object.assign(r, { state: 'sent', canReview: false, decidedByName: CHAIR, decidedAt: '2026-11-11T02:00:00Z', sentThreadId: 'th_0000000000000009', attachments: [] });
         step(r, 'approved', CHAIR);
+        return respond(r);
+      }
+      if (one[2] === 'schedule') {
+        const { sendAt } = route.request().postDataJSON() as { sendAt: string | null };
+        Object.assign(r, sendAt ? { sendAt } : { state: 'sent', sendAt: null, canReschedule: false, attachments: [] });
+        step(r, 'rescheduled', o.reviewer ? CHAIR : ME, sendAt);
+        return respond(r);
+      }
+      if (one[2] === 'unschedule') {
+        Object.assign(r, { state: r.mine ? 'stopped' : 'pending', sendAt: r.message.sendAt ?? null, canReschedule: false, canReview: !r.mine, approvalComment: null, decidedByName: null, decidedAt: null });
+        step(r, 'unscheduled', o.reviewer ? CHAIR : ME);
         return respond(r);
       }
       if (one[2] === 'return') {
@@ -113,7 +148,7 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
     }
     return respond({ error: 'not_found' }, 404);
   });
-  return { requests, forms };
+  return { requests, forms, approvals };
 }
 
 test('a member whose mail needs an approval asks for it from the compose form and sees it wait', async ({ page }) => {
@@ -170,7 +205,7 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   const { requests } = await mailbox(page, { reviewer: true, approvalFrom: false, requests: [request('ar_00000000000000a1', { note: '初めて書きました。' }), request('ar_00000000000000a2', { subject: '見積もりの件', message: { ...request('x').message, subject: '見積もりの件' } })] });
   await page.goto('/#/all');
   const entry = page.getByTestId('approvals-open');
-  await expect(entry).toContainText('承認待ち');
+  await expect(entry).toContainText('承認待ち・予約');
   await expect(entry.getByLabel('承認待ち 2 件')).toHaveText('2');
   await entry.click();
   const list = page.getByTestId('approval-list');
@@ -238,6 +273,151 @@ test('the author changes a returned mail in the compose form, keeps its file, an
   expect(forms).toHaveLength(1);
   expect(forms[0]).toMatchObject({ method: 'PUT', path: '/api/mail/approvals/ar_00000000000000b1', message: { expectedVersion: 2, keepAttachments: [0], mailboxId: 'contact' } });
   expect(forms[0]!.message.body.startsWith('取引先 様')).toBe(true);
+});
+
+// Sending at a chosen time (2026-12-31). The times are typed in Japan time, whatever the browser's own zone is.
+test.describe('a time to send at', () => {
+  test.use({ timezoneId: 'America/New_York' });
+  const NEW_YEAR = '2029-12-31T15:00:00.000Z';
+  const NEW_YEAR_LABEL = /2030年1月1日（火）\s*0:00/;
+
+  test('the author asks with a time, and it shows on the request', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { forms } = await mailbox(page);
+    await page.goto('/#/all');
+    await page.getByTestId('compose-new-list').click();
+    const compose = page.getByRole('region', { name: '新しいメール' });
+    await compose.getByLabel('宛先', { exact: true }).fill('sender@partner.example');
+    await compose.getByLabel('件名').fill('合成の年始の挨拶');
+    await compose.getByLabel('本文').fill('取引先 ご担当者様\n\n合成の本文です。');
+    const time = compose.getByLabel('送信の希望日時（任意）');
+    // A time that has passed stays in the field, and is said to have passed.
+    await time.fill('2020-01-01T00:00');
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByText('送信する日時は、今より後にしてください。決めないときは、日時を消してください。')).toBeVisible();
+    await expect(time).toHaveValue('2020-01-01T00:00');
+    await compose.getByRole('button', { name: '日時を消す' }).click();
+    await expect(time).toHaveValue('');
+    // A date without a time reads as empty in the browser: it is said, never taken for "at once".
+    await time.focus();
+    await page.keyboard.type('01012030');
+    await expect(time).toHaveValue('');
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByText('送信する日時は、日付と時刻の両方を入力してください。')).toBeVisible();
+    await expect(compose.getByTestId('compose-confirm')).toHaveCount(0);
+    await compose.getByRole('button', { name: '日時を消す' }).click();
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByTestId('compose-confirm')).toBeVisible();
+    await expect(compose.getByTestId('preview-send-at')).toHaveCount(0);
+    await compose.getByRole('button', { name: '編集に戻る' }).click();
+    await time.fill('2030-01-01T00:00');
+    await page.screenshot({ path: '.tmp/mail-schedule-compose-mobile.png', fullPage: true });
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByTestId('preview-send-at')).toHaveText(NEW_YEAR_LABEL);
+    await page.screenshot({ path: '.tmp/mail-schedule-ask-mobile.png', fullPage: true });
+    await compose.getByLabel(/承認を依頼します（校閲者が承認すると、2030年1月1日（火）\s*0:00 に送信されます）/).check();
+    await compose.getByRole('button', { name: '承認を依頼する' }).click();
+    await expect(page.getByTestId('dock-notice')).toContainText(NEW_YEAR_LABEL);
+    await page.getByTestId('dock-notice').getByRole('button', { name: '依頼を開く' }).click();
+    await expect(page.getByTestId('approval-wish')).toHaveText(NEW_YEAR_LABEL);
+    expect(forms[0]!.message.sendAt).toBe(NEW_YEAR);
+  });
+
+  test('a reviewer approves for the author’s time with words to the author, offers the last time again, and changes and cancels a scheduled mail', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    const wish = { ...request('x').message, sendAt: NEW_YEAR };
+    const { requests, approvals } = await mailbox(page, { reviewer: true, approvalFrom: false, requests: [request('ar_00000000000000c1', { message: wish, sendAt: NEW_YEAR }), request('ar_00000000000000c2', { subject: '二通目' }), request('ar_00000000000000c3', { subject: '三通目', message: { ...wish, sendAt: '2020-01-01T00:00:00.000Z' }, sendAt: '2020-01-01T00:00:00.000Z' })] });
+    await page.goto('/#/all?approval=ar_00000000000000c1');
+    const list = page.getByTestId('approval-list');
+    const detail = page.getByTestId('approval-detail');
+    await expect(list.getByTestId('approval-row').first()).toContainText('希望日時：2030年1月1日');
+    // The author's time is chosen from the start.
+    await expect(detail.getByTestId('approval-when-at')).toBeChecked();
+    await expect(detail.getByTestId('approval-send-at')).toHaveValue('2030-01-01T00:00');
+    await detail.getByLabel('申し送り（任意）').fill('良い文面です。次は敬称をそろえてください。');
+    const approve = detail.getByTestId('approval-approve');
+    await expect(approve).toBeDisabled();
+    await detail.getByTestId('approval-confirm').check();
+    // Another choice of the time takes the tick away: what was ticked named the time.
+    await detail.getByTestId('approval-when-now').check();
+    await expect(detail.getByTestId('approval-confirm')).not.toBeChecked();
+    await expect(approve).toHaveText('承認して送信');
+    await detail.getByTestId('approval-when-at').check();
+    await expect(approve).toHaveText(/承認して 2030年1月1日（火）\s*0:00 に送信/);
+    await detail.getByTestId('approval-confirm').check();
+    await page.screenshot({ path: '.tmp/mail-schedule-approve-desktop.png', fullPage: true });
+    await approve.click();
+    await expect(detail.getByTestId('approval-message')).toHaveText(/承認しました。2030年1月1日（火）\s*0:00 に送信します。/);
+    await expect(detail.getByTestId('approval-scheduled')).toHaveText(NEW_YEAR_LABEL);
+    await expect(detail.getByTestId('approval-handover')).toContainText('良い文面です。');
+    await expect(list.getByTestId('approval-scheduled').getByTestId('approval-row')).toContainText('送信予定');
+    expect(approvals).toEqual([{ expectedVersion: 1, sendAt: NEW_YEAR, comment: '良い文面です。次は敬称をそろえてください。' }]);
+    await page.screenshot({ path: '.tmp/mail-schedule-scheduled-desktop.png', fullPage: true });
+
+    // No wish: at once from the start; the time used last is one press away.
+    await list.getByTestId('approval-row').filter({ hasText: '二通目' }).click();
+    await expect(detail.getByTestId('approval-when-now')).toBeChecked();
+    await expect(detail.getByLabel('申し送り（任意）')).toHaveValue('');
+    await detail.getByTestId('approval-when-at').check();
+    await detail.getByTestId('approval-send-at-again').click();
+    await expect(detail.getByTestId('approval-send-at')).toHaveValue('2030-01-01T00:00');
+
+    // A wish that has passed cannot be approved as it is.
+    await list.getByTestId('approval-row').filter({ hasText: '三通目' }).click();
+    await expect(detail.getByText('を過ぎています。「承認したらすぐ」か、今より後の日時を選んでください。')).toBeVisible();
+    await expect(detail.getByTestId('approval-confirm')).toBeDisabled();
+    await page.screenshot({ path: '.tmp/mail-schedule-passed-desktop.png', fullPage: true });
+
+    // The scheduled one: another time, then cancelled (it waits again).
+    await list.getByTestId('approval-scheduled').getByTestId('approval-row').click();
+    await detail.getByRole('button', { name: '日時を変更…' }).click();
+    await detail.getByLabel('新しい送信日時').fill('2030-01-01T08:00');
+    await detail.getByRole('button', { name: '日時を変更', exact: true }).click();
+    await expect(detail.getByTestId('approval-scheduled')).toHaveText(/2030年1月1日（火）\s*8:00 に送信します/);
+    expect(requests[0]!.sendAt).toBe('2029-12-31T23:00:00.000Z');
+    await detail.getByRole('button', { name: '予約を取り消す…' }).click();
+    await expect(detail.getByText('予約を取り消して、承認待ちに戻しますか？')).toBeVisible();
+    await detail.getByRole('button', { name: '予約を取り消す', exact: true }).click();
+    await expect(detail.getByTestId('approval-message')).toHaveText('予約を取り消して、承認待ちに戻しました。');
+    expect(requests[0]!.state).toBe('pending');
+  });
+
+  test('mail that needs no approval is scheduled from the compose form, cancelled, and scheduled again', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    const { forms, requests } = await mailbox(page, { approvalFrom: false });
+    await page.goto('/#/all');
+    await page.getByRole('button', { name: 'メールを送信' }).click();
+    const compose = page.getByRole('region', { name: '新しいメール' });
+    await compose.getByLabel('宛先', { exact: true }).fill('sender@partner.example');
+    await compose.getByLabel('件名').fill('合成の年始の挨拶');
+    await compose.getByLabel('本文').fill('取引先 ご担当者様\n\n合成の本文です。');
+    await compose.getByLabel('送信する日時（任意）').fill('2030-01-01T00:00');
+    await compose.getByTestId('compose-check').click();
+    await compose.getByLabel(/この宛先と内容で、2030年1月1日（火）\s*0:00 に委員会のアドレスから送信します/).check();
+    await page.screenshot({ path: '.tmp/mail-schedule-direct-desktop.png', fullPage: true });
+    await compose.getByRole('button', { name: /0:00 に送信を予約/ }).click();
+    await expect(page.getByTestId('dock-notice')).toContainText('送信を予約しました。');
+    await page.getByTestId('dock-notice').getByRole('button', { name: '予約を開く' }).click();
+    expect(forms[0]).toMatchObject({ path: '/api/mail/send', message: { sendAt: NEW_YEAR } });
+
+    const detail = page.getByTestId('approval-detail');
+    await expect(detail.getByTestId('approval-scheduled')).toHaveText(NEW_YEAR_LABEL);
+    await detail.getByRole('button', { name: '予約を取り消す…' }).click();
+    await detail.getByRole('button', { name: '予約を取り消す', exact: true }).click();
+    await expect(detail.getByText('このままでは送信されません。修正して送信するか、取り下げてください。')).toBeVisible();
+    await page.screenshot({ path: '.tmp/mail-schedule-stopped-desktop.png', fullPage: true });
+    await detail.getByRole('button', { name: '修正して送信' }).click();
+    const again = page.getByRole('region', { name: '未送信のメールを修正' });
+    await expect(again.getByLabel('送信する日時（任意）')).toHaveValue('2030-01-01T00:00');
+    await page.screenshot({ path: '.tmp/mail-schedule-again-desktop.png', fullPage: true });
+    await again.getByLabel('送信する日時（任意）').fill('2030-01-01T09:00');
+    await again.getByTestId('compose-check').click();
+    await again.getByLabel(/委員会のアドレスから送信します/).check();
+    await again.getByRole('button', { name: /9:00 に送信を予約/ }).click();
+    await expect(detail.getByTestId('approval-scheduled')).toHaveText(/9:00 に送信します/);
+    expect(forms[1]).toMatchObject({ method: 'PUT', message: { sendAt: '2030-01-01T00:00:00.000Z' } });
+    expect(requests).toHaveLength(1);
+  });
 });
 
 test('the grants screen has the review tick for people and departments and the 承認必須 tick for people who can send', async ({ page }) => {

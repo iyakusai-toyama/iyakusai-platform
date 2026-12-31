@@ -155,6 +155,8 @@ export const mailDraftContentSchema = z
     replyDue: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]),
     dueSentence: z.boolean(),
     note: text(MAIL_DRAFT_NOTE_MAX),
+    // As the field holds it; whether it is a real time still ahead is checked when the mail is sent.
+    sendAt: text(40).optional(),
     clientToken: z.string().regex(MAIL_DRAFT_TOKEN_PATTERN),
     attachments: z.array(z.object({ filename: z.string().min(1).max(255), size: z.number().int().min(0).max(1024 * 1024 * 1024) }).strict()).max(MAIL_DRAFT_ATTACHMENT_NAMES_MAX),
     // A reply: only which message it answers (checked again when it is sent; the draft is read by its author alone).

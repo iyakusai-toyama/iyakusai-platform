@@ -10,6 +10,8 @@ import type { MailboxStore } from './store.js';
 //   - send_request_attachments: the files, in the database (the backup copies mail.sqlite3 whole; the files in
 //     attachments/ are copied only when a stored message names them). Deleted once the request is finished.
 //   - send_request_history: every step, with who took it.
+//   - send_schedules (2026-12-31): when a request is sent (scheduled mail), whether it needs no approval (direct: a
+//     person with the send grant scheduled their own mail), and why its last send at that time did not go out.
 // Every change of a request is one transaction that checks the version the screen read, so two reviewers (or a
 // reviewer and the author) never overwrite each other.
 // The tables are only added (CREATE TABLE IF NOT EXISTS): an older version of the app opens the same file.
@@ -41,6 +43,8 @@ CREATE INDEX IF NOT EXISTS send_requests_author ON send_requests(author_id, upda
 CREATE TABLE IF NOT EXISTS send_request_attachments(request_id TEXT NOT NULL, idx INTEGER NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY(request_id, idx));
 CREATE TABLE IF NOT EXISTS send_request_history(id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, at TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS send_request_history_request ON send_request_history(request_id, id);
+CREATE TABLE IF NOT EXISTS send_schedules(request_id TEXT PRIMARY KEY, send_at TEXT, direct INTEGER NOT NULL DEFAULT 0, error TEXT);
+CREATE INDEX IF NOT EXISTS send_schedules_send_at ON send_schedules(send_at);
 `;
 
 export interface SendRequestRow {
@@ -60,6 +64,16 @@ export interface SendRequestRow {
   sent_thread_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** One request's schedule: null for a request that never had one and needs an approval. */
+export interface SendScheduleRow {
+  /** The instant it is sent at (ISO); null while it is not scheduled. */
+  send_at: string | null;
+  /** 1: needs no approval; only its author reads it. */
+  direct: 0 | 1;
+  /** Why the last send at its time did not go out. */
+  error: string | null;
 }
 
 export interface RequestAttachmentMeta {
@@ -188,20 +202,37 @@ function writeAttachments(store: MailboxStore, requestId: string, attachments: O
   attachments.forEach((a, idx) => insert.run(requestId, idx, a.filename, a.content_type, a.size, a.content));
 }
 
-/** A new request (pending). The audit row has no address, subject or text, as for a send. */
+export function scheduleOf(store: MailboxStore, requestId: string): SendScheduleRow | null {
+  return (store.db.prepare('SELECT send_at, direct, error FROM send_schedules WHERE request_id=?').get(requestId) as unknown as SendScheduleRow | undefined) ?? null;
+}
+
+/** Changes what is given of a request's schedule (inside the transaction of the step it belongs to). */
+function writeSchedule(store: MailboxStore, requestId: string, change: Partial<SendScheduleRow>): void {
+  const next = { ...(scheduleOf(store, requestId) ?? { send_at: null, direct: 0 as const, error: null }), ...change };
+  store.db
+    .prepare('INSERT INTO send_schedules(request_id,send_at,direct,error) VALUES(?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET send_at=excluded.send_at, direct=excluded.direct, error=excluded.error')
+    .run(requestId, next.send_at, next.direct, next.error);
+}
+
+/**
+ * A new request: waiting for an approval, or (`directAt`) scheduled mail that needs none. The audit row has no address,
+ * subject or text, as for a send.
+ */
 export function insertRequest(
   store: MailboxStore,
   request: Pick<SendRequestRow, 'id' | 'author_id' | 'mailbox_id' | 'message_json' | 'note' | 'submit_token' | 'send_token'>,
   attachments: Omit<RequestAttachment, 'idx'>[],
   now: string,
+  directAt: string | null = null,
 ): void {
   store.tx(() => {
     store.db
-      .prepare("INSERT INTO send_requests(id,version,state,author_id,mailbox_id,message_json,submitted_json,note,submit_token,send_token,created_at,updated_at) VALUES(?,1,'pending',?,?,?,?,?,?,?,?,?)")
-      .run(request.id, request.author_id, request.mailbox_id, request.message_json, request.message_json, request.note, request.submit_token, request.send_token, now, now);
+      .prepare('INSERT INTO send_requests(id,version,state,author_id,mailbox_id,message_json,submitted_json,note,submit_token,send_token,created_at,updated_at) VALUES(?,1,?,?,?,?,?,?,?,?,?,?)')
+      .run(request.id, directAt ? 'scheduled' : 'pending', request.author_id, request.mailbox_id, request.message_json, request.message_json, request.note, request.submit_token, request.send_token, now, now);
     writeAttachments(store, request.id, attachments);
-    addHistory(store, request.id, now, request.author_id, 'submitted', null);
-    audit(store, now, request.author_id, 'approval_submitted', `${request.id} / ${request.mailbox_id}`);
+    if (directAt) writeSchedule(store, request.id, { send_at: directAt, direct: 1 });
+    addHistory(store, request.id, now, request.author_id, directAt ? 'scheduled' : 'submitted', directAt);
+    audit(store, now, request.author_id, directAt ? 'approval_scheduled' : 'approval_submitted', `${request.id} / ${request.mailbox_id}`);
   });
 }
 
@@ -219,11 +250,21 @@ export interface RequestChange {
   attachments?: Omit<RequestAttachment, 'idx'>[];
   /** Deletes the files (a finished request keeps none). */
   dropAttachments?: boolean;
+  /** Changes the request's schedule. */
+  schedule?: Partial<SendScheduleRow>;
+}
+
+export interface RequestStep {
+  actorId: string;
+  action: MailApprovalAction;
+  detail?: string | null;
 }
 
 /**
  * One step of a request, in one transaction: only when it is still in one of `from` and at `expectedVersion`
  * (null: any version, for the steps the server takes after an approval). False when it was changed meanwhile.
+ * `history`: what the step is recorded as, in order; none for what the server does between two steps (a scheduled mail
+ * taken up at its time, or put back to be tried again).
  */
 export function changeRequest(
   store: MailboxStore,
@@ -231,20 +272,23 @@ export function changeRequest(
   expectedVersion: number | null,
   from: MailApprovalState[],
   change: RequestChange,
-  history: { actorId: string; action: MailApprovalAction; detail?: string | null },
+  history: RequestStep | RequestStep[],
   now: string,
 ): boolean {
   return store.tx(() => {
     const current = requestById(store, id);
     if (!current || !from.includes(current.state) || (expectedVersion !== null && current.version !== expectedVersion)) return false;
-    const { attachments, dropAttachments, ...columns } = change;
+    const { attachments, dropAttachments, schedule, ...columns } = change;
     const names = Object.keys(columns) as (keyof typeof columns)[];
     const sets = [...names.map((n) => `${n}=?`), 'version=version+1', 'updated_at=?'];
     store.db.prepare(`UPDATE send_requests SET ${sets.join(', ')} WHERE id=?`).run(...names.map((n) => columns[n] ?? null), now, id);
     if (attachments) writeAttachments(store, id, attachments);
     if (dropAttachments) store.db.prepare('DELETE FROM send_request_attachments WHERE request_id=?').run(id);
-    addHistory(store, id, now, history.actorId, history.action, history.detail ?? null);
-    audit(store, now, history.actorId, `approval_${history.action}`, `${id} / ${current.mailbox_id}`);
+    if (schedule) writeSchedule(store, id, schedule);
+    for (const step of Array.isArray(history) ? history : [history]) {
+      addHistory(store, id, now, step.actorId, step.action, step.detail ?? null);
+      audit(store, now, step.actorId, `approval_${step.action}`, `${id} / ${current.mailbox_id}`);
+    }
     return true;
   });
 }
@@ -268,11 +312,29 @@ export function pendingForReview(store: MailboxStore, mailboxIds: string[], revi
   return store.db.prepare(`SELECT * FROM send_requests WHERE state='pending' AND author_id<>? AND mailbox_id IN (${marks(mailboxIds)}) ORDER BY updated_at, id`).all(reviewerId, ...mailboxIds) as unknown as SendRequestRow[];
 }
 
-const OPEN: MailApprovalState[] = ['pending', 'returned', 'sending'];
+const OPEN: MailApprovalState[] = ['pending', 'returned', 'scheduled', 'stopped', 'sending'];
 
-/** The author's requests that are not finished, newest first. */
+/** The author's requests that are not finished, newest first; the scheduled ones are in their own list. */
 export function openRequestsOf(store: MailboxStore, authorId: string): SendRequestRow[] {
-  return store.db.prepare(`SELECT * FROM send_requests WHERE author_id=? AND state IN (${marks(OPEN)}) ORDER BY updated_at DESC, id`).all(authorId, ...OPEN) as unknown as SendRequestRow[];
+  return store.db.prepare(`SELECT * FROM send_requests WHERE author_id=? AND state<>'scheduled' AND state IN (${marks(OPEN)}) ORDER BY updated_at DESC, id`).all(authorId, ...OPEN) as unknown as SendRequestRow[];
+}
+
+/** Scheduled mail this person wrote, or that was approved in these mailboxes (the ones they review); the next to go first. */
+export function scheduledRequestsOf(store: MailboxStore, userId: string, reviewedMailboxIds: string[]): SendRequestRow[] {
+  const reviewed = reviewedMailboxIds.length > 0 ? ` OR (s.direct=0 AND r.mailbox_id IN (${marks(reviewedMailboxIds)}))` : '';
+  return store.db
+    .prepare(`SELECT r.* FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.state='scheduled' AND (r.author_id=?${reviewed}) ORDER BY s.send_at, r.created_at, r.id`)
+    .all(userId, ...reviewedMailboxIds) as unknown as SendRequestRow[];
+}
+
+/** Scheduled mail whose time has come, the earliest first (however late it is). */
+export function dueRequests(store: MailboxStore, now: string): SendRequestRow[] {
+  return store.db.prepare("SELECT r.* FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.state='scheduled' AND s.send_at<=? ORDER BY s.send_at, r.created_at, r.id").all(now) as unknown as SendRequestRow[];
+}
+
+/** Scheduled mail taken up at its time and still "sending" since before `before`: the app stopped on the way. */
+export function cutOffRequests(store: MailboxStore, before: string): SendRequestRow[] {
+  return store.db.prepare("SELECT r.* FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.state='sending' AND s.send_at IS NOT NULL AND r.updated_at<?").all(before) as unknown as SendRequestRow[];
 }
 
 /** Finished requests this person wrote or decided, newest first. */
@@ -286,6 +348,7 @@ export function returnedCountOf(store: MailboxStore, authorId: string): number {
   return Number((store.db.prepare("SELECT count(*) AS n FROM send_requests WHERE author_id=? AND state='returned'").get(authorId) as { n: number }).n);
 }
 
-export function waitingCountOf(store: MailboxStore, authorId: string): number {
-  return Number((store.db.prepare("SELECT count(*) AS n FROM send_requests WHERE author_id=? AND state IN ('pending','returned')").get(authorId) as { n: number }).n);
+/** The author's scheduled mail that could not be sent at its time (a send they cancelled themselves is not one). */
+export function failedCountOf(store: MailboxStore, authorId: string): number {
+  return Number((store.db.prepare("SELECT count(*) AS n FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.author_id=? AND r.state IN ('stopped','scheduled') AND s.error IS NOT NULL").get(authorId) as { n: number }).n);
 }

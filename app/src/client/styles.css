@@ -2246,8 +2246,8 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .approval-back { display: none; padding: 8px 0; min-height: 44px; color: var(--blue); }
 .approval-section { margin-top: 16px; }
 .approval-section .section-label { margin-bottom: 4px; }
-.chip.approval-pending, .chip.approval-sending { background: var(--info-bg); color: var(--navy); }
-.chip.approval-returned, .chip.approval-unknown { background: var(--amber-bg); color: var(--amber); }
+.chip.approval-pending, .chip.approval-scheduled, .chip.approval-sending { background: var(--info-bg); color: var(--navy); }
+.chip.approval-returned, .chip.approval-stopped, .chip.approval-unknown { background: var(--amber-bg); color: var(--amber); }
 .chip.approval-sent { background: var(--green-bg); color: var(--green); }
 .chip.approval-withdrawn { background: var(--neutral-bg); color: var(--muted); }
 .approval-detail { display: grid; gap: 12px; }
@@ -2270,6 +2270,22 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .approval-actions .confirm-check { cursor: pointer; min-height: 44px; }
 .approval-actions .confirm-check input { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; flex: none; cursor: pointer; }
 .approval-ask { flex-basis: 100%; font-size: 14px; }
+/* When it is sent, and the words to its author (2026-12-31). */
+.approval-row-time { color: var(--ink); font-weight: 600; }
+.approval-row-delayed { color: var(--amber); font-weight: 600; }
+.approval-when { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; font-size: 14px; }
+.approval-when legend { padding: 0; font-weight: 700; }
+.approval-when > label:not(.sr-only) { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.approval-when input[type='radio'] { width: 20px; height: 20px; min-height: 0; margin: 0; flex: none; cursor: pointer; }
+.approval-when .send-time { padding-left: 28px; }
+.approval-wish-back { justify-self: start; margin-left: 28px; }
+.approval-handover { display: grid; gap: 4px; font-size: 14px; }
+.approval-handover > label { font-weight: 700; }
+.approval-handover textarea { width: 100%; font-size: 16px; }
+.approval-handover .field-hint { margin: 0; }
+.send-time-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.send-time input[type='datetime-local'] { width: auto; max-width: 100%; min-height: 44px; font-size: 16px; }
+.send-time .field-hint, .send-time .field-error { margin: 4px 0 0; }
 .approval-edit { border: 2px solid var(--blue); border-radius: 8px; padding: 12px 14px; }
 .home-approvals { justify-content: space-between; }
 .list-compose .count-badge { margin-left: 6px; }

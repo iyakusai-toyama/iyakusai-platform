@@ -12,10 +12,12 @@ import {
   type MailApprovalDetail,
   type MailApprovalSubmitRequest,
   type MailSendOptions,
+  type MailScheduledResponse,
   type MailSendRequest,
   type MailSendResponse,
 } from '../../shared/mailbox';
 import { isDueDate, japaneseDay, jstDay, replyDueSentence } from '../../shared/mailDue';
+import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
 import { screenMail, type ScreenFinding } from '../../shared/mailScreen';
 import { appendRecipients, removeRecipients } from '../../shared/recipientLabels';
 import { apiForm, toFailure } from '../api';
@@ -26,6 +28,7 @@ import { MailReview } from './MailReview';
 import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
 import { RecipientInput } from './RecipientInput';
+import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
 // Write → check what will be sent (with a confirmation tick) → send once. The browser makes one token per
@@ -33,6 +36,8 @@ import { RecipientInput } from './RecipientInput';
 // A reply-to address other than From can be given. The first text of the form is made in mailDrafts.ts.
 // Approval before sending (2026-11-11): from a mailbox where this person's mail needs an approval, the same form
 // asks a reviewer instead of sending ("承認を依頼する"); a returned mail opens here again with its files (`resubmit`).
+// A time to send it at (2026-12-31): the mail is kept until then; for mail that needs an approval it is a wish, which the
+// reviewer sees and may change. A scheduled mail that was cancelled opens here again as a returned one does.
 // The Bot's mail draft is asked for here (2026-12-03; before, on the Bot tab): MailDraftAsk, above the form.
 
 function fmtSize(bytes: number): string {
@@ -49,6 +54,8 @@ interface Checked {
   body: string;
   /** The reply deadline (YYYY-MM-DD), or null: the sent message then waits for the reply (2026-11-03). */
   replyDue: string | null;
+  /** When to send it (an ISO instant), or null: at once (2026-12-31). */
+  sendAt: string | null;
 }
 
 const TITLES: Record<ComposeMode, string> = { new: '新しいメール', reply: '返信', replyAll: '全員に返信' };
@@ -60,17 +67,23 @@ export interface ComposeResubmit {
   note: string;
   returnComment: string | null;
   attachments: { idx: number; filename: string; size: number }[];
+  /** Scheduled mail that needs no approval: it is scheduled again or sent, not asked for (2026-12-31). */
+  direct: boolean;
 }
 
-/** The form of a returned request, to change and ask again. */
-export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDraft; resubmit: ComposeResubmit; mode: ComposeMode; replyDue: string; markDone: boolean } {
+/** What the form is called for a mail that is back with its author: returned, or its scheduled send was cancelled or failed. */
+export const resubmitTitle = (resubmit: Pick<ComposeResubmit, 'returnComment'>) => (resubmit.returnComment !== null ? '差し戻されたメールを修正' : '未送信のメールを修正');
+
+/** The form of a mail that is back with its author, to change and ask or send again. */
+export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDraft; resubmit: ComposeResubmit; mode: ComposeMode; replyDue: string; markDone: boolean; sendAt: string } {
   const m = detail.message;
   return {
     initial: { mailboxId: detail.mailbox.id, to: m.to.join(', '), cc: m.cc.join(', '), bcc: m.bcc.join(', '), subject: m.subject, body: m.body, replyToReceiptId: m.replyToReceiptId, replyTo: m.replyTo ?? '' },
-    resubmit: { id: detail.id, version: detail.version, note: detail.note, returnComment: detail.returnComment, attachments: detail.attachments },
+    resubmit: { id: detail.id, version: detail.version, note: detail.note, returnComment: detail.returnComment, attachments: detail.attachments, direct: detail.direct === true },
     mode: m.replyToReceiptId ? 'reply' : 'new',
     replyDue: m.replyDue ?? '',
     markDone: m.markThreadDone,
+    sendAt: m.sendAt ? sendAtToLocal(m.sendAt) : '',
   };
 }
 
@@ -80,6 +93,17 @@ export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認�
 /** The lines of the demo's sending (2026-12-16, MailSendOptions.mock): nothing goes out. */
 export const MOCK_SENT_NOTE = '模擬送信しました（相手には届いていません）。送信箱に記録しました。';
 export const MOCK_SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると模擬送信されます（相手には届きません）。';
+
+/** The line shown after a send was scheduled (2026-12-31). */
+export const scheduledNoteText = (sendAt: string, mock = false) => `送信を予約しました。${sendAtLabel(sendAt)} に${mock ? '模擬送信します（相手には届きません）' : '送信します'}。`;
+
+/** The line shown after a request was made or a returned mail went out again: what it is now. */
+export function submittedNoteText(detail: MailApprovalDetail, mock = false): string {
+  if (detail.state === 'scheduled' && detail.sendAt) return scheduledNoteText(detail.sendAt, mock);
+  if (detail.state === 'sent') return mock ? MOCK_SENT_NOTE : '送信しました。';
+  if (detail.sendAt) return `承認を依頼しました。校閲者が承認すると、${sendAtLabel(detail.sendAt)} に${mock ? '模擬送信されます（相手には届きません）' : '送信されます'}。`;
+  return mock ? MOCK_SUBMITTED_NOTE : SUBMITTED_NOTE;
+}
 
 /** The line shown after a send: that it went, and whether its reply deadline was kept (the thread and the app use it). */
 export function sentNoteText(result: MailSendResponse): string {
@@ -99,6 +123,8 @@ export interface ComposeSnapshot {
   files: { filename: string; size: number }[];
   /** A reply: whether its thread is set to 「完了」 when it is sent (kept with a reply's draft, 2026-12-07). */
   markDone: boolean;
+  /** The time to send it at, as typed (Japan time); empty: at once (2026-12-31). */
+  sendAt: string;
 }
 
 export function MailCompose({
@@ -106,6 +132,7 @@ export function MailCompose({
   initial,
   mode,
   onSent,
+  onScheduled,
   onSubmitted,
   onCancel,
   resubmit,
@@ -116,6 +143,7 @@ export function MailCompose({
   clientToken,
   initialDueSentence,
   initialNote,
+  initialSendAt = '',
   onSnapshot,
   inWindow = false,
   cancelLabel = 'キャンセル',
@@ -124,6 +152,8 @@ export function MailCompose({
   initial: ComposeDraft;
   mode: ComposeMode;
   onSent: (result: MailSendResponse) => void;
+  /** The mail is kept and sent at its time (2026-12-31). */
+  onScheduled?: (result: MailScheduledResponse) => void;
   /** An approval was asked for (the From mailbox needs one for this person). */
   onSubmitted?: (detail: MailApprovalDetail) => void;
   onCancel: () => void;
@@ -139,6 +169,7 @@ export function MailCompose({
   clientToken?: string;
   initialDueSentence?: boolean;
   initialNote?: string;
+  initialSendAt?: string;
   /** Called with what the form holds whenever it changes (the compose window saves it as a draft). */
   onSnapshot?: (snapshot: ComposeSnapshot) => void;
   /** In the compose window: the window's bar has the title and the close button. */
@@ -162,11 +193,14 @@ export function MailCompose({
   const [preview, setPreview] = useState<Checked | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Partial<Record<'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'attachments' | 'replyDue' | 'note', string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'attachments' | 'replyDue' | 'note' | 'sendAt', string>>>({});
   // Reply deadline (2026-11-03): only for a From mailbox the sender may edit; the sentence is on by default.
   const [replyDue, setReplyDue] = useState(initialReplyDue);
   // A returned mail already has its deadline sentence in the text.
   const [dueSentence, setDueSentence] = useState(initialDueSentence ?? !resubmit);
+  // The time to send it at (2026-12-31), as the field holds it; empty: at once.
+  const [sendAt, setSendAt] = useState(initialSendAt);
+  const sendAtField = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
   const [locked, setLocked] = useState(false);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
@@ -183,15 +217,16 @@ export function MailCompose({
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
   useEffect(() => {
-    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone });
-  }, [draft, replyDue, dueSentence, note, files, markDone, onSnapshot]);
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone, sendAt });
+  }, [draft, replyDue, dueSentence, note, files, markDone, sendAt, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
-  const needsApproval = !!resubmit || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
+  const needsApproval = (!!resubmit && !resubmit.direct) || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
   // The demo's sending (2026-12-16): nothing goes out, and every line about sending says 模擬送信.
   const mock = options.mock === true;
-  const sendLabel = mock ? '模擬送信する' : '送信する';
+  const verb = mock ? '模擬送信' : '送信';
+  const sendLabel = preview?.sendAt ? `${sendAtLabel(preview.sendAt)} に${verb}を予約` : `${verb}する`;
   const fileCount = kept.length + files.length;
   const size = kept.reduce((n, f) => n + f.size, 0) + files.reduce((n, f) => n + f.size, 0);
   const parsed = (values: string[]) => values.flatMap((v) => parseRecipient(v) ?? []);
@@ -338,8 +373,10 @@ export function MailCompose({
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
     if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者へのひとことは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
+    const timeProblem = isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
+    if (timeProblem) next.sendAt = `${timeProblem}${needsApproval ? '決めないときは、日時を消してください。' : 'すぐ送信するときは、日時を消してください。'}`;
     setErrors(next);
-    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due } : null;
+    return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: sendAt ? sendAtFromLocal(sendAt) : null } : null;
   }
 
   async function send() {
@@ -359,19 +396,22 @@ export function MailCompose({
       markThreadDone: !!draft.replyToReceiptId && markDone,
       replyTo: preview.replyTo,
       replyDue: preview.replyDue,
+      ...(preview.sendAt ? { sendAt: preview.sendAt } : {}),
     };
     const form = new FormData();
     const asked: MailApprovalSubmitRequest = { ...body, note: note.trim(), ...(resubmit ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx) } : {}) };
-    form.append('message', JSON.stringify(needsApproval ? asked : body));
+    form.append('message', JSON.stringify(needsApproval || resubmit ? asked : body));
     for (const f of files) form.append('attachments', f, f.name);
     try {
-      if (needsApproval) {
+      if (preview.sendAt) rememberSendTime(sendAt);
+      if (needsApproval || resubmit) {
         const detail = await apiForm<MailApprovalDetail>(resubmit ? `/api/mail/approvals/${resubmit.id}` : '/api/mail/approvals', form, resubmit ? 'PUT' : 'POST');
         onSubmitted?.(detail);
         return;
       }
-      const result = await apiForm<MailSendResponse>('/api/mail/send', form);
-      onSent(result);
+      const result = await apiForm<MailSendResponse | MailScheduledResponse>('/api/mail/send', form);
+      if (result.status === 'scheduled') onScheduled?.(result);
+      else onSent(result);
     } catch (err) {
       const failure = toFailure(err);
       const badField = (failure.body?.details as { field?: string } | undefined)?.field;
@@ -400,10 +440,10 @@ export function MailCompose({
     ) : null;
 
   return (
-    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを修正' : TITLES[mode]) : undefined} data-testid="mail-compose">
+    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? resubmitTitle(resubmit) : TITLES[mode]) : undefined} data-testid="mail-compose">
       <div className="compose-head">
         <div>
-          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
+          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? resubmitTitle(resubmit) : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
             {mock
               ? needsApproval
@@ -670,6 +710,21 @@ export function MailCompose({
               </p>
             </>
           )}
+          <label htmlFor={`${p}-send-at`}>{needsApproval ? '送信の希望日時（任意）' : '送信する日時（任意）'}</label>
+          <SendTimeInput
+            id={`${p}-send-at`}
+            value={sendAt}
+            onChange={(value) => {
+              setSendAt(value);
+              setErrors((e) => ({ ...e, sendAt: undefined }));
+            }}
+            error={errors.sendAt}
+            hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
+            clearable
+            disabled={busy}
+            inputRef={sendAtField}
+            testId="compose-send-at"
+          />
           <div className="actions">
             <button type="submit" data-testid="compose-check">
               {needsApproval ? '依頼内容を確認' : '送信内容を確認'}
@@ -729,6 +784,12 @@ export function MailCompose({
                 </dd>
               </>
             )}
+            {preview.sendAt && (
+              <>
+                <dt>{needsApproval ? '希望日時' : '送信日時'}</dt>
+                <dd data-testid="preview-send-at">{sendAtLabel(preview.sendAt)}</dd>
+              </>
+            )}
           </dl>
           {!dueHere && replyDue.trim() !== '' && (
             <p className="status warning" role="status" data-testid="preview-due-unavailable">
@@ -762,14 +823,12 @@ export function MailCompose({
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />
             {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
             {needsApproval
-              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${mock ? '模擬送信' : '送信'}されます）`
-              : mock
-                ? 'この宛先と内容で、模擬送信します（外部には送られません）'
-                : 'この宛先と内容で、委員会のアドレスから送信します'}
+              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : ''}${verb}されます）`
+              : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
-              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? '送信中…' : sendLabel}
+              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る
