@@ -249,6 +249,11 @@ afterEach(async () => {
   items?.rental.close();
   items?.dayof.close();
   items = null;
+  // Open files keep the folder from being removed on Windows.
+  office?.board.close();
+  office?.decisions.close();
+  office?.calendar.close();
+  office = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
