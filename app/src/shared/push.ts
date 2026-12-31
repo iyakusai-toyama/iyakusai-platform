@@ -48,7 +48,11 @@ export interface PushTestResponse {
   failed: number;
 }
 
-/** What the service worker shows. The server builds it: the text is the kind and the subject, never the content. */
+/**
+ * What the service worker shows. The server builds it: the text is the kind and the subject, never the content. What
+ * goes through the browser's push service is the kind only (2027-01-01): `body` is then NOTICE_WITHHELD and `notice`
+ * is what the worker asks the app for the subject with (GET /api/push/notices/<id>, on the device's sign-in).
+ */
 export interface PushMessage {
   title: string;
   body: string;
@@ -56,6 +60,14 @@ export interface PushMessage {
   url: string;
   /** Notifications with the same tag replace each other (one per LINE conversation). */
   tag: string;
+  notice?: string;
+}
+
+/** Shown in place of the subject when the app cannot be asked for it (offline, signed out, a day or two later). */
+export const NOTICE_WITHHELD = '開くと、アプリで内容を確認できます。';
+
+export interface PushNoticeResponse {
+  body: string;
 }
 
 export const PUSH_LABEL_MAX = 60;
