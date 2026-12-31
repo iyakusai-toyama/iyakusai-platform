@@ -8,6 +8,7 @@ import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
+import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { FakeAuthenticator } from './fake-authenticator.js';
 import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
 
@@ -151,6 +152,27 @@ describe('the second factor over HTTP', () => {
     expect(status.json.backupCodesLeft).toBe(0);
     // The route that made new backup codes is gone.
     expect((await call('POST', '/api/auth/mfa/backup-codes', { cookie: header(cookiesOf(saved.headers['set-cookie'])), body: { setupId } })).status).toBe(404);
+  });
+
+  // The longest there is: a key of 2592 bytes and a signature of 4627 go through the routes' own limits.
+  it.runIf(mlDsaAvailable)('adds an ML-DSA-87 passkey and signs in with it', async () => {
+    await build();
+    const { cookie } = await enrolled();
+    const setupId = (await call('POST', '/api/auth/mfa/setup', { cookie, body: { password: PASSWORD } })).json.setupId as string;
+    await call('POST', '/api/auth/mfa/setup/email', { cookie, body: { setupId } });
+    expect((await call('POST', '/api/auth/mfa/setup/prove', { cookie, body: { setupId, factor: { method: 'email', code: ctx.mail.lastCode() } } })).status).toBe(200);
+    const options = await call('POST', '/api/auth/mfa/passkey/begin', { cookie, body: { setupId } });
+    expect(options.json.pubKeyCredParams[0]).toEqual({ type: 'public-key', alg: -50 });
+    const authenticator = new FakeAuthenticator({ kind: 'ml-dsa-87' });
+    expect((await call('POST', '/api/auth/mfa/passkey/finish', { cookie, body: { setupId, label: '新しい端末', credential: authenticator.register(options.json, ORIGIN) } })).status).toBe(200);
+
+    const first = await call('POST', '/api/auth/login', { body: { loginId: '21110002', password: PASSWORD } });
+    expect(first.json.mfa.methods).toContain('passkey');
+    const credential = authenticator.assert(first.json.mfa.passkey, ORIGIN);
+    expect(credential.response.signature).toHaveLength(6170);
+    const done = await call('POST', '/api/auth/mfa/login', { cookie: header(cookiesOf(first.headers['set-cookie'])), body: { challengeId: first.json.mfa.challengeId, factor: { method: 'passkey', credential } } });
+    expect(done.status).toBe(200);
+    expect(cookiesOf(done.headers['set-cookie'])['__Host-iy_session']).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
   it('passes the second step of a sign-in with a code to the login e-mail, in the browser that typed the password', async () => {

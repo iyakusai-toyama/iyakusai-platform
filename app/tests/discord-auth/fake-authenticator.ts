@@ -38,26 +38,59 @@ export function encodeCbor(value: Cbor): Buffer {
 
 const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest();
 
+const EC = { es256: { alg: -7, crv: 1, curve: 'P-256', hash: 'sha256' }, es384: { alg: -35, crv: 2, curve: 'P-384', hash: 'sha384' } } as const;
+const ML_DSA_ALG = { 'ml-dsa-44': -48, 'ml-dsa-65': -49, 'ml-dsa-87': -50 } as const;
+export type Kind = keyof typeof EC | keyof typeof ML_DSA_ALG | 'ed25519' | 'rs256';
+const isMlDsa = (kind: Kind): kind is keyof typeof ML_DSA_ALG => kind in ML_DSA_ALG;
+const isEc = (kind: Kind): kind is keyof typeof EC => kind in EC;
+
+function newKeys(kind: Kind): { publicKey: KeyObject; privateKey: KeyObject } {
+  if (isEc(kind)) return generateKeyPairSync('ec', { namedCurve: EC[kind].curve });
+  if (kind === 'rs256') return generateKeyPairSync('rsa', { modulusLength: 2048 });
+  // @types/node is of Node 22, which has no ML-DSA.
+  return generateKeyPairSync(kind as 'ed25519');
+}
+
 export class FakeAuthenticator {
   readonly credentialId = randomBytes(32);
   counter = 0;
+  readonly kind: Kind;
   private readonly keys: { publicKey: KeyObject; privateKey: KeyObject };
   userHandle: string | null = null;
 
   constructor(
-    readonly options: { kind?: 'es256' | 'ed25519'; backupEligible?: boolean; counting?: boolean } = {},
+    readonly options: { kind?: Kind; backupEligible?: boolean; counting?: boolean } = {},
   ) {
-    this.keys = options.kind === 'ed25519' ? generateKeyPairSync('ed25519') : generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    this.kind = options.kind ?? 'es256';
+    this.keys = newKeys(this.kind);
   }
 
   get id(): string {
     return this.credentialId.toString('base64url');
   }
 
-  private coseKey(): Buffer {
-    const jwk = this.keys.publicKey.export({ format: 'jwk' }) as { x: string; y?: string };
-    if (this.options.kind === 'ed25519') return encodeCbor(new Map<number, Cbor>([[1, 1], [3, -8], [-1, 6], [-2, Buffer.from(jwk.x, 'base64url')]]));
-    return encodeCbor(new Map<number, Cbor>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, 'base64url')], [-3, Buffer.from(jwk.y!, 'base64url')]]));
+  /** The public key as COSE has it; `bend` replaces, adds or (undefined) takes out members. */
+  private coseKey(bend: Record<number, Cbor | undefined> = {}): Buffer {
+    const jwk = this.keys.publicKey.export({ format: 'jwk' }) as Record<string, string>;
+    const part = (name: string) => Buffer.from(jwk[name]!, 'base64url');
+    const { kind } = this;
+    const members: [number, Cbor][] = isMlDsa(kind)
+      ? [[1, 7], [3, ML_DSA_ALG[kind]], [-1, part('pub')]]
+      : isEc(kind)
+        ? [[1, 2], [3, EC[kind].alg], [-1, EC[kind].crv], [-2, part('x')], [-3, part('y')]]
+        : kind === 'rs256'
+          ? [[1, 3], [3, -257], [-1, part('n')], [-2, part('e')]]
+          : [[1, 1], [3, -8], [-1, 6], [-2, part('x')]];
+    const key = new Map(members);
+    for (const [label, value] of Object.entries(bend)) {
+      if (value === undefined) key.delete(Number(label));
+      else key.set(Number(label), value);
+    }
+    return encodeCbor(key);
+  }
+
+  private sign(data: Buffer, hash: string | null = isEc(this.kind) ? EC[this.kind].hash : this.kind === 'rs256' ? 'sha256' : null): Buffer {
+    return sign(hash, data, this.keys.privateKey);
   }
 
   private flags(at: boolean): number {
@@ -71,24 +104,24 @@ export class FakeAuthenticator {
   }
 
   /** navigator.credentials.create() for these options; `bend` changes what goes into the response. */
-  register(options: PasskeyCreationOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string } = {}): RegistrationResponse {
+  register(options: PasskeyCreationOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string; cose?: Record<number, Cbor | undefined> } = {}): RegistrationResponse {
     this.userHandle = options.user.id;
     const clientDataJSON = Buffer.from(JSON.stringify({ type: bend.type ?? 'webauthn.create', challenge: bend.challenge ?? options.challenge, origin: bend.origin ?? origin, crossOrigin: false }));
     const idLength = Buffer.alloc(2);
     idLength.writeUInt16BE(this.credentialId.length);
-    const authData = Buffer.concat([sha256(bend.rpId ?? options.rp.id), Buffer.from([this.flags(true)]), this.counterBytes(), Buffer.alloc(16), idLength, this.credentialId, this.coseKey()]);
+    const authData = Buffer.concat([sha256(bend.rpId ?? options.rp.id), Buffer.from([this.flags(true)]), this.counterBytes(), Buffer.alloc(16), idLength, this.credentialId, this.coseKey(bend.cose)]);
     const attestationObject = encodeCbor(new Map<string, Cbor>([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
     return { id: this.id, rawId: this.id, type: 'public-key', response: { clientDataJSON: clientDataJSON.toString('base64url'), attestationObject: attestationObject.toString('base64url'), transports: ['internal'] } };
   }
 
   /** navigator.credentials.get() for these options; `bend` changes what goes into the response. */
-  assert(options: PasskeyRequestOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string; counter?: number; badSignature?: boolean; userHandle?: string | null; personUnchecked?: boolean } = {}): AssertionResponse {
+  assert(options: PasskeyRequestOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string; counter?: number; badSignature?: boolean; hash?: string; userHandle?: string | null; personUnchecked?: boolean } = {}): AssertionResponse {
     this.counter += 1;
     if (bend.counter !== undefined) this.counter = bend.counter;
     const clientDataJSON = Buffer.from(JSON.stringify({ type: bend.type ?? 'webauthn.get', challenge: bend.challenge ?? options.challenge, origin: bend.origin ?? origin, crossOrigin: false }));
     const authData = Buffer.concat([sha256(bend.rpId ?? options.rpId), Buffer.from([this.flags(false) & (bend.personUnchecked ? ~0x04 : 0xff)]), this.counterBytes()]);
     const signed = Buffer.concat([authData, sha256(clientDataJSON)]);
-    let signature = this.options.kind === 'ed25519' ? sign(null, signed, this.keys.privateKey) : sign('sha256', signed, this.keys.privateKey);
+    let signature = this.sign(signed, bend.hash);
     if (bend.badSignature) signature = Buffer.from(signature.map((b, i) => (i === signature.length - 1 ? b ^ 1 : b)));
     const userHandle = bend.userHandle === undefined ? this.userHandle : bend.userHandle;
     return {

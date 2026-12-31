@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AssertionReplay, JwksCache, JWKS_REFETCH_MS, basicCredentials, parseJwks, secretMatches, verifyClientAssertion, type JwsAlg, type PublicJwk } from '../../src/server/mcp/client-auth.js';
+import { AssertionReplay, JWS_ALGS, JwksCache, JWKS_REFETCH_MS, basicCredentials, parseJwks, secretMatches, verifyClientAssertion, type JwsAlg, type PublicJwk } from '../../src/server/mcp/client-auth.js';
 import { ClientDirectory, parseClientDocument } from '../../src/server/mcp/client-metadata.js';
+import { ML_DSA, mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { isRedirectPrefix, validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections } from '../../src/server/mcp/connections.js';
 import { ClientRegistry, MCP_CLIENTS_FILE, NEVER_USED_MS, UNUSED_MS, registrableRedirect } from '../../src/server/mcp/registrations.js';
@@ -33,14 +34,20 @@ interface Pair {
   privateKey: KeyObject;
   jwk: PublicJwk;
 }
-const pair = (type: 'rsa' | 'ec', kid: string, bits = 2048): Pair => {
-  const { privateKey, publicKey } = type === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: bits }) : generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const pair = (type: 'rsa' | 'ec' | 'ec384' | 'ml-dsa-65' | 'ml-dsa-87', kid: string, bits = 2048): Pair => {
+  const { privateKey, publicKey } =
+    type === 'rsa'
+      ? generateKeyPairSync('rsa', { modulusLength: bits })
+      : type === 'ec' || type === 'ec384'
+        ? generateKeyPairSync('ec', { namedCurve: type === 'ec' ? 'P-256' : 'P-384' })
+        : generateKeyPairSync(type as 'ed25519'); // ML-DSA: not in the types of Node 22
   return { privateKey, jwk: { ...(publicKey.export({ format: 'jwk' }) as PublicJwk), kid } };
 };
 const RSA = pair('rsa', 'rsa-2026-12');
 const RSA_OTHER = pair('rsa', 'rsa-2026-12');
 const RSA_NEXT = pair('rsa', 'rsa-2027-01');
 const EC = pair('ec', 'ec-2026-12');
+const EC384 = pair('ec384', 'ec384-2026-12');
 
 /** A compact JWS, signed as `alg` says (the header may claim another alg). */
 function jws(alg: JwsAlg, key: KeyObject, claims: Record<string, unknown>, header: Record<string, unknown> = {}): string {
@@ -52,7 +59,7 @@ function jws(alg: JwsAlg, key: KeyObject, claims: Record<string, unknown>, heade
       ? sign('sha256', data, { key, padding: constants.RSA_PKCS1_PADDING })
       : alg === 'PS256'
         ? sign('sha256', data, { key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 })
-        : sign('sha256', data, { key, dsaEncoding: 'ieee-p1363' });
+        : sign(alg === 'ES256' ? 'sha256' : alg === 'ES384' ? 'sha384' : null, data, { key, dsaEncoding: 'ieee-p1363' });
   return `${h}.${p}.${signature.toString('base64url')}`;
 }
 
@@ -96,6 +103,66 @@ describe('a client assertion (private_key_jwt)', () => {
     expect(await check(jws('RS256', RSA.privateKey, claimsAt(now), { crit: ['exp'] }))).toBe('malformed');
     expect(await check('a.b')).toBe('malformed');
     expect(await check('a.b.c=')).toBe('malformed');
+  });
+
+  it('holds for ES384, and never for a P-256 key or a signature of ES256\'s length', async () => {
+    const good = jws('ES384', EC384.privateKey, claimsAt(now), { kid: EC384.jwk.kid });
+    expect(await check(good, { alg: 'ES384', keys: [EC.jwk, EC384.jwk] })).toBeNull();
+    expect(await check(good, { alg: 'ES256', keys: [EC384.jwk] })).toBe('alg');
+    // The kid of a P-256 key, and a P-384 key that says it is for ES256.
+    expect(await check(jws('ES384', EC384.privateKey, claimsAt(now), { kid: EC.jwk.kid }), { alg: 'ES384', keys: [EC.jwk, EC384.jwk] })).toBe('key');
+    expect(await check(good, { alg: 'ES384', keys: [{ ...EC384.jwk, alg: 'ES256' }] })).toBe('key');
+    expect(await check(jws('ES256', EC384.privateKey, claimsAt(now), { alg: 'ES256' }), { alg: 'ES256', keys: [EC384.jwk] })).toBe('key');
+    // P-256's coordinates under the name P-384.
+    expect(await check(good, { alg: 'ES384', keys: [{ ...EC.jwk, crv: 'P-384', kid: EC384.jwk.kid }] })).toBe('signature');
+    const [h, p, s] = good.split('.') as [string, string, string];
+    expect(await check(`${h}.${p}.${Buffer.from(s, 'base64url').subarray(0, 64).toString('base64url')}`, { alg: 'ES384', keys: [EC384.jwk] })).toBe('signature');
+  });
+
+  it('lists what it checks from the strongest, and keeps those of today\'s assistants', () => {
+    expect(JWS_ALGS).toEqual([...(mlDsaAvailable ? ['ML-DSA-87', 'ML-DSA-65'] : []), 'ES384', 'PS256', 'RS256', 'ES256']);
+  });
+
+  describe.runIf(mlDsaAvailable)('signed with ML-DSA (RFC 9964)', () => {
+    const keyOf = (type: 'ml-dsa-65' | 'ml-dsa-87') => pair(type, `${type}-2026-12`);
+
+    it.each([['ML-DSA-87', 'ml-dsa-87'], ['ML-DSA-65', 'ml-dsa-65']] as const)('holds for %s, with claims as long as may come', async (alg, type) => {
+      const { privateKey, jwk } = keyOf(type);
+      const keys = parseJwks({ keys: [RSA.jwk, jwk] })!;
+      expect(keys[1]).toEqual({ kty: 'AKP', alg, kid: jwk.kid, pub: jwk.pub });
+      const good = jws(alg, privateKey, claimsAt(now), { kid: jwk.kid });
+      expect(await check(good, { alg, keys })).toBeNull();
+      expect(await check(jws(alg, privateKey, claimsAt(now, { note: 'x'.repeat(2500) })), { alg, keys })).toBeNull();
+      const [h, p, s] = good.split('.') as [string, string, string];
+      const bytes = Buffer.from(s, 'base64url');
+      for (const signature of [bytes.subarray(0, -1), Buffer.concat([bytes, Buffer.alloc(1)]), Buffer.from(bytes.map((b, i) => (i === 7 ? b ^ 1 : b)))]) expect(await check(`${h}.${p}.${signature.toString('base64url')}`, { alg, keys })).toBe('signature');
+      expect(await check(jws(alg, keyOf(type).privateKey, claimsAt(now), { kid: jwk.kid }), { alg, keys })).toBe('signature');
+    });
+
+    it('takes no key whose `alg` is missing, another one or not of its length, and none with its private part', async () => {
+      const big = keyOf('ml-dsa-87');
+      const small = keyOf('ml-dsa-65');
+      const without = Object.fromEntries(Object.entries(big.jwk).filter(([name]) => name !== 'alg'));
+      const cut = Buffer.from(big.jwk.pub!, 'base64url').subarray(0, ML_DSA['ML-DSA-87'].publicKeyBytes - 1).toString('base64url');
+      for (const bad of [without, { ...big.jwk, alg: 'ML-DSA-65' }, { ...small.jwk, alg: 'ML-DSA-87' }, { ...big.jwk, alg: 'RS256' }, { ...big.jwk, alg: 'ml-dsa-87' }, { ...big.jwk, kty: 'OKP' }, { ...big.jwk, pub: cut }, { ...big.jwk, pub: undefined }, { ...big.jwk, priv: 'A'.repeat(43) }]) expect(parseJwks({ keys: [bad] })).toEqual([]);
+      // Were one kept all the same (keys given to the check directly), it is still refused.
+      const good = jws('ML-DSA-87', big.privateKey, claimsAt(now), { kid: big.jwk.kid });
+      expect(await check(good, { alg: 'ML-DSA-87', keys: [without as unknown as PublicJwk] })).toBe('key');
+      expect(await check(good, { alg: 'ML-DSA-87', keys: [{ ...big.jwk, alg: 'ML-DSA-65' }] })).toBe('key');
+      expect(await check(good, { alg: 'ML-DSA-87', keys: [{ ...small.jwk, alg: 'ML-DSA-87', kid: big.jwk.kid }] })).toBe('signature');
+    });
+
+    it('never lets the header choose: the document\'s algorithm alone', async () => {
+      const big = keyOf('ml-dsa-87');
+      const small = keyOf('ml-dsa-65');
+      const keys = [RSA.jwk, EC.jwk, big.jwk, small.jwk];
+      expect(await check(jws('ML-DSA-65', small.privateKey, claimsAt(now), { kid: small.jwk.kid }), { alg: 'ML-DSA-87', keys })).toBe('alg');
+      expect(await check(jws('ES256', EC.privateKey, claimsAt(now), { kid: EC.jwk.kid }), { alg: 'ML-DSA-87', keys })).toBe('alg');
+      expect(await check(jws('ML-DSA-87', big.privateKey, claimsAt(now), { kid: big.jwk.kid }), { alg: 'RS256', keys })).toBe('alg');
+      // The smaller key's signature under the larger one's name.
+      expect(await check(jws('ML-DSA-65', small.privateKey, claimsAt(now), { alg: 'ML-DSA-87', kid: small.jwk.kid }), { alg: 'ML-DSA-87', keys })).toBe('key');
+      expect(await check(jws('ML-DSA-65', small.privateKey, claimsAt(now), { alg: 'ML-DSA-87', kid: big.jwk.kid }), { alg: 'ML-DSA-87', keys })).toBe('signature');
+    });
   });
 
   it('wants the client as issuer and subject, this server as audience, and a short life', async () => {
@@ -231,7 +298,7 @@ describe('a client assertion (private_key_jwt)', () => {
   });
 
   it('leaves out keys for encryption, private keys and keys of other kinds', () => {
-    expect(parseJwks({ keys: [RSA.jwk, { ...EC.jwk, use: 'enc' }, { ...RSA.jwk, d: 'AQAB' }, { kty: 'oct', k: 'c2VjcmV0' }, { kty: 'EC', crv: 'P-384', x: 'AQAB', y: 'AQAB' }, null] })).toEqual([RSA.jwk]);
+    expect(parseJwks({ keys: [RSA.jwk, { ...EC.jwk, use: 'enc' }, { ...RSA.jwk, d: 'AQAB' }, { kty: 'oct', k: 'c2VjcmV0' }, { kty: 'EC', crv: 'P-521', x: 'AQAB', y: 'AQAB' }, { kty: 'OKP', crv: 'Ed25519', x: 'AQAB' }, null, EC384.jwk] })).toEqual([RSA.jwk, EC384.jwk]);
     expect(parseJwks({ keys: Array.from({ length: 21 }, () => RSA.jwk) })).toBeNull();
     expect(parseJwks([RSA.jwk])).toBeNull();
   });
@@ -259,7 +326,8 @@ describe('a client document that signs its assertions (ChatGPT\'s shape)', () =>
     expect(parseClientDocument(url, { ...doc, jwks: { keys: [RSA.jwk] } })).toBeNull();
     expect(parseClientDocument(url, { ...doc, jwks_uri: undefined, jwks: { keys: [] } })).toBeNull();
     expect(parseClientDocument(url, { ...doc, jwks_uri: undefined, jwks: { keys: [{ ...RSA.jwk, d: 'AQAB' }] } })).toBeNull();
-    for (const alg of ['HS256', 'none', 'RS512', 'ES384', 1]) expect(parseClientDocument(url, { ...doc, token_endpoint_auth_signing_alg: alg }), String(alg)).toBeNull();
+    for (const alg of ['ES384', ...(mlDsaAvailable ? ['ML-DSA-87', 'ML-DSA-65'] : [])]) expect(parseClientDocument(url, { ...doc, token_endpoint_auth_signing_alg: alg })?.jwt?.alg).toBe(alg);
+    for (const alg of ['HS256', 'none', 'RS512', 'ES512', 'ML-DSA-44', 'EdDSA', 1]) expect(parseClientDocument(url, { ...doc, token_endpoint_auth_signing_alg: alg }), String(alg)).toBeNull();
     // Secrets are never a document's.
     for (const method of ['client_secret_basic', 'client_secret_post', 'client_secret_jwt', 'tls_client_auth']) expect(parseClientDocument(url, { ...doc, token_endpoint_auth_method: method })).toBeNull();
   });

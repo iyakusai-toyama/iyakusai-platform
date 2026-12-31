@@ -36,6 +36,7 @@ npm start
 - [全体の構成](docs/architecture.md)：部品のつながり、データの正本、署名付きの連携、認証
 - [試し方と試験](docs/getting-started.md)
 - [配置](docs/deployment.md)：コンテナ、設定ファイルと鍵、リバースプロキシ、バックアップ、GAS
+- [公開鍵暗号の一覧と耐量子への移行](docs/post-quantum.md)
 - [委員会メールの扱い](docs/mail.md)
 - [画面設計の方針](docs/ui-guidelines.md)
 - 部品の間の取り決め：[Bot タブ](docs/contracts/bot-front.md)、[Bot のデータソース](docs/contracts/bot-datasource.md)
