@@ -38,8 +38,11 @@ export type McpMonthProposal = Extract<McpProposalBody, { kind: 'month_close' }>
 
 /** How long one waits. After that it is as if it had never been made. */
 export const PROPOSAL_HOURS = 24;
-/** How many may wait for one member at a time. */
-export const PROPOSALS_MAX = 20;
+/**
+ * How many may wait for one member at a time: only against an assistant that goes round in circles (the file is written
+ * whole each time). It was 20 for a few hours, and the New Year's mails (27 at once) did not fit.
+ */
+export const PROPOSALS_MAX = 500;
 
 export const PROPOSAL_ID = /^mp_[0-9a-f]{32}$/;
 

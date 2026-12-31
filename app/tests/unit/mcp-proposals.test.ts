@@ -8,7 +8,7 @@ import type { ClaimView } from '../../src/shared/books.js';
 import type { TxDetailResponse } from '../../src/shared/books-ledger-tx.js';
 import type { MonthCloseView } from '../../src/shared/books-month-close.js';
 import type { MailApprovalDetail } from '../../src/shared/mailbox.js';
-import { proposalRequest, type McpProposalBody, type McpProposalView } from '../../src/shared/mcpProposals.js';
+import { PROPOSALS_MAX, proposalRequest, type McpProposalBody, type McpProposalView } from '../../src/shared/mcpProposals.js';
 
 // AI からの確認待ち (2027-01-01): the file, the request of a press, and what the member reads before they press.
 
@@ -35,7 +35,7 @@ describe('the proposals of a member', () => {
     expect(later.settle('100', second.id, 'done')).toBe(false);
     expect(later.states('100').map((p) => p.state)).toEqual(['expired', 'done']);
     at += 60_000;
-    for (let i = 0; i < 20; i++) later.add('100', notice(`件 ${i}`), 'A');
+    for (let i = 0; i < PROPOSALS_MAX; i++) later.add('100', notice(`件 ${i}`), 'A');
     expect(readFileSync(file, 'utf8')).not.toContain('二つ目');
     expect(() => later.add('100', notice('あふれる'), 'A')).toThrow('たまっています');
     writeFileSync(file, '{"version":1,"proposals":[{"id":"x"}]}');
