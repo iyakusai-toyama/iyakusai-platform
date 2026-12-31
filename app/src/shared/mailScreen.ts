@@ -4,6 +4,7 @@
 // who gets the mail sees it), an empty body, a reply-to address outside the committee. The screen
 // shows what it finds before sending; nothing here blocks a send (the person decides).
 
+import { leftPlaces } from './connect.js';
 import { isSignatureRule, markSignature } from './signature.js';
 
 export interface ScreenInput {
@@ -111,6 +112,12 @@ export function placeholders(text: string): string[] {
   return [...new Set(found)];
 }
 
+/** {…} left in the text: a column of a table was meant (差し込み送信), and it goes out as these letters (shared with LINE). */
+export function placeFindings(text: string): ScreenFinding[] {
+  const left = leftPlaces(text);
+  return left.length > 0 ? [{ level: 'warning', text: `${left.slice(0, 5).join('、')} が残っています（このままの文字で届きます）。` }] : [];
+}
+
 /**
  * Words written twice in a row ("ご丁寧にご対応いただき、ご丁寧にご対応いただき"), as a paste over a Bot draft
  * leaves them (2026-12-04: such a mail went out). Six characters or more, at least two kinds of letter, side by
@@ -171,6 +178,7 @@ export function screenMail(input: ScreenInput): ScreenFinding[] {
   if (main.replace(/\s+/g, '').length < 15) out.push({ level: 'warning', text: '本文がほとんど書かれていません。' });
   const holes = placeholders(`${input.subject}\n${own}`);
   if (holes.length > 0) out.push({ level: 'warning', text: `書きかけの箇所が残っているようです：${holes.slice(0, 5).join('、')}` });
+  out.push(...placeFindings(`${input.subject}\n${own}`));
   const twice = repeatedWords(main);
   if (twice) out.push({ level: 'warning', text: `同じ言葉が続けて 2 回あります：「${twice}」` });
   const sensitive = sensitiveInfo(`${input.subject}\n${own}`);
