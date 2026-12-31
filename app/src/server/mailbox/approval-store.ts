@@ -350,5 +350,5 @@ export function returnedCountOf(store: MailboxStore, authorId: string): number {
 
 /** The author's scheduled mail that could not be sent at its time (a send they cancelled themselves is not one). */
 export function failedCountOf(store: MailboxStore, authorId: string): number {
-  return Number((store.db.prepare("SELECT count(*) AS n FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.author_id=? AND r.state='stopped' AND s.error IS NOT NULL").get(authorId) as { n: number }).n);
+  return Number((store.db.prepare("SELECT count(*) AS n FROM send_requests r JOIN send_schedules s ON s.request_id=r.id WHERE r.author_id=? AND r.state IN ('stopped','scheduled') AND s.error IS NOT NULL").get(authorId) as { n: number }).n);
 }

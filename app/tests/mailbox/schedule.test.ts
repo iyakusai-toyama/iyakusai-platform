@@ -33,6 +33,8 @@ const sent: { to: string[]; raw: string }[] = [];
 /** What the mail server answers next, in order; empty: it takes the mail. */
 const answers: (SmtpError | null)[] = [];
 let attempts = 0;
+/** While set, the mail server keeps the connection open and answers only when this settles. */
+let answering: Promise<void> | null = null;
 
 const notices: { actor: string; body: { clientOperationId: string; targetIds: string[]; text: string } }[] = [];
 const actors = new Map<string, string>();
@@ -48,6 +50,7 @@ const botHost = new AssistantServiceClient({
 const recording: MailTransport = {
   async send(envelope, raw) {
     attempts += 1;
+    await answering;
     const answer = answers.shift();
     if (answer) throw answer;
     sent.push({ to: envelope.to, raw: raw.toString('utf8') });
@@ -75,6 +78,7 @@ beforeEach(async () => {
   sent.length = 0;
   answers.length = 0;
   attempts = 0;
+  answering = null;
   notices.length = 0;
   actors.clear();
   config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: `archive@${DOMAIN}`, send: SEND }, randomBytes(32), 'abcdabcdabcdabcd');
@@ -430,6 +434,62 @@ describe('when its time comes', () => {
     expect((await read(member.cookie, ids[0]!)).sendError).toBeNull();
   });
 
+  it('keeps a mail scheduled while the mail server refuses the sign-in: that is not about this mail', async () => {
+    const { chair, member, ids } = await approvedFor(HOUR);
+    const waiting = async () => (await call('GET', '/api/mail/approvals', { cookie: chair.cookie })).json.scheduled;
+    expect((await waiting())[0].delayed).toBeUndefined();
+    answers.push(new SmtpError('auth', 535, 'no', 'メールサーバーにログインできませんでした。'));
+    ctx.clock.now += HOUR;
+    await eventually(async () => expect(await read(member.cookie, ids[0]!)).toMatchObject({ state: 'scheduled', sendError: 'メールサーバーにログインできませんでした。' }));
+    // Seen before it goes: in the author's count, and in the row.
+    expect((await call('GET', '/api/mail/status', { cookie: member.cookie })).json.approvals).toEqual({ toReview: 0, returned: 0, failed: 1 });
+    expect(await waiting()).toMatchObject([{ id: ids[0], delayed: true }]);
+    ctx.clock.now += MINUTE;
+    await eventually(() => expect(stateOf(ids[0]!)).toBe('sent'));
+    expect((await call('GET', '/api/mail/status', { cookie: member.cookie })).json.approvals).toEqual({ toReview: 0, returned: 0 });
+  });
+
+  it('sends a mail with a reply deadline although that day has passed meanwhile', async () => {
+    const { chair, member } = await people();
+    await grant(chair.cookie, { userId: member.id, mailboxId: 'sponsorship', edit: true });
+    const day = (ms: number) => new Date(ctx.clock.now + ms + 9 * HOUR).toISOString().slice(0, 10);
+    // Checked against the day it is to be sent.
+    const early = await submit(member.cookie, { sendAt: inMs(72 * HOUR), replyDue: day(24 * HOUR) });
+    expect(early.status).toBe(422);
+    const asked = (await submit(member.cookie, { sendAt: inMs(HOUR), replyDue: day(48 * HOUR) })).json;
+    expect((await act(chair.cookie, asked.id, 'approve', { expectedVersion: 1, sendAt: inMs(HOUR) })).json.state).toBe('scheduled');
+    await app.close();
+    ctx.clock.now += 5 * 24 * HOUR;
+    app = await start();
+    await eventually(() => expect(stateOf(asked.id)).toBe('sent'));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('waits for the mail being handed over when the app closes, and keeps that it was sent', async () => {
+    const { ids } = await approvedFor(HOUR, 2);
+    await app.close();
+    app = await start();
+    // As runtime.ts does it: the store closes with the app, in a hook added after the routes.
+    app.addHook('onClose', async () => mail.close());
+    let answer = () => {};
+    answering = new Promise((resolve) => {
+      answer = resolve;
+    });
+    ctx.clock.now += HOUR;
+    await eventually(() => expect(attempts).toBe(1));
+    const closing = app.close();
+    await rounds();
+    answer();
+    await closing;
+    mail = new MailboxStore(config.dataDir);
+    // One is known as sent; the other was not begun.
+    expect(ids.map(stateOf).sort()).toEqual(['scheduled', 'sent']);
+    expect(attempts).toBe(1);
+    app = await start();
+    await eventually(() => expect(ids.map(stateOf)).toEqual(['sent', 'sent']));
+    expect(attempts).toBe(2);
+  });
+
   it('puts a mail refused for good back among the waiting ones and tells its author and its reviewer; the others still go', async () => {
     const { chair, member, ids } = await approvedFor(HOUR, 3);
     actors.set(chair.id, 'discord-1000000000000000001').set(member.id, 'discord-1000000000000000002');
@@ -546,6 +606,37 @@ describe('mail that needs no approval', () => {
     expect(asked.json).toMatchObject({ state: 'pending' });
     expect(asked.json.direct).toBeUndefined();
     expect((await call('GET', '/api/mail/status', { cookie: chair.cookie })).json.approvals).toEqual({ toReview: 1, returned: 0 });
+  });
+
+  it('says that it was not sent when the same form is pressed again after the mail server refused it', async () => {
+    const { member } = await sender();
+    const id = (await send(member.cookie, { sendAt: inMs(HOUR) }, [PDF])).json.requestId as string;
+    const stopped = (await act(member.cookie, id, 'unschedule', { expectedVersion: 1 })).json;
+    const again = { ...message(), note: '', expectedVersion: stopped.version, keepAttachments: [0] };
+    const put = (body: Record<string, unknown>) => call('PUT', `/api/mail/approvals/${id}`, { cookie: member.cookie, raw: form(body) });
+    answers.push(new SmtpError('recipient', 550, 'no', 'メールサーバーが宛先を受け付けませんでした。'));
+    expect((await put(again)).status).toBe(502);
+    const refused = await put(again);
+    expect(refused.status).toBe(409);
+    expect(refused.json.message).toContain('未送信');
+    expect(attempts).toBe(1);
+    // Opened again from the list, it goes with its files.
+    const kept = await read(member.cookie, id);
+    expect(kept).toMatchObject({ state: 'stopped', attachments: [{ idx: 0, filename: 'card.pdf' }] });
+    expect((await put({ ...again, clientToken: message().clientToken, expectedVersion: kept.version })).json).toMatchObject({ state: 'sent' });
+    expect(attempts).toBe(2);
+    // The first form of a mail cancelled since does not say it is scheduled.
+    const m = message({ sendAt: inMs(HOUR) });
+    const other = (await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(m) })).json.requestId as string;
+    await act(member.cookie, other, 'unschedule', { expectedVersion: 1 });
+    expect((await call('POST', '/api/mail/send', { cookie: member.cookie, raw: form(m) })).status).toBe(409);
+  });
+
+  it('shows the last time it was scheduled for when its author cancels it', async () => {
+    const { member } = await sender();
+    const id = (await send(member.cookie, { sendAt: inMs(HOUR) })).json.requestId as string;
+    const moved = (await act(member.cookie, id, 'schedule', { expectedVersion: 1, sendAt: inMs(3 * HOUR) })).json;
+    expect((await act(member.cookie, id, 'unschedule', { expectedVersion: moved.version })).json).toMatchObject({ state: 'stopped', sendAt: inMs(3 * HOUR), message: { sendAt: inMs(3 * HOUR) } });
   });
 
   it('is not sent when the right to send was taken away before its time: its author is told', async () => {

@@ -74,6 +74,7 @@ function Row({ item, selectedId, onSelect, showAuthor }: { item: MailApprovalSum
             <span className={item.state === 'scheduled' ? 'approval-row-time' : undefined}>
               {item.state === 'scheduled' ? '送信予定' : item.direct ? '予約していた日時' : '希望日時'}：{sendAtLabel(item.sendAt)}
             </span>
+            {item.delayed && <span className="approval-row-delayed">送信できず、自動で再試行中</span>}
           </span>
         )}
       </button>
@@ -627,6 +628,7 @@ export function MailApprovalDetailView({
                       value={when.local}
                       onChange={(local) => choose({ at: true, local })}
                       error={whenProblem && when.local === wish ? `書いた人が希望した日時（${sendAtLabel(m.sendAt!)}）を過ぎています。「承認したらすぐ」か、今より後の日時を選んでください。` : whenProblem}
+                      {...(when.local ? {} : { hint: '日付と時刻の両方を入力すると、承認できます。' })}
                       disabled={busy}
                       testId="approval-send-at"
                     />

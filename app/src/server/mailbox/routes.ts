@@ -964,7 +964,9 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
     const round = () => void approvals.sendDue(() => new Date(now())).catch((err: unknown) => console.warn(`予約したメールの送信を確かめられませんでした（${err instanceof Error ? err.name : 'error'}）。次の回にもう一度確かめます。`));
     const every = setInterval(round, ctx.sendDueIntervalMs ?? SEND_DUE_INTERVAL_MS);
     every.unref();
-    app.addHook('onClose', async () => {
+    // Before the stores close (their onClose hooks run first, runtime.ts): the mail being handed over is waited for and
+    // its result kept. Without it that mail would be read as "may have gone out" after the restart.
+    app.addHook('preClose', async () => {
       clearInterval(every);
       await approvals.stop();
     });

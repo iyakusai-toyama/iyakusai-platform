@@ -41,12 +41,15 @@ const BODY_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 const validation = (message: string, field: string) => new DomainError('validation', message, { field });
 
+/** Steps before the mail itself is named: a refusal there is about the connection or the account, never about this mail. */
+const ACCOUNT_STEPS: readonly SmtpError['step'][] = ['connect', 'greeting', 'starttls', 'auth'];
+
 /** The mail server did not take the mail; nothing went out. */
 export class SendRefusedError extends HttpError {
   constructor(
     /** What the mail server or the connection said, as a sentence. */
     readonly reason: string,
-    /** Not reached, or refused for now (4xx): the same mail may go out later. Otherwise it was refused for good. */
+    /** Not reached, the sign-in refused, or refused for now (4xx): the same mail may go out later. Otherwise this mail was refused for good. */
     readonly temporary: boolean,
   ) {
     super(502, { error: 'send_failed', message: `${reason} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
@@ -132,14 +135,15 @@ export class MailSender {
     return { threadId: row.thread_id, inReplyTo: own, references };
   }
 
-  async sendMail(user: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
+  /** `dueFrom`: the day a reply deadline is checked against, when it is not today (scheduled mail that goes out late). */
+  async sendMail(user: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date = now): Promise<MailSendResponse> {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
     if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
     // The same message again (an answer lost on the way): the earlier result first, before any check that
     // could now refuse it (the hourly limit counts that very message).
     const known = this.known(user, request.clientToken, now);
     if (known) return known;
-    return this.deliver(user, [user], this.directMailbox(user, request.mailboxId), request, attachments, now, true);
+    return this.deliver(user, [user], this.directMailbox(user, request.mailboxId), request, attachments, now, true, dueFrom);
   }
 
   /** The earlier result of this message (its clientToken), or null when it was never sent (or the server refused it). */
@@ -164,14 +168,15 @@ export class MailSender {
    * the sender of record (the send's row, the thread's status and the reply wait are theirs). The hourly limit is not
    * for these (2026-12-31: a reviewer looked at each one). `request.clientToken` is the request's own token, so
    * approving twice never sends twice. `approver`: null when their account is gone by the time a scheduled mail goes.
+   * `dueFrom` as in sendMail.
    */
-  async sendApproved(author: User, approver: User | null, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
+  async sendApproved(author: User, approver: User | null, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date = now): Promise<MailSendResponse> {
     if (author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送れません。差し戻すか、書いた人に確かめてください。');
     const known = this.store.outgoingByToken(request.clientToken);
     if (known && known.status !== 'failed') return this.answerKnown(author, request.clientToken, now);
     const from = this.sendableMailbox(request.mailboxId);
     if (!from) throw new DomainError('forbidden', 'この受信箱のアドレスからは送信できない設定です。');
-    return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, false);
+    return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, false, dueFrom);
   }
 
   /**
@@ -233,9 +238,9 @@ export class MailSender {
   }
 
   /** Sends one checked mail with `user` as the sender of record. `limited`: the hourly limit applies (mail nobody approved). */
-  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, limited: boolean): Promise<MailSendResponse> {
+  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, limited: boolean, dueFrom: Date): Promise<MailSendResponse> {
     const replyDue = request.replyDue ?? null;
-    this.checkDue(dueHolders, from, replyDue, now);
+    this.checkDue(dueHolders, from, replyDue, dueFrom);
     const { toOnce, ccOnce, bccOnce, count, subject, replyTo } = this.prepare(from, request, attachments);
 
     const reply = request.replyToReceiptId ? this.replyContext(request.replyToReceiptId) : null;
@@ -292,7 +297,7 @@ export class MailSender {
         throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認してください。' });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-      throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500);
+      throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500 || ACCOUNT_STEPS.includes(smtp.step));
     }
 
     // Accepted by the mail server: from here on the answer is "sent", whatever happens to the copy here.

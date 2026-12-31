@@ -266,6 +266,8 @@ export interface MailApprovalSummary {
   sendAt?: string | null;
   /** Scheduled mail that needs no approval: only its author reads it (2026-12-31). */
   direct?: boolean;
+  /** Its time came but the mail server did not take it: the server tries again on its own (2026-12-31). */
+  delayed?: boolean;
 }
 
 /** scheduled, rescheduled: detail is the time (ISO). approved: detail is the reviewer's words to the author. sent_on_time: sent by the server at the scheduled time. */

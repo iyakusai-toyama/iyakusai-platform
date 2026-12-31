@@ -28,7 +28,7 @@ import { MailReview } from './MailReview';
 import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
 import { RecipientInput } from './RecipientInput';
-import { rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
+import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
 // Write → check what will be sent (with a confirmation tick) → send once. The browser makes one token per
@@ -200,6 +200,7 @@ export function MailCompose({
   const [dueSentence, setDueSentence] = useState(initialDueSentence ?? !resubmit);
   // The time to send it at (2026-12-31), as the field holds it; empty: at once.
   const [sendAt, setSendAt] = useState(initialSendAt);
+  const sendAtField = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'warning'; text: string } | null>(null);
   const [locked, setLocked] = useState(false);
   // CC, BCC and the reply-to address are folded until asked for, and open from the start when any of them has
@@ -372,7 +373,7 @@ export function MailCompose({
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
     if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
     if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者へのひとことは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
-    const timeProblem = sendAt ? sendTimeProblem(sendAt) : null;
+    const timeProblem = isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : sendAt ? sendTimeProblem(sendAt) : null;
     if (timeProblem) next.sendAt = `${timeProblem}${needsApproval ? '決めないときは、日時を消してください。' : 'すぐ送信するときは、日時を消してください。'}`;
     setErrors(next);
     return Object.keys(next).length === 0 ? { to, cc, bcc, replyTo, body, replyDue: due, sendAt: sendAt ? sendAtFromLocal(sendAt) : null } : null;
@@ -721,6 +722,7 @@ export function MailCompose({
             hint={needsApproval ? '空欄なら、承認されたときに送信されます。日時は、校閲者が承認するときに変えることもあります。' : `空欄なら、すぐ${verb}します。`}
             clearable
             disabled={busy}
+            inputRef={sendAtField}
             testId="compose-send-at"
           />
           <div className="actions">

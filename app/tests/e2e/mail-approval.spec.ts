@@ -298,6 +298,18 @@ test.describe('a time to send at', () => {
     await expect(time).toHaveValue('2020-01-01T00:00');
     await compose.getByRole('button', { name: '日時を消す' }).click();
     await expect(time).toHaveValue('');
+    // A date without a time reads as empty in the browser: it is said, never taken for "at once".
+    await time.focus();
+    await page.keyboard.type('01012030');
+    await expect(time).toHaveValue('');
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByText('送信する日時は、日付と時刻の両方を入力してください。')).toBeVisible();
+    await expect(compose.getByTestId('compose-confirm')).toHaveCount(0);
+    await compose.getByRole('button', { name: '日時を消す' }).click();
+    await compose.getByRole('button', { name: '依頼内容を確認' }).click();
+    await expect(compose.getByTestId('compose-confirm')).toBeVisible();
+    await expect(compose.getByTestId('preview-send-at')).toHaveCount(0);
+    await compose.getByRole('button', { name: '編集に戻る' }).click();
     await time.fill('2030-01-01T00:00');
     await page.screenshot({ path: '.tmp/mail-schedule-compose-mobile.png', fullPage: true });
     await compose.getByRole('button', { name: '依頼内容を確認' }).click();

@@ -908,7 +908,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     app.addHook('onClose', async () => opened.close());
   }
   // mail.sqlite3 too (2026-12-18, #316): closing the last connection copies its -wal back and removes it; left open,
-  // every stop left the -wal behind. The routes' own stops run after this one and do not use this file.
+  // every stop left the -wal behind. The routes' own onClose stops run after this one and do not use this file; the
+  // scheduled sends, which do, stop before it (preClose, mailbox/routes.ts).
   if (mailbox) {
     const opened = mailbox.store;
     app.addHook('onClose', async () => opened.close());

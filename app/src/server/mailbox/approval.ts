@@ -72,6 +72,8 @@ const REFUSALS_PER_ROUND = 3;
 
 const validation = (message: string, field: string) => new DomainError('validation', message, { field });
 const conflict = () => new DomainError('conflict', '他の人が先にこの依頼を更新しました。最新の内容を確認してから、もう一度操作してください。');
+/** The same form again although its mail did not go out, or was cancelled since: it waits as 未送信 (its files numbered anew). */
+const keptUnsent = () => new DomainError('conflict', 'このメールは送信されず、「承認待ち・予約」に「未送信」で残っています。この画面を閉じて、そこから開き直して送信してください。');
 
 function messageOf(request: Omit<MailSendRequest, 'clientToken' | 'mailboxId'>): MailApprovalMessage {
   return {
@@ -228,6 +230,7 @@ export class MailApprovals {
       decidedAt: row.decided_at,
       sendAt: state === 'scheduled' ? (schedule?.send_at ?? null) : ['pending', 'returned', 'stopped'].includes(state) ? (message.sendAt ?? null) : null,
       ...(schedule?.direct === 1 ? { direct: true } : {}),
+      ...(state === 'scheduled' && schedule?.error ? { delayed: true } : {}),
     };
   }
 
@@ -342,6 +345,7 @@ export class MailApprovals {
   scheduledByToken(user: User, clientToken: string): MailScheduledResponse | null {
     const row = requestBySubmitToken(this.store, clientToken);
     if (!row || row.author_id !== user.id || !this.isDirect(row)) return null;
+    if (row.state === 'stopped') throw keptUnsent();
     return { status: 'scheduled', requestId: row.id, sendAt: scheduleOf(this.store, row.id)?.send_at ?? (JSON.parse(row.message_json) as MailApprovalMessage).sendAt ?? row.created_at };
   }
 
@@ -370,8 +374,11 @@ export class MailApprovals {
   async resubmit(user: User, id: string, request: MailApprovalSubmitRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailApprovalDetail> {
     const row = this.readable(user, id);
     if (row.author_id !== user.id) throw new DomainError('forbidden', '出し直せるのは、書いた本人だけです。');
-    // The same form sent again after its answer was lost.
-    if (row.submit_token === request.clientToken) return this.detail(user, row, now);
+    // The same form sent again: its answer was lost, or it was sent at once and the mail server refused it.
+    if (row.submit_token === request.clientToken) {
+      if (row.state === 'stopped') throw keptUnsent();
+      return this.detail(user, row, now);
+    }
     if ((row.state !== 'returned' && row.state !== 'stopped') || request.expectedVersion !== row.version) throw conflict();
     if (request.mailboxId !== row.mailbox_id) throw validation('出し直すときは、差出人の受信箱を変えられません。変えるときは取り下げて、新しく書いてください。', 'mailboxId');
     const direct = this.isDirect(row) && this.service.writeMailboxes(user).direct.has(row.mailbox_id);
@@ -484,12 +491,15 @@ export class MailApprovals {
     return from;
   }
 
-  /** Hands a request marked "sending" to the mail server, with its own token. Its thread, when it was stored. */
-  private async transmit(row: SendRequestRow, author: User, approver: User | null, now: Date): Promise<string | null> {
+  /**
+   * Hands a request marked "sending" to the mail server, with its own token. Its thread, when it was stored. `dueFrom`:
+   * a mail that goes at its time was checked for that day, so its reply deadline does not stop it when it goes late.
+   */
+  private async transmit(row: SendRequestRow, author: User, approver: User | null, now: Date, dueFrom: Date = now): Promise<string | null> {
     const message = JSON.parse(row.message_json) as MailApprovalMessage;
     const files = requestAttachmentFiles(this.store, row.id).map((a) => ({ filename: a.filename, contentType: a.content_type, content: a.content }));
     const request = { ...message, clientToken: row.send_token, mailboxId: row.mailbox_id };
-    const result = this.isDirect(row) ? await this.sender.sendMail(author, request, files, now) : await this.sender.sendApproved(author, approver, request, files, now);
+    const result = this.isDirect(row) ? await this.sender.sendMail(author, request, files, now, dueFrom) : await this.sender.sendApproved(author, approver, request, files, now, dueFrom);
     return result.threadId;
   }
 
@@ -531,7 +541,9 @@ export class MailApprovals {
       const sendAt = sendTime(request.sendAt, now);
       const message = JSON.parse(row.message_json) as MailApprovalMessage;
       this.sender.check([user, author, ...(approver ? [approver] : [])], this.sendableMailboxOf(row), { ...message, mailboxId: row.mailbox_id }, requestAttachmentFiles(this.store, row.id), new Date(sendAt));
-      if (!changeRequest(this.store, row.id, row.version, ['scheduled'], { schedule: { send_at: sendAt, error: null } }, { actorId: user.id, action: 'rescheduled', detail: sendAt }, at)) throw conflict();
+      // Without an approval there is no wish beside the time: the form shows this one when its author cancels it.
+      const wish = this.isDirect(row) ? { message_json: JSON.stringify({ ...message, sendAt }) } : {};
+      if (!changeRequest(this.store, row.id, row.version, ['scheduled'], { ...wish, schedule: { send_at: sendAt, error: null } }, { actorId: user.id, action: 'rescheduled', detail: sendAt }, at)) throw conflict();
       this.retries.delete(row.id);
     } else {
       if (!changeRequest(this.store, row.id, row.version, ['scheduled'], { state: 'sending' }, { actorId: user.id, action: 'rescheduled' }, at)) throw conflict();
@@ -611,7 +623,7 @@ export class MailApprovals {
     const actorId = row.decided_by ?? row.author_id;
     try {
       if (!author || author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できませんでした。');
-      const threadId = await this.transmit(row, author, approver, now);
+      const threadId = await this.transmit(row, author, approver, now, new Date(sendAt));
       changeRequest(this.store, id, null, ['sending'], { state: 'sent', sent_thread_id: threadId, dropAttachments: true, schedule: { error: null } }, { actorId, action: 'sent_on_time' }, clock().toISOString());
       this.retries.delete(id);
       return 'done';
