@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID, yen } from '../../../shared/books.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID, overAtOnce, yen } from '../../../shared/books.js';
 import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
-import { ITEM_ID, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, type Tx } from '../../../shared/books-ledger.js';
+import { ITEM_ID, ITEM_KIND_LABELS, TX_ID, type Tx } from '../../../shared/books-ledger.js';
 import {
   STATEMENT_CANDIDATE_LIMITS,
+  STATEMENT_LIMITS,
   STATEMENT_FEE_ACCOUNT_NAME,
   STATEMENT_LINE_ID,
   type StatementDepositTwinsResponse,
@@ -13,7 +14,7 @@ import {
   type StatementOpenDepositsResponse,
   type StatementOpenInvoicesResponse,
 } from '../../../shared/books-statements.js';
-import { depositKey, normalizePayerName, rankDeposit, rankInvoicesFor, TRANSFER_FEE_MAX } from '../../../shared/payments.js';
+import { depositKey, normalizePayerName, PAYMENT_LIMITS, rankDeposit, rankInvoicesFor, validateNote } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
 import { stateOf } from '../../payments/store.js';
@@ -67,25 +68,25 @@ const invoiceBody = z.strictObject({
   invoiceVersion: version,
   categoryId: z.string().regex(ACCOUNT_ID),
   allowPartial: z.boolean().optional(),
-  acceptShortNote: z.string().max(200).optional(),
+  /** Sent (even empty): what is short of the invoice is accepted, and the invoice is paid. */
+  acceptShortNote: z.string().max(PAYMENT_LIMITS.note * 2).optional(),
   /** N11: with acceptShortNote, book the difference as 支払手数料 (the 収入 is then the invoice's remaining amount). */
   feeAsExpense: z.boolean().optional(),
 });
 const claimsBody = z.strictObject({
   ...lineRef,
-  claims: z
-    .array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version }))
-    .min(1)
-    .max(BOOKS_LIMITS.settleMax),
+  claims: z.array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version })).min(1),
 });
 const itemBody = z.strictObject({ ...lineRef, itemId: z.string().regex(ITEM_ID), itemVersion: version });
 const plannedBody = z.strictObject({ ...lineRef, txId: z.string().regex(TX_ID), txVersion: version });
 const bulkBody = z.strictObject({
   items: z
-    .array(z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }))
+    .array(z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1) }))
     .min(1)
-    .max(STATEMENT_CANDIDATE_LIMITS.matchBulk),
+    .max(STATEMENT_LIMITS.bulk),
 });
+/** The lines of one action are more than the app's own limit of a body (64 KB). */
+const BULK_BODY = 4 * 1024 * 1024;
 
 /** The label of the import 口座 makes in 入金確認 for a line it confirms (AI の案). */
 export const FROM_STATEMENT_LABEL = '口座の明細から（請求に照合）';
@@ -136,20 +137,17 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     const state = stateOf(invoice);
     if (state !== 'open' && state !== 'partial') conflict('この請求は、もう入金済みか取り消されています。再読み込みしてください。');
     const remaining = invoice.amount_yen - invoice.paid_yen;
-    const shortNote = body.acceptShortNote?.trim() ?? '';
-    const flexible = body.allowPartial === true || shortNote.length > 0;
+    const shortNote = body.acceptShortNote === undefined ? null : paymentsChecked(() => validateNote(body.acceptShortNote, '差額のメモ'));
+    const flexible = body.allowPartial === true || shortNote !== null;
     if (!flexible && remaining !== row.amountYen) {
       conflict('この行の金額は、請求の残りの金額と違います。手数料が引かれた入金・一部の入金は、「請求」の画面で確定してください。');
     }
     if (flexible && row.amountYen > remaining) {
       conflict(`この行の金額（${row.amountYen.toLocaleString('ja-JP')}円）が請求の残額（${remaining.toLocaleString('ja-JP')}円）を超えています。`);
     }
-    // N11: the difference of an accepted shortfall as 支払手数料 — a bank's fee only (at most TRANSFER_FEE_MAX), on an
-    // active 支払手数料. Without one the 収入 is booked as before, and the answer says why (AI の判断).
-    const shortYen = shortNote.length > 0 ? remaining - row.amountYen : 0;
-    if (body.feeAsExpense === true && shortYen > 0 && shortYen > TRANSFER_FEE_MAX) {
-      throw new DomainError('validation', `差額（${yen(shortYen)}）が振込手数料としては大きいため、支払手数料として記帳できません（${yen(TRANSFER_FEE_MAX)} まで）。差額を分けずに確定するときは、印を外してください。`, { field: 'feeAsExpense' });
-    }
+    // N11: the difference of an accepted shortfall as 支払手数料, on an active 支払手数料. Without one the 収入 is booked
+    // as before, and the answer says why (AI の判断).
+    const shortYen = shortNote !== null ? remaining - row.amountYen : 0;
     const feeCategory = body.feeAsExpense === true && shortYen > 0 ? feeAccountOf(ctx) : null;
     const feeNote = body.feeAsExpense === true && shortYen > 0 && !feeCategory ? `科目に「${STATEMENT_FEE_ACCOUNT_NAME}」（有効なもの）が無いので、差額は分けずに、入金の額 ${yen(row.amountYen)} を収入として記帳しました。` : null;
     // 入金確認's deposit of the same bank line, or one made from the line (its key must come out as the line's). The same
@@ -173,7 +171,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     }
     // (1) 入金確認: the one confirmation (payments.sqlite3, then the organization's stage).
     const now = deps.clock();
-    const acceptShort = shortNote.length > 0 && row.amountYen < remaining ? { note: shortNote } : null;
+    const acceptShort = shortNote !== null && row.amountYen < remaining ? { note: shortNote } : null;
     const confirmed = paymentsChecked(() => confirmInvoicePayment(payments, deps.organizations, { invoiceId: invoice.id, expectedVersion: body.invoiceVersion, depositIds: [deposit!.id], acceptShort, actor: user.id, now }));
     if (!confirmed) throw notFound();
     // (2) The books: the 収入, tied to the line. A failure here leaves the deposit confirmed and not booked (see above).
@@ -213,6 +211,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
   app.post('/api/books/ledger/statements/match-claims', async (request) => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(claimsBody, request.body);
+    if (body.claims.length > BOOKS_LIMITS.settleMax) throw new DomainError('validation', overAtOnce('明細の行に結び付けられる', BOOKS_LIMITS.settleMax, body.claims.length), { field: 'claims' });
     if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。', { field: 'claims' });
     const row = ctx.checked(() => openLine(ledger, body.lineId, body.expectedVersion));
     if (row.direction !== 'out') throw new DomainError('validation', '立替の返金と結び付けられるのは、出金の行だけです。', { field: 'lineId' });
@@ -312,7 +311,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
 
   // ---- まとめて照合 (all or nothing)
 
-  app.post('/api/books/ledger/statements/match-bulk', async (request) => {
+  app.post('/api/books/ledger/statements/match-bulk', { bodyLimit: BULK_BODY }, async (request) => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(bulkBody, request.body);
     if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw new DomainError('validation', '同じ行が 2 回あります。', { field: 'items' });
@@ -415,7 +414,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
 
   app.get('/api/books/ledger/statements/deposit-twins', async (request): Promise<StatementDepositTwinsResponse> => {
     const { ledger, user } = openStatements(ctx, request, 'viewer');
-    const toBook = [...candidateSources(ctx, statements, user.id).deposits.values()];
+    const toBook = [...candidateSources(ctx, ledger, statements, user.id).deposits.values()];
     if (toBook.length === 0) return { twins: {} };
     const allIn = statements.liveLines().filter((l) => l.direction === 'in');
     const statuses = lineStatuses(ledger, statements, allIn);

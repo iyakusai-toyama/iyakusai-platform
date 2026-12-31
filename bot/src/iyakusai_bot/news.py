@@ -22,13 +22,12 @@ import time
 import urllib.error
 import urllib.request
 
-from .kiban import KibanFetchError, KibanSettings, _NoRedirect, signed_headers
+from .kiban import MAX_RESPONSE_BYTES, KibanFetchError, KibanSettings, _NoRedirect, signed_headers
 from .screening_logic import extract_json_object
 
 log = logging.getLogger("iyakusai.news")
 
 NEWS_PATH = "/v1/bot/news"
-MAX_RESPONSE_BYTES = 512 * 1024
 
 REPOSITORY = "iyakusai-toyama/iyakusai-platform"      # PR の本文を読む公開リポジトリ(固定。応答の値は使わない)
 GITHUB_API = "https://api.github.com"

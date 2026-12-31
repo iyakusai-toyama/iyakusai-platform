@@ -2,7 +2,6 @@ import { SEND_DUPLICATE, SEND_UNKNOWN } from '../../shared/mailbox.js';
 import { DomainError, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { CommitteeAddresses } from '../mailbox/addresses.js';
-import { APPROVAL_NOTICE_MAX_TARGETS } from '../mailbox/approval-notice.js';
 import type { OutgoingAttachment } from '../mailbox/compose.js';
 import { SendRefusedError, type MailSender } from '../mailbox/send.js';
 import type { MailboxService, People } from '../mailbox/service.js';
@@ -68,8 +67,7 @@ export class CommitteeMailPort implements MailPort {
   reviewers(mailboxId: string, authorId: string): User[] {
     return this.people
       .list()
-      .filter((u) => this.canReview(u, mailboxId, authorId))
-      .slice(0, APPROVAL_NOTICE_MAX_TARGETS);
+      .filter((u) => this.canReview(u, mailboxId, authorId));
   }
 
   reviewed(user: User): string[] {

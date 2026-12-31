@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeedState } from '../../../src/task-service/server/domain/seed.js';
 import { TaskService } from '../../../src/task-service/server/domain/taskService.js';
 import { MemoryStore } from '../../../src/task-service/server/storage/memoryStore.js';
+import { TEXT_MAX, TITLE_MAX } from '../../../src/task-service/shared/limits.js';
 import { FIXED_NOW, FailingStore, TODAY, expectAppError, setup, web } from '../helpers.js';
 
 const EDITOR_A = 'user-member-a1';
@@ -53,7 +54,6 @@ describe('タスクの作成と一覧', () => {
   it.each([
     [{ title: '' }],
     [{ title: '   ' }],
-    [{ title: 'x'.repeat(121) }],
     [{ title: '改行\nを含む' }],
     [{ title: '制御\u0007文字' }],
     [{ title: 123 }],
@@ -62,7 +62,6 @@ describe('タスクの作成と一覧', () => {
     [{ title: 'ok', deadline: '2026-02-30' }],
     [{ title: 'ok', deadline: '2026/10/01' }],
     [{ title: 'ok', deadline: '1999-12-31' }],
-    [{ title: 'ok', requirements: { purpose: 'x'.repeat(2001) } }],
     [null],
     ['text'],
   ])('不正な入力 %j を拒否し、何も保存しない', async (input) => {
@@ -73,6 +72,16 @@ describe('タスクの作成と一覧', () => {
     expect(error.options.details?.length).toBeGreaterThan(0);
     expect(store.saveCount).toBe(before);
     expect(await service.listTasks(EDITOR_A, 'ws-planning')).toHaveLength(5);
+  });
+
+  it('長いタイトルと要件は、上限ちょうどまで受け付け、超えたら保存しない', async () => {
+    const { service } = await setup();
+    await service.createTask(web(EDITOR_A), 'ws-planning', { title: 'あ'.repeat(TITLE_MAX), requirements: { purpose: 'い'.repeat(TEXT_MAX) } });
+    expect(await service.listTasks(EDITOR_A, 'ws-planning')).toHaveLength(6);
+    for (const input of [{ title: 'あ'.repeat(TITLE_MAX + 1) }, { title: 'ok', requirements: { purpose: 'い'.repeat(TEXT_MAX + 1) } }]) {
+      await expectAppError(service.createTask(web(EDITOR_A), 'ws-planning', input), 'VALIDATION');
+    }
+    expect(await service.listTasks(EDITOR_A, 'ws-planning')).toHaveLength(6);
   });
 
   it('閲覧者・未所属・他委員会の編集者は作成できない', async () => {

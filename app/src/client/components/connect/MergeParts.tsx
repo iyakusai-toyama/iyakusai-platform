@@ -93,7 +93,7 @@ export function MergePreview({ rows, onSend, at, onAt, message, unit, busy }: { 
           )}
         </dl>
         <pre className="mail-text compose-preview-body" data-testid="merge-body">
-          {row.body}
+          {row.body || '（本文なし）'}
         </pre>
       </article>
       <details className="line-to-list" open={listOpen} onToggle={(e) => setListOpen((e.currentTarget as HTMLDetailsElement).open)} data-testid="merge-list">

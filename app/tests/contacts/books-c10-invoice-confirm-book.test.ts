@@ -295,7 +295,7 @@ describe('確定して帳簿に記帳する (C-1)', () => {
     const features = await d.call(EDITOR, 'GET', '/api/books/features');
     expect((await d.call(EDITOR, 'PUT', '/api/books/features', { expectedVersion: features.json.version, key: 'statements', enabled: true })).status).toBe(200);
     const seeded = new StatementsStore(d.books);
-    for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+    for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
     const invoice = d.invoiceOf(5_000, 'ｺﾞｳｾｲﾒｲｻｲ');
     const deposit = await d.depositOf('2026-09-17', 4_560, 'ｺﾞｳｾｲﾒｲｻｲ');
     // The bank's statement has the same money (the same day, 摘要 and amount).

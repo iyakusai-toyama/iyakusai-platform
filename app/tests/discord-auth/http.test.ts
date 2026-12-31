@@ -169,10 +169,12 @@ describe('sign-in over HTTP', () => {
     expect(session.json.account.signIn).toEqual(login.json.signIn);
   });
 
-  it('refuses a client after ten failed sign-ins in fifteen minutes, even with the right password', async () => {
+  it('refuses a client after sixty failed sign-ins in fifteen minutes, even with the right password, and says how long to wait', async () => {
     await register(ctx, MEMBER, '21123456');
-    for (let i = 0; i < 10; i += 1) expect((await call('POST', '/api/auth/login', { body: { loginId: `2999999${i}`, password: 'not the password 0' } })).status).toBe(401);
-    expect((await call('POST', '/api/auth/login', { body: { loginId: '21123456', password: PASSWORD } })).status).toBe(429);
+    for (let i = 0; i < 60; i += 1) expect((await call('POST', '/api/auth/login', { body: { loginId: `299999${String(i).padStart(2, '0')}`, password: 'not the password 0' } })).status).toBe(401);
+    const refused = await call('POST', '/api/auth/login', { body: { loginId: '21123456', password: PASSWORD } });
+    expect(refused.status).toBe(429);
+    expect(refused.json.message).toContain('15 分ほど待って');
     expect(ctx.audit.recent(0, 1)[0]).toMatchObject({ kind: 'login_blocked', reason: 'client_limit', loginId: '21123456' });
   });
 
@@ -225,8 +227,35 @@ describe('sign-in records for access administrators', () => {
     // The chair's own request just now is the chair's last access.
     expect(activity.json.accounts[0].lastAccessAt).toBe(new Date(ctx.clock.now).toISOString());
     expect(activity.json.events).toContainEqual(expect.objectContaining({ kind: 'login_failed', reason: 'wrong_password', loginId: '21123456', account: 'iy-00000002', name: '合成 太郎' }));
-    expect(activity.json.limits).toEqual({ accountTriesPer10Min: 5, accountFailuresPerDay: 15, clientFailures: 10, clientWindowMinutes: 15 });
+    expect(activity.json.limits).toEqual({ accountTriesPer10Min: 5, accountFailuresPerDay: 15, clientFailures: 60, clientWindowMinutes: 15 });
     expect(activity.body).not.toContain(PASSWORD);
+  });
+
+  it('are read on to the first one, a page at a time', async () => {
+    const DAY = 86_400_000;
+    const now = Date.now();
+    ctx.clock.now = now;
+    await register(ctx, CHAIR, '20000001');
+    const cookie = cookieOf((await call('POST', '/api/auth/login', { body: { loginId: '20000001', password: PASSWORD } })).headers['set-cookie']);
+    // 700 more than two weeks ago, two in each moment.
+    for (let i = 0; i < 700; i++) ctx.audit.record({ at: now - 20 * DAY - Math.floor(i / 2) * 1_000, kind: 'login_failed', loginId: `3${String(i).padStart(7, '0')}`, account: null, client: null, reason: 'unknown_id' });
+    const first = (await call('GET', '/api/auth/admin/activity', { cookie })).json;
+    expect(first).toMatchObject({ moreEvents: true });
+    expect(first.events.some((e: { loginId: string | null }) => e.loginId?.startsWith('3'))).toBe(false);
+    const ids: string[] = [];
+    let before = first.eventsSince as string;
+    for (let more = true, page = 0; more; page++) {
+      expect(page).toBeLessThan(3);
+      const answer = await call('GET', `/api/auth/admin/activity/events/${encodeURIComponent(before)}`, { cookie });
+      expect(answer.status).toBe(200);
+      const events = answer.json.events as { at: string; loginId: string }[];
+      ids.push(...events.map((e) => e.loginId));
+      before = events.at(-1)!.at;
+      more = answer.json.moreEvents as boolean;
+    }
+    expect(ids).toHaveLength(700);
+    expect(new Set(ids).size).toBe(700);
+    expect((await call('GET', '/api/auth/admin/activity/events/x', { cookie })).status).toBe(400);
   });
 });
 

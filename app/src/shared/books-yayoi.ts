@@ -128,6 +128,8 @@ export interface YayoiLedgerPlan {
   planHash: string;
   missingBridges: YayoiLedgerMissingBridge[];
   unencodable: { number: string; field: string; chars: string }[];
+  /** The transactions whose 摘要 is longer than 弥生 takes: its end is left out of the file (the book keeps it whole). */
+  shortened: string[];
   toFix: YayoiLedgerFixView[];
   exports: YayoiLedgerExportView[];
   bridges: YayoiBridgeSettings;

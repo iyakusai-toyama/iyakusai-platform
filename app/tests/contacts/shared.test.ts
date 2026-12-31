@@ -47,9 +47,17 @@ describe('validateContact', () => {
     expect(field({ emails: [{ label: '', address: 'ok@partner.example' }, { label: '', address: 'no-at-mark' }] })).toBe('emails.1');
     expect(field({ phones: [{ label: '', number: '電話してね' }] })).toBe('phones.0');
     expect(field({ postalCode: '930-01' })).toBe('postalCode');
-    expect(field({ notes: 'x'.repeat(2001) })).toBe('notes');
+    expect(field({ notes: 'x'.repeat(10_001) })).toBe('notes');
     expect(field({ organization: 'a\u0007b' })).toBe('organization');
-    expect(field({ emails: Array.from({ length: 6 }, (_, i) => ({ label: '', address: `p${i}@partner.example` })) })).toBe('emails');
+  });
+
+  it('takes as many addresses, numbers and tags as there are, and says how long a text is when it is too long', () => {
+    const emails = Array.from({ length: 200 }, (_, i) => ({ label: `窓口 ${i}`, address: `p${i}@partner.example` }));
+    const phones = Array.from({ length: 200 }, (_, i) => ({ label: '', number: `076-000-${String(i).padStart(4, '0')}` }));
+    const tags = Array.from({ length: 100 }, (_, i) => `札 ${i}`);
+    const c = validateContact({ ...base, emails, phones, tags, notes: 'あ'.repeat(10_000) });
+    expect([c.emails.length, c.phones.length, c.tags.length, c.notes.length]).toEqual([200, 200, 100, 10_000]);
+    expect(() => validateContact({ ...base, notes: 'あ'.repeat(10_001) })).toThrow(/10,?000 文字までです（いま 10,?001 文字）/);
   });
 
   it('keeps extensions and international numbers', () => {

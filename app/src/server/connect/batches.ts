@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { batchLeft, mergedLength, mergeText, type AlreadyMadeDetails, type BatchChecksResponse, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
+import { batchLeft, BATCHES_DONE_STEP, mergedLength, mergeText, type AlreadyMadeDetails, type BatchChecksResponse, type BatchCounts, type BatchDetail, type BatchKind, type BatchListResponse, type BatchMessage, type BatchState, type BatchSummary, type LineBatchRequest, type MailBatchRequest } from '../../shared/connect.js';
 import { LINE_LIMITS } from '../../shared/line.js';
 import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, parseRecipient } from '../../shared/mailbox.js';
 import { screenMail } from '../../shared/mailScreen.js';
@@ -25,7 +25,6 @@ import { APP_ACTOR, type BatchContent, type BatchItemRow, type BatchOptions, typ
 //   mailbox read the text and every row, and approve or return it. Who reads a batch: its author and, when it needed an
 //   approval, those reviewers. Anyone else gets "not found".
 
-const FINISHED_LIST = 30;
 /** How often the lanes are looked at: waits that are over, and what a restart left. */
 export const BATCH_ROUND_MS = 5_000;
 const RETRY_FIRST_MS = 60_000;
@@ -115,7 +114,7 @@ export class Batches {
       state: row.state,
       version: row.version,
       from: this.box(row),
-      title: row.kind === 'mail' ? row.subject : (row.body.trim().split('\n')[0] ?? '').slice(0, 60),
+      title: row.kind === 'mail' ? row.subject : (row.body.trim().split('\n')[0] ?? '').slice(0, 60) || '（本文なし）',
       source: row.source,
       count: Object.values(counts).reduce((n, c) => n + c, 0),
       counts,
@@ -168,14 +167,16 @@ export class Batches {
     };
   }
 
-  list(user: User, kind: BatchKind): BatchListResponse {
-    if (user.disabled || !this.deps.ports[kind]) return { review: [], open: [], done: [] };
+  list(user: User, kind: BatchKind, doneCount = BATCHES_DONE_STEP): BatchListResponse {
+    if (user.disabled || !this.deps.ports[kind]) return { review: [], open: [], done: [], doneMore: false };
     // Of the batches this person approved, the ones that go out or went out (not one they sent back).
     const view = (rows: BatchRow[]) => rows.filter((r) => r.author_id === user.id || (this.canReview(user, r) && !['returned', 'withdrawn'].includes(r.state))).map((r) => this.summary(user, r));
+    const done = this.store.ofPerson(kind, user.id, ['done', 'stopped', 'withdrawn'], doneCount + 1);
     return {
       review: view(kind === 'mail' ? this.store.inStates('mail', ['pending']).filter((r) => this.canReview(user, r)) : []),
       open: view(this.store.ofPerson(kind, user.id, ['pending', 'returned', 'sending', 'paused'], 1000)),
-      done: view(this.store.ofPerson(kind, user.id, ['done', 'stopped', 'withdrawn'], FINISHED_LIST)),
+      done: view(done.slice(0, doneCount)),
+      doneMore: done.length > doneCount,
     };
   }
 
@@ -245,7 +246,7 @@ export class Batches {
 
   private note(value: string): string {
     const note = value.replace(/\r\n/g, '\n').trim();
-    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
+    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`, 'note');
     return note;
   }
 
@@ -337,7 +338,7 @@ export class Batches {
     return this.get(user, id);
   }
 
-  /** The author's new version of a returned batch, asked again (or sent, when their mail no longer needs an approval). */
+  /** The author's new version of a returned batch (its From mailbox too), asked again, or sent when their mail from there needs no approval. */
   resubmit(user: User, id: string, request: MailBatchRequest, attachments: OutgoingAttachment[]): BatchDetail {
     const port = this.deps.ports.mail;
     const row = this.readable(user, id);
@@ -348,13 +349,12 @@ export class Batches {
       return this.detail(user, row);
     }
     if (row.state !== 'returned' || request.expectedVersion !== row.version) throw conflict();
-    if (request.mailboxId !== row.box_id) throw validation('出し直すときは、差出人の受信箱を変更できません。変更するときは取り下げて、新しく作成してください。', 'mailboxId');
-    const approval = port.mode(user, row.box_id) === 'approval';
+    const approval = port.mode(user, request.mailboxId) === 'approval';
     const keep = new Set(request.keepAttachments ?? []);
     const files: NewFile[] = [...this.store.fileContents(row.id).filter((f) => keep.has(f.idx)), ...attachments.map(newFile)];
     const { content, items } = this.mailContent(user, request, files, approval);
     const history: NewHistory[] = [{ actorId: user.id, action: approval ? 'resubmitted' : 'started', detail: content.note || null }];
-    if (!this.store.replace(row.id, row.version, { state: approval ? 'pending' : 'sending', approval }, content, items, files, history, this.at())) throw conflict();
+    if (!this.store.replace(row.id, row.version, { state: approval ? 'pending' : 'sending', boxId: request.mailboxId, approval }, content, items, files, history, this.at())) throw conflict();
     if (approval) this.notify('requested', user, row.id);
     else this.kick('mail');
     return this.get(user, row.id);
@@ -399,7 +399,7 @@ export class Batches {
 
   private comment(value: string, label: string): string {
     const text = value.replace(/\r\n/g, '\n').trim();
-    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`${label}は ${MAIL_APPROVAL_COMMENT_MAX} 文字以内にしてください。`, 'comment');
+    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`${label}は ${MAIL_APPROVAL_COMMENT_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`, 'comment');
     return text;
   }
 
@@ -417,8 +417,7 @@ export class Batches {
   returnToAuthor(user: User, id: string, version: number, comment: string): BatchDetail {
     const row = this.reviewable(user, id, version);
     const text = this.comment(comment, '差し戻しの理由');
-    if (!text) throw validation('差し戻す理由（修正してほしい所）を書いてください。', 'comment');
-    if (!this.store.change(row.id, version, ['pending'], { state: 'returned', comment: text, decided_by: user.id }, [{ actorId: user.id, action: 'returned', detail: text }], this.at())) throw conflict();
+    if (!this.store.change(row.id, version, ['pending'], { state: 'returned', comment: text || null, decided_by: user.id }, [{ actorId: user.id, action: 'returned', detail: text || null }], this.at())) throw conflict();
     this.notify('returned', user, row.id);
     return this.get(user, row.id);
   }

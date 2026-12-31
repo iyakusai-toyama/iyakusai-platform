@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkSplitParts, type FileboxItemView, type FileboxList, type FileboxSplitResponse } from '../../src/shared/books-filebox.js';
+import { checkSplitParts, FILEBOX_LIMITS, type FileboxItemView, type FileboxList, type FileboxSplitResponse } from '../../src/shared/books-filebox.js';
 import { demoPagesPdf, demoReceiptPng } from '../../src/server/books/filebox/demo.js';
 import { FileboxPdfError, openFileboxPdf } from '../../src/server/books/filebox/pdf.js';
 import { fileboxStore } from '../../src/server/books/filebox/store.js';
@@ -199,6 +199,24 @@ describe('ページで分ける: cutting', () => {
     expect(back.json.message).toContain('未処理に戻せません');
   });
 
+  it('cuts a scan of 60 receipts at once, and says how many pages there may be when there are more (2026-12-31)', async () => {
+    on();
+    const pages = (n: number) => demoPagesPdf(Array.from({ length: n }, (_, i) => [`RECEIPT ${i + 1}`]));
+    const each = (n: number) => Array.from({ length: n }, (_, i) => ({ first: i + 1, last: i + 1 }));
+    const scan = await upload(EDITOR_C, 'スキャン_60枚.pdf', pages(60));
+    const done = await split(EDITOR_C, scan, each(60));
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect((done.json as FileboxSplitResponse).parts).toHaveLength(60);
+    const long = await upload(EDITOR_C, 'スキャン_長い.pdf', pages(FILEBOX_LIMITS.splitPages + 1));
+    expect(long).toMatchObject({ pages: FILEBOX_LIMITS.splitPages + 1, canSplit: false });
+    const refused = await split(EDITOR_C, long, [{ first: 1, last: 2 }, { first: 3, last: FILEBOX_LIMITS.splitPages }]);
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toContain(`この PDF は ${FILEBOX_LIMITS.splitPages + 1} ページ`);
+    expect((await detail(long.id)).item).toMatchObject({ state: 'open', splitInto: [] });
+    // Nothing half-written is left beside the receipts.
+    expect(readdirSync(books.receiptsDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('takes only parts that cover every page once, in order', async () => {
     on();
     const scan = await upload(EDITOR_C, 'スキャン.pdf', SCAN);
@@ -280,12 +298,18 @@ describe('ページで分ける: cutting', () => {
       [1, p23!.no, 'スキャン_p2-3_p1.pdf'],
       [1, p23!.no, 'スキャン_p2-3_p2.pdf'],
     ]);
-    // The limits of what is made, one file and all together (pdf.ts; small limits here instead of 10 MB and 40 MB).
+    // The limits of what is made, one file and all together (pdf.ts; small limits here instead of the real ones).
     const pdf = await openFileboxPdf(SCAN);
     const parts = [{ first: 1, last: 1 }, { first: 2, last: 2 }, { first: 3, last: 3 }];
-    const sizes = (await pdf.cut(parts)).map((d) => d.length);
-    await expect(pdf.cut(parts, { each: Math.max(...sizes) - 1, total: 1e9 })).rejects.toThrow(FileboxPdfError);
-    await expect(pdf.cut(parts, { each: 1e9, total: sizes[0]! + sizes[1]! })).rejects.toThrow('合わせて大きすぎます');
+    const sizesOf = async (limits?: { each: number; total: number }) => {
+      const sizes: number[] = [];
+      for await (const d of pdf.cut(parts, limits)) sizes.push(d.length);
+      return sizes;
+    };
+    const sizes = await sizesOf();
+    expect(sizes).toHaveLength(3);
+    await expect(sizesOf({ each: Math.max(...sizes) - 1, total: 1e9 })).rejects.toThrow(FileboxPdfError);
+    await expect(sizesOf({ each: 1e9, total: sizes[0]! + sizes[1]! })).rejects.toThrow('合わせて大きすぎます');
   });
 
   it('works the same on the single-entry book (版 2): each file attached to its own transaction', async () => {

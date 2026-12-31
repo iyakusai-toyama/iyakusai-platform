@@ -119,6 +119,19 @@ describe('each kind of row', () => {
     expect(JSON.parse(history[0]!.detail)).toMatchObject({ imported: 3, rows: txs.map((t, i) => `H-00${i + 1}→${t.number}`).join('、') });
   });
 
+  it('a long 摘要 comes in whole; one too long for the book is said on its row, never cut (2026-12-31)', async () => {
+    const b = await backupApp();
+    const long = '合成の長い摘要'.repeat(200);
+    b.type(1, spending({ memo: long }));
+    const res = ok(await b.take(await b.read(), [{ number: 'H-001', choice: 'import' }]));
+    expect(b.ledger.tx(res.plan.rows[0]!.done!.tx!.id)!.memo).toBe(long);
+    b.type(2, spending({ amount: 3_400, memo: 'あ'.repeat(2_001) }));
+    const plan = await b.read();
+    expect(b.row(plan, 2).written.memo).toHaveLength(2_001);
+    expect(b.row(plan, 2)).toMatchObject({ state: 'fix', selected: false, message: expect.stringMatching(/摘要は 2,?000 ?文字/) });
+    expect((await b.take(plan, [{ number: 'H-002', choice: 'import' }])).status).toBe(422);
+  });
+
   it('an account with a 表示名 is chosen with its bank in front; a row that still has the name before that is said, not guessed', async () => {
     const b = await backupApp();
     const main = b.books.createAccount({ name: '普通預金', sub: 'ごうせい銀行 本店営業部 _01', kind: 'asset', group: '現金及び預金', money: true, label: 'メインの口座', taxClass: '対象外', active: true }, EDITOR, W.now).id;
@@ -136,7 +149,7 @@ describe('each kind of row', () => {
     expect(txs[1]).toMatchObject({ kind: 'move', accountId: b.id('現金'), toAccountId: main, amountYen: 10_000 });
   });
 
-  it('cash goes through 現金（金庫） when it is on: the person who watched, from the amount set on', async () => {
+  it('cash goes through 現金（金庫） and keeps the second check without a named witness', async () => {
     const b = await backupApp({ features: { cash: true } });
     b.books.setSetting('cash.checkYen', 10_000);
     b.type(1, spending());
@@ -145,19 +158,17 @@ describe('each kind of row', () => {
     expect(plan.checkYen).toBe(10_000);
     expect(plan.people.map((p) => p.id)).toContain(VIEWER);
     expect(plan.people.map((p) => p.id)).not.toContain(EDITOR);
-    expect([b.row(plan, 1).witness, b.row(plan, 2).witness]).toEqual(['optional', 'required']);
+    expect([b.row(plan, 1).witness, b.row(plan, 2).witness]).toEqual(['optional', 'optional']);
     const rows = [{ number: 'H-001', choice: 'import' }, { number: 'H-002', choice: 'import' }];
     const before = counts(b);
-    const without = await b.take(plan, rows);
-    expect([without.status, without.json.message]).toEqual([422, 'H-002：立ち会った人を選んでください。']);
     expect((await b.take(plan, [{ ...rows[1]!, witnessId: EDITOR }])).json.message).toBe('H-002：立ち会った人に自分は選べません。');
     expect((await b.take(plan, [{ ...rows[1]!, witnessId: 'u-editor-a' }])).status).toBe(422);
     expect(counts(b)).toEqual(before);
-    const res = ok(await b.take(plan, [rows[0], { ...rows[1]!, witnessId: VIEWER }]));
+    const res = ok(await b.take(plan, rows));
     const tx = b.ledger.tx(b.row(res.plan, 2).done!.tx!.id)!;
     expect(tx).toMatchObject({ source: 'cash', amountYen: 12_000, accrualDate: '2026-11-30' });
-    const entry = b.books.db.prepare('SELECT * FROM cash_entries WHERE tx_id=?').get(tx.id) as { witness_id: string; needs_check: number };
-    expect(entry).toMatchObject({ witness_id: VIEWER, needs_check: 1 });
+    const entry = b.books.db.prepare('SELECT * FROM cash_entries WHERE tx_id=?').get(tx.id) as { witness_id: string | null; needs_check: number };
+    expect(entry).toMatchObject({ witness_id: null, needs_check: 1 });
     expect((b.books.db.prepare("SELECT detail_json AS detail FROM history WHERE action='cash_entered' ORDER BY id DESC LIMIT 1").get() as { detail: string }).detail).toContain('"backup":"H-002"');
   });
 
@@ -421,10 +432,11 @@ describe('again', () => {
   it('a row left out keeps its reason, and can be taken in after all', async () => {
     const b = await backupApp();
     b.type(1, spending());
+    b.type(2, spending({ memo: '理由を残さない合成の行' }));
     const plan = await b.read();
-    expect((await b.take(plan, [{ number: 'H-001', choice: 'skip', reason: '  ' }])).json.message).toContain('取り込まない理由を書いてください');
-    const res = ok(await b.take(plan, [{ number: 'H-001', choice: 'skip', reason: '練習で書いた行' }]));
+    const res = ok(await b.take(plan, [{ number: 'H-001', choice: 'skip', reason: '練習で書いた行' }, { number: 'H-002', choice: 'skip' }]));
     expect(b.row(res.plan, 1)).toMatchObject({ state: 'skipped', selected: false, done: { reason: '練習で書いた行', tx: null } });
+    expect(b.row(res.plan, 2)).toMatchObject({ state: 'skipped', selected: false, done: { reason: '', tx: null } });
     b.type(1, { amount: 1_500 });
     const next = await b.read();
     expect(b.row(next, 1)).toMatchObject({ state: 'ready', selected: false, notes: [expect.stringContaining('前は「取り込まない」にしていました（練習で書いた行）')] });
@@ -442,7 +454,7 @@ describe('all or none', () => {
     b.type(3, spending({ amount: 3_000, memo: '合成の三つ目' }));
     const plan = await b.read();
     const before = counts(b);
-    const res = await b.take(plan, [{ number: 'H-001', choice: 'import' }, { number: 'H-003', choice: 'import' }, { number: 'H-002', choice: 'import' }]);
+    const res = await b.take(plan, [{ number: 'H-001', choice: 'import' }, { number: 'H-003', choice: 'import' }, { number: 'H-002', choice: 'import', witnessId: EDITOR }]);
     expect(res.status).toBe(422);
     expect(counts(b)).toEqual(before);
     expect((await b.read()).rows.map((r) => r.state)).toEqual(['ready', 'ready', 'ready']);

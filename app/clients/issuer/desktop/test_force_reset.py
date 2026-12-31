@@ -108,6 +108,20 @@ class ForcedResetGuiTests(unittest.TestCase):
         self.app._preview_confirmation.set('物品台帳を強制リセット')
         self.assertTrue(self.app._preview_apply_button.instate(['disabled']))
 
+    def test_adding_or_updating_applies_straight_from_the_preview(self):
+        for mode, confirmation in (('update', '変更を反映'), ('overwrite', '上書きを実行')):
+            with self.subTest(mode=mode):
+                self.applied.clear()
+                self.app.show_server_preview({'preview': self.preview(mode), 'items': [], 'target': None})
+                self.app._preview_dialog.withdraw()
+                self.assertFalse(self.app._preview_apply_button.instate(['disabled']))
+                self.app._preview_apply_button.invoke()
+                self.assertEqual(self.applied, [('reviewed-token', confirmation)])
+                self.app.show_server_preview({'preview': self.preview(mode, blocked=1), 'items': [], 'target': None})
+                self.app._preview_dialog.withdraw()
+                self.assertTrue(self.app._preview_apply_button.instate(['disabled']))
+                self.app._preview_dialog.destroy()
+
 
 if __name__ == '__main__':
     unittest.main()

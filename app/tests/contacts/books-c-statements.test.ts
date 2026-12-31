@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LineRef } from '../../src/shared/books-ledger.js';
-import { readStatementLine } from '../../src/shared/books-statements.js';
+import { readStatementLine, STATEMENT_LIMITS } from '../../src/shared/books-statements.js';
 import { decodeCsvBytes, parseCsvRecords } from '../../src/shared/organizations.js';
 import { guessHeaderRow, guessStatementMapping, readStatementRow } from '../../src/shared/payments.js';
 import { encodeShiftJis } from '../../src/server/books/yayoi.js';
@@ -59,7 +59,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
   const books = demo.ledger;
   // The demo's own statement (statements/demo.ts) is taken back: each test starts from an empty statement.
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -383,7 +383,7 @@ describe('口座：明細の取り込み（A-1）', () => {
     // One stale version stops the whole set; so do the same line twice and a note too long.
     expect((await exclude([{ id: a.id, expectedVersion: 1 }, { id: b.id, expectedVersion: 2 }])).status).toBe(409);
     expect((await exclude([{ id: a.id, expectedVersion: 1 }, { id: a.id, expectedVersion: 1 }])).status).toBe(422);
-    expect((await exclude([{ id: a.id, expectedVersion: 1 }], 'あ'.repeat(201))).status).toBe(422);
+    expect((await exclude([{ id: a.id, expectedVersion: 1 }], 'あ'.repeat(STATEMENT_LIMITS.note + 1))).status).toBe(422);
     expect((await linesOf(bank)).counts).toEqual({ open: 3, booked: 0, excluded: 0 });
 
     expect((await exclude([{ id: a.id, expectedVersion: 1 }, { id: b.id, expectedVersion: 1 }], '利息と手数料は月末にまとめて記帳')).json).toEqual({ excluded: 2 });

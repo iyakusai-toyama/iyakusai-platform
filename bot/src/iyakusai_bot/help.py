@@ -80,7 +80,7 @@ def build_help_embed(ai_enabled: bool, haiku_enabled: bool = False,
                 "Claude が説明に合わせて、ポスター・案内図・看板・値段表・図解などを描きます(PNG と編集用 SVG)。\n"
                 "例: `/image 説明:模擬店の値段表。焼きそば300円・フランク200円。赤と黄色で元気に 縦横比:縦長(9:16)`\n"
                 "日本語の文字はきれいに入りますが、写真風・写実的な絵は作れません。\n"
-                "-# 1 人 1 日の枚数に上限あり。文字・数字・日付は使う前に必ず確認"
+                "-# 文字・数字・日付は使う前に必ず確認"
             ),
             inline=False,
         )
@@ -89,7 +89,7 @@ def build_help_embed(ai_enabled: bool, haiku_enabled: bool = False,
         value=(
             "`/remind add 期限: 内容:` で登録(`対象:` で他の人宛、`繰り返し:` で定期化)。\n"
             "通知は **前日 → 期限時刻 → 超過中は24時間ごと**。\n"
-            "`/remind list`(一覧) `/remind done id:`(完了) `/remind delete id:`(削除)"
+            "`/remind list`(一覧) `/remind done id:`(完了) `/remind delete id:`(削除)。完了と削除は委員なら誰でもできます"
         ),
         inline=False,
     )

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksSettings, type DepositsBookResponse, type DepositToBook } from '../../../shared/books';
+import { yen, type AccountView, type BooksSettings, type DepositsBookResponse, type DepositToBook } from '../../../shared/books';
 import type { StatementDepositTwinsResponse } from '../../../shared/books-statements';
+import { feeSized } from '../../../shared/payments';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -16,7 +17,7 @@ import { FeeChoice } from './statements/FeeChoice';
 // disabled, with an example in the field that read as if it were filled in).
 // 2026-12-20 (記帳テスト N11): on the single-entry book, a deposit confirmed on 入金確認 with the shortfall accepted (請求
 // 5,000円・入金 4,560円) says the invoice's amount and the difference, and offers to book the difference as 支払手数料
-// (FeeChoice, on by default): the 収入 is then the invoice's amount. Each row's choice is sent with まとめて記帳.
+// (FeeChoice, on by default while it is of a bank fee's size): the 収入 is then the invoice's amount. Each row's choice is sent with まとめて記帳.
 
 interface Deposits {
   paymentsAvailable: boolean;
@@ -76,8 +77,8 @@ export function DepositsPane({
   const [undoing, setUndoing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [reasonAsked, setReasonAsked] = useState(false);
-  /** N11: the deposits whose difference is not to be booked as 支払手数料 (the default is to book it). */
-  const [feeOff, setFeeOff] = useState<Set<string>>(new Set());
+  /** N11: whether each deposit's difference is booked as 支払手数料, where chosen (else: when it is of a fee's size). */
+  const [feeChosen, setFeeChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moneyOf = (d: DepositToBook) => money[d.depositId] ?? data?.settings.depositMoneyAccountId ?? '';
@@ -94,7 +95,7 @@ export function DepositsPane({
     try {
       const text = await fn();
       setPicked(new Set());
-      setFeeOff(new Set());
+      setFeeChosen(new Map());
       setMarking(null);
       setNote('');
       setUndoing(null);
@@ -111,11 +112,12 @@ export function DepositsPane({
   };
   /** N11: whether a deposit's difference can be split here (版 '2', an active 支払手数料), and whether it is. */
   const feeShown = (d: DepositToBook) => ledger && typeof d.feeYen === 'number';
+  const feeOn = (d: DepositToBook) => feeChosen.get(d.depositId) ?? feeSized(d.feeYen ?? 0);
   const feeSent = (d: DepositToBook) => feeShown(d) && Boolean(data.feeAccountId);
   const book = () =>
     run(async () => {
       const res = await api<DepositsBookResponse>('POST', `${base}/book`, {
-        items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d), ...(feeSent(d) ? { feeAsExpense: !feeOff.has(d.depositId) } : {}) })),
+        items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d), ...(feeSent(d) ? { feeAsExpense: feeOn(d) } : {}) })),
       });
       const fees = res.fees ?? [];
       const feeWords = fees.length > 0 ? `差額は支払手数料として記帳しました（${fees.map((f) => `${f.number} ${yen(f.amountYen)}`).join('・')}）。収入は請求の額です。` : '';
@@ -139,7 +141,6 @@ export function DepositsPane({
             <input
               type="text"
               value={reason}
-              maxLength={200}
               placeholder="例：入金確認で確定を取り消したため"
               onChange={(e) => {
                 setReason(e.target.value);
@@ -264,15 +265,8 @@ export function DepositsPane({
                     lineYen={d.amountYen}
                     remainingYen={d.amountYen + d.feeYen!}
                     feeAccount={Boolean(data.feeAccountId)}
-                    on={!feeOff.has(d.depositId)}
-                    onChange={(on) =>
-                      setFeeOff((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.delete(d.depositId);
-                        else next.add(d.depositId);
-                        return next;
-                      })
-                    }
+                    on={feeOn(d)}
+                    onChange={(on) => setFeeChosen((prev) => new Map(prev).set(d.depositId, on))}
                     testId="deposits-fee"
                   />
                 </div>
@@ -310,8 +304,8 @@ export function DepositsPane({
                   {marking === d.depositId ? (
                     <div className="pay-row-extra">
                       <label>
-                        メモ（どこに記帳したか）
-                        <input type="text" value={note} maxLength={BOOKS_LIMITS.note} placeholder="弥生で記帳済み" onChange={(e) => setNote(e.target.value)} autoFocus />
+                        メモ（任意。どこに記帳したか）
+                        <input type="text" value={note} placeholder="弥生で記帳済み" onChange={(e) => setNote(e.target.value)} autoFocus />
                       </label>
                       <div className="actions">
                         <button type="button" disabled={busy} onClick={() => void run(async () => { await api('POST', `${base}/mark`, { depositId: d.depositId, note }); return `${d.orgName} の入金を「別に記帳済み」にしました。`; })}>

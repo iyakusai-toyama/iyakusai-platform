@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { BatchDetail } from '../../src/shared/connect.js';
 import type { BroadcastOptionsResponse } from '../../src/shared/line.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
@@ -6,6 +6,12 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // The full demo uses synthetic sheets, mail, and LINE conversations. The fixture blocks external requests.
 test.use({ server: 'bank' });
 test.beforeEach(async ({ page }) => resetSample(page));
+
+/** The check before sending asks for a tick only when it found something. */
+async function tickIfAsked(scope: Page | Locator, id: string): Promise<void> {
+  const tick = scope.getByTestId(id);
+  if ((await tick.count()) > 0) await tick.check();
+}
 
 async function submitBatch(page: Page, kind: 'mail' | 'line', button: string): Promise<BatchDetail> {
   const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/connect/batches/${kind}`));
@@ -80,7 +86,7 @@ test('mail merge can leave an empty sheet tab, and sends only the selected previ
   await expect(compose.getByTestId('merge-subject')).toHaveText('合成研究会「サンプル」へのご案内');
   await expect(compose.getByTestId('merge-body')).toContainText('ブースは A-1番 です。');
   await page.screenshot({ path: '.tmp/connect-mail-preview.png' });
-  await compose.getByTestId('compose-confirm').check();
+  await tickIfAsked(compose, 'compose-confirm');
   await submitBatch(page, 'mail', 'compose-send');
   await page.getByRole('button', { name: '進み具合を見る' }).click();
   await expect(page.getByTestId('batch-progress-text')).toContainText('送信済み');
@@ -125,7 +131,7 @@ test('a merge that needs an approval is returned, asked for again, and goes out 
   await compose.getByTestId('compose-subject').fill('{団体名} 様へのご案内');
   await compose.getByTestId('compose-body').fill('金額は {金額} 円です。');
   await compose.getByTestId('compose-check').click();
-  await compose.getByTestId('compose-confirm').check();
+  await tickIfAsked(compose, 'compose-confirm');
   const asked = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/connect/batches/mail'));
   await compose.getByTestId('compose-send').click();
   const { id } = (await (await asked).json()) as BatchDetail;
@@ -153,14 +159,14 @@ test('a merge that needs an approval is returned, asked for again, and goes out 
   await expect(compose.getByTestId('compose-body')).toHaveValue(/金額は \{金額\} 円です。/);
   await compose.getByTestId('compose-body').fill('金額は {金額} 円、期限は 1 月 15 日です。');
   await compose.getByTestId('compose-check').click();
-  await compose.getByTestId('compose-confirm').check();
+  await tickIfAsked(compose, 'compose-confirm');
   await compose.getByTestId('compose-send').click();
   await expect.poll(async () => (await detail()).state).toBe('pending');
 
   await as('u-full');
   await page.getByTestId('batch-item-show').click();
   await expect(page.getByTestId('batch-item-body')).toContainText('金額は 3,000 円、期限は 1 月 15 日です。');
-  await page.getByTestId('batch-confirm').check();
+  await tickIfAsked(page, 'batch-confirm');
   await page.getByTestId('batch-approve').click();
   await expect(page.getByTestId('batch-message')).toBeInViewport();
   await expect.poll(async () => (await detail()).counts.sent, { timeout: 15_000 }).toBe(1);
@@ -219,14 +225,14 @@ for (const kind of ['mail', 'line'] as const) {
     if (kind === 'mail') await form.getByTestId('compose-subject').fill('ご案内');
     await form.getByTestId(at.body).fill('1 回目の内容です。');
     await form.getByTestId(at.check).click();
-    await form.getByTestId(at.confirm).check();
+    await tickIfAsked(form, at.confirm);
     await form.getByTestId(at.send).click();
     await expect(form.getByTestId(at.message)).toContainText('もう一度押すと確認できます');
 
     await form.getByRole('button', { name: '編集に戻る' }).click();
     await form.getByTestId(at.body).fill('変更した内容です。');
     await form.getByTestId(at.check).click();
-    await form.getByTestId(at.confirm).check();
+    await tickIfAsked(form, at.confirm);
     await form.getByTestId(at.send).click();
     await expect(form.getByTestId(at.message)).toContainText('そのあとで変更した内容は、送信していません。');
     expect(answers).toEqual([201, 409]);
@@ -282,6 +288,6 @@ test('at 375 pixels a LINE row with several possible conversations needs an expl
   await expect(form.getByTestId('merge-body')).toHaveText('集合は 10:00 です。');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.screenshot({ path: '.tmp/connect-line-preview-375.png' });
-  await form.getByTestId('broadcast-confirm').check();
+  await tickIfAsked(form, 'broadcast-confirm');
   await submitBatch(page, 'line', 'broadcast-send');
 });

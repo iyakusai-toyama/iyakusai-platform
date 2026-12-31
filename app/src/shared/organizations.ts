@@ -2,6 +2,7 @@
 // departments and other parties, in one list for the whole committee. The rules shared by the server (checks,
 // the stages of each kind, the placeholders of a mail template, the import plan) and the screen (the same
 // messages before a request is sent). Synthetic data only in tests; no personal data in this file.
+import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from './mailbox.js';
 
 export const ORG_KINDS = ['sponsor', 'donor', 'exhibitor', 'vendor', 'university', 'other'] as const;
 export type OrgKind = (typeof ORG_KINDS)[number];
@@ -27,23 +28,25 @@ export function defaultStatus(kind: OrgKind): string {
 }
 
 export const ORG_LIMITS = {
-  name: 100,
-  department: 40,
-  nextAction: 200,
-  content: 500,
-  notes: 2000,
-  status: 20,
-  templateName: 40,
-  templateSubject: 200,
-  templateBody: 20_000,
+  name: 200,
+  department: 100,
+  nextAction: 1000,
+  content: 10_000,
+  notes: 10_000,
+  status: 100,
+  templateName: 200,
+  /** As long as any mail (the text after the placeholders are filled in is checked again per organization). */
+  templateSubject: MAIL_SUBJECT_MAX,
+  templateBody: MAIL_BODY_MAX,
   /** Rows in one import (not counting the header). */
-  importRows: 1000,
-  importColumns: 60,
+  importRows: 5000,
+  /** The screen sends only the columns used in the import. */
+  importColumns: 1000,
   fiscalYearMin: 2000,
   fiscalYearMax: 2100,
   amountMax: 999_999_999,
   pageSizeMax: 100,
-  query: 100,
+  query: 500,
   /** Rows sent in one request of a batch; the screen repeats the request until the batch is finished. */
   sendChunk: 5,
 } as const;
@@ -111,14 +114,14 @@ const USER_ID = /^[a-z0-9-]{1,40}$/;
 const CONTACT_ID = /^ct_[0-9a-f]{16}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Text as one line (spaces collapsed) or as several lines. Empty is allowed here; the caller decides. */
-export function cleanText(value: unknown, max: number, label: string, multiline = false): string {
+/** Text as one line (spaces collapsed) or as several lines. Empty is allowed here; the caller decides. `field`: where the form shows a refusal. */
+export function cleanText(value: unknown, max: number, label: string, multiline = false, field: keyof OrgInput | null = null): string {
   if (value === undefined || value === null) return '';
-  if (typeof value !== 'string') throw new OrgValidationError(null, `${label}の形式が正しくありません。`);
+  if (typeof value !== 'string') throw new OrgValidationError(field, `${label}の形式が正しくありません。`);
   const normalized = value.normalize('NFC').replace(/\r\n?/g, '\n');
   const text = multiline ? normalized.trim() : normalized.replace(/\s+/g, ' ').trim();
-  if ((multiline ? CONTROL_EXCEPT_NEWLINE : CONTROL).test(text) || DECEPTIVE.test(text)) throw new OrgValidationError(null, `${label}に使えない文字があります。`);
-  if (text.length > max) throw new OrgValidationError(null, `${label}は ${max} 文字までです。`);
+  if ((multiline ? CONTROL_EXCEPT_NEWLINE : CONTROL).test(text) || DECEPTIVE.test(text)) throw new OrgValidationError(field, `${label}に使えない文字があります。`);
+  if (text.length > max) throw new OrgValidationError(field, `${label}は ${max.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。`);
   return text;
 }
 
@@ -144,7 +147,7 @@ export function statusFor(kind: OrgKind, value: unknown): string {
     if (!stages.includes(value)) return fail('status', `状態「${value}」は ${ORG_KIND_LABELS[kind]} にはありません。`);
     return value;
   }
-  const free = cleanText(value, ORG_LIMITS.status, '状態');
+  const free = cleanText(value, ORG_LIMITS.status, '状態', false, 'status');
   if (!free) return fail('status', '状態を入力してください。');
   return free;
 }
@@ -161,9 +164,9 @@ export function validateOrg(input: unknown): OrgInput {
   if (typeof o.fiscalYear !== 'number' || !Number.isInteger(o.fiscalYear) || o.fiscalYear < ORG_LIMITS.fiscalYearMin || o.fiscalYear > ORG_LIMITS.fiscalYearMax) {
     return fail('fiscalYear', '年度は西暦の数字で入力してください（例: 2026）。');
   }
-  const name = cleanText(o.name, ORG_LIMITS.name, '団体名');
+  const name = cleanText(o.name, ORG_LIMITS.name, '団体名', false, 'name');
   if (!name) return fail('name', '団体名を入力してください。');
-  const department = cleanText(o.department, ORG_LIMITS.department, '委員会側の部局');
+  const department = cleanText(o.department, ORG_LIMITS.department, '委員会側の部局', false, 'department');
   let ownerId: string | null = null;
   if (o.ownerId !== undefined && o.ownerId !== null && o.ownerId !== '') {
     if (typeof o.ownerId !== 'string' || !USER_ID.test(o.ownerId)) return fail('ownerId', '委員会側の担当の形式が正しくありません。');
@@ -182,14 +185,14 @@ export function validateOrg(input: unknown): OrgInput {
     }
     amountYen = o.amountYen;
   }
-  const content = cleanText(o.content, ORG_LIMITS.content, '協賛の内容', true);
-  const nextAction = cleanText(o.nextAction, ORG_LIMITS.nextAction, '次の対応');
+  const content = cleanText(o.content, ORG_LIMITS.content, '協賛の内容', true, 'content');
+  const nextAction = cleanText(o.nextAction, ORG_LIMITS.nextAction, '次の対応', false, 'nextAction');
   let nextDue: string | null = null;
   if (o.nextDue !== undefined && o.nextDue !== null && o.nextDue !== '') {
     if (typeof o.nextDue !== 'string' || !validDate(o.nextDue)) return fail('nextDue', '期限は 2026-11-30 の形（年-月-日）で入力してください。');
     nextDue = o.nextDue;
   }
-  const notes = cleanText(o.notes, ORG_LIMITS.notes, 'メモ', true);
+  const notes = cleanText(o.notes, ORG_LIMITS.notes, 'メモ', true, 'notes');
   return { kind, fiscalYear: o.fiscalYear, name, department, ownerId, contactId, status, amountYen, content, nextAction, nextDue, notes };
 }
 
@@ -598,6 +601,7 @@ export interface OrgMailBatch {
   templateName: string | null;
   subject: string;
   createdAt: string;
+  createdByName: string;
   /** Counts of the items by status. */
   counts: Record<OrgMailItem['status'], number>;
   items: OrgMailItem[];
@@ -613,6 +617,8 @@ export interface OrgMailBatchSummary {
   subject: string;
   mailboxAddress: string;
   createdAt: string;
+  /** Who made it: someone else's can be continued too by those who may send from its mailbox. */
+  createdByName: string;
   counts: Record<OrgMailItem['status'], number>;
 }
 

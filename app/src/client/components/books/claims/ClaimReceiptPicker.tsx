@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BOOKS_LIMITS } from '../../../../shared/books';
+import { addPicked } from '../receiptFiles';
 import './claim-form.css';
 
 // The receipts of a claim, at the top of the claim form (2026-12-12, 見直し R6・12/7 A-a): on a phone the first button
@@ -15,7 +16,13 @@ const THUMB_PX = 240;
 
 export function ClaimReceiptPicker({ files, onFiles, max, hint }: { files: File[]; onFiles: (files: File[]) => void; max: number; hint?: string }) {
   const full = files.length >= max;
-  const add = (picked: FileList | null) => onFiles([...files, ...(picked ?? [])].slice(0, max));
+  // Those that did not fit, or are too large to send: named here rather than left out in silence (2026-12-31).
+  const [left, setLeft] = useState<string | null>(null);
+  const add = (picked: FileList | null) => {
+    const added = addPicked(files, picked, max);
+    setLeft(added.left);
+    onFiles(added.files);
+  };
   return (
     <fieldset className="books-picker claim-picker" data-testid="claim-picker">
       <legend>領収書（写真か PDF）</legend>
@@ -23,13 +30,22 @@ export function ClaimReceiptPicker({ files, onFiles, max, hint }: { files: File[
         {/* Shown on a touch screen only (claim-form.css): a computer has no camera to point at a receipt. */}
         <FileButton className="secondary claim-camera" label="レシートを撮る" accept={PHOTO_TYPES} capture disabled={full} onPick={add} testId="claim-camera" icon />
         <FileButton className="secondary" label={files.length > 0 ? '写真・PDF を追加' : '写真・PDF を選ぶ'} accept="image/jpeg,image/png,image/webp,application/pdf" multiple disabled={full} onPick={add} testId="claim-files" />
-        <span className="hint">{max === 0 ? `領収書はもう ${BOOKS_LIMITS.receipts} 枚添付されています。` : full ? `${max} 枚まで選んでいます。` : (hint ?? `${max} 枚まで。あとから添付することもできます。`)}</span>
+        <span className="hint">{full ? `1 件に添付できるのは ${BOOKS_LIMITS.receipts} 枚までです。` : (hint ?? 'あとから添付することもできます。')}</span>
       </div>
+      {left && (
+        <p className="status warning" role="alert" data-testid="picked-left-out">
+          {left}
+        </p>
+      )}
       {/* The pictures right above the amount: the receipt is read while its figures are typed. */}
       {files.length > 0 && (
         <ul className="claim-thumbs" aria-label="選んだ領収書">
           {files.map((f, i) => (
-            <PickedReceipt key={`${f.name}:${f.size}:${f.lastModified}:${i}`} file={f} onRemove={() => onFiles(files.filter((_, j) => j !== i))} />
+            <PickedReceipt key={`${f.name}:${f.size}:${f.lastModified}:${i}`} file={f} onRemove={() => {
+                setLeft(null);
+                onFiles(files.filter((_, j) => j !== i));
+              }}
+            />
           ))}
         </ul>
       )}

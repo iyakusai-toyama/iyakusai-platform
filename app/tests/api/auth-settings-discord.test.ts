@@ -127,13 +127,13 @@ describe('登録と臨時スタッフ', () => {
     });
   });
 
-  it('opens the bulk issue to the Bot host at once, for 72 hours at most, and closes it', async () => {
+  it('opens the bulk issue to the Bot host at once, for eight days at most, and closes it', async () => {
     await start();
     const chair = await register(ctx, CHAIR, '21000001');
     const t = chair.sessionToken;
     expect(await bulkIssue()).toBe(401);
     const until = new Date(ctx.clock.now + 2 * HOUR);
-    expect((await call(t, 'PUT', '/api/auth-settings/bulk-registration', { until: new Date(ctx.clock.now + 73 * HOUR).toISOString(), expectedVersion: 0 })).status).toBe(422);
+    expect((await call(t, 'PUT', '/api/auth-settings/bulk-registration', { until: new Date(ctx.clock.now + 193 * HOUR).toISOString(), expectedVersion: 0 })).status).toBe(422);
     expect((await call(t, 'PUT', '/api/auth-settings/bulk-registration', { until: '2026-12-11 23:59', expectedVersion: 0 })).status).toBe(422);
     const opened = await call(t, 'PUT', '/api/auth-settings/bulk-registration', { until: until.toISOString(), expectedVersion: 0 });
     expect(opened.status).toBe(200);

@@ -385,16 +385,16 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     visible: () => true,
     render: (p) => <ClaimsSection view="apply" me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} claimId={p.claimId} onClaimOpened={p.onClaimOpened} />,
   },
-  // 現金の立ち会い確認 (2026-12-21, the chair's answer): the person who watched a movement of 現金（金庫） is one of 会計を見る
-  // and checks it or sends it back (server: cash/routes.ts). Without 会計の確定 that is all they do of 現金: only what they
-  // were named for. The count is this member's own (sectionCounts.cashWitness, 2026-12-21: the chair said yes to it).
+  // 現金の出し入れの確認 (2026-12-21, the chair's answer): anyone with 会計を見る checks a movement of 現金（金庫） another
+  // person put in, or sends it back (server: cash/routes.ts). Without 会計の確定 that is all they do of 現金. The count is
+  // what this member can check (sectionCounts.cashWitness, 2026-12-21: the chair said yes to it).
   {
     key: 'cash-witness',
-    label: '現金の立ち会い確認',
+    label: '現金の出し入れの確認',
     mode: 'ledger',
     feature: 'cash',
     group: 'apply',
-    description: '現金の出し入れに立ち会った人として選ばれたら、ここで確認するか差し戻します。',
+    description: 'ほかの人が登録した金額の大きい現金の出し入れを、確認するか差し戻します。',
     visible: (me) => me.canView && !me.canEdit,
     count: (s) => s.sectionCounts.cashWitness ?? 0,
     countMeaning: 'あなたの確認を待っている現金の出し入れ',

@@ -198,9 +198,10 @@ describe('committee contacts', () => {
     expect(settled.json.items).toEqual([{ contactId: expect.stringMatching(/^ct_/), name: '合成 一郎', organization: '株式会社合成商事', address: 'ichiro@partner.example' }]);
     expect(settled.json.withoutAddress).toBe(1);
 
-    // Six tags at once are refused; temporary staff see no contacts here either.
+    // As many tags at once as are used; temporary staff see no contacts here either.
+    await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, organization: '合成会館', name: '合成 三子', nameKana: '', tags: ['a', 'b', 'c', 'd', 'e', 'f'], emails: [{ label: '', address: 'mitsuko@hall.example' }] } });
     const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((t) => `tag=${t}`).join('&');
-    expect((await call('GET', `/api/contacts/recipients?${six}`, { cookie: member })).status).toBe(400);
+    expect((await call('GET', `/api/contacts/recipients?${six}`, { cookie: member })).json.items.map((i: { name: string }) => i.name)).toEqual(['合成 三子']);
     const staff = await signIn(OTHER, '21000003', [ROLE_STAFF]);
     expect((await call('GET', `/api/contacts/recipients?tag=${encodeURIComponent('協賛')}`, { cookie: staff })).status).toBe(403);
   });
@@ -259,14 +260,18 @@ describe('committee contacts', () => {
     expect(res.body).toContain(`"'+81 76 000 0001"`);
   });
 
-  it('refuses long lists before reading them, and characters that disguise a name', async () => {
+  it('keeps a long list as it is, and refuses characters that disguise a name', async () => {
     const member = await signIn(MEMBER, '21000002');
     const many = Array.from({ length: 1000 }, (_, i) => ({ label: '', number: `090-0000-${String(i).padStart(4, '0')}` }));
-    const started = Date.now();
-    const long = await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, phones: many } });
-    expect(long.status).toBe(422);
-    expect(long.json.details).toEqual({ field: 'phones' });
-    expect(Date.now() - started).toBeLessThan(1000);
+    const long = await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, phones: many, notes: 'あ'.repeat(10_000) } });
+    expect(long.status).toBe(201);
+    const kept = (await call('GET', `/api/contacts/${long.json.contact.id}`, { cookie: member })).json.contact;
+    expect(kept.phones).toEqual(many);
+    expect(kept.notes).toHaveLength(10_000);
+    const over = await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, notes: 'あ'.repeat(10_001) } });
+    expect(over.status).toBe(422);
+    expect(over.json.details).toEqual({ field: 'notes' });
+    expect(over.json.message).toContain('いま');
     const disguised = await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, name: '合成\u202e郎一' } });
     expect(disguised.status).toBe(422);
     expect(disguised.json.details).toEqual({ field: 'name' });

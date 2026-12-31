@@ -65,7 +65,7 @@ async function demoApp() {
   const demo = openDemoBooks(path.join(dir, 'demo2'), seed.users, T0, { bookVersion: '2' })!;
   const books = demo.ledger;
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -182,10 +182,10 @@ describe('K4: a deposit 入金確認 confirmed on another day', () => {
     const c = await d.candidatesOf(line);
     expect(c.candidates[0]).toMatchObject({ kind: 'invoice', invoiceId: invoice.id, depositId: deposit.id });
     expect(c.candidates[0].reasons.join('')).toContain('2026-08-21 の日付で取り込んだ入金');
-    const importsBefore = d.demo.payments.imports(50).length;
+    const importsBefore = d.demo.payments.imports().length;
     const res = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: await d.income() });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
     expect(d.demo.payments.depositsOf(invoice.id).map((x) => x.id)).toEqual([deposit.id]);
     expect(d.ledger.tx(res.json.txId)).toMatchObject({ sourceRef: deposit.id, date: '2026-09-10' });
     expect((await d.deposits()).booked.find((x) => x.depositId === deposit.id)).toMatchObject({ journalNumber: res.json.number });
@@ -285,12 +285,13 @@ describe('N11: a payment with the bank’s fee taken off', () => {
     const [line] = (await d.importInto(statementFrom(start, [['2026/09/07', 'ﾌﾘｺﾐ ｺﾞｳｾｲｼﾕﾂﾃﾝ', 4_560]]))) as [StatementLineRow];
     const category = await d.income();
     const fees = idOf(d.books, '支払手数料');
-    // A difference too large for a bank's fee is refused before 入金確認 is written.
+    // Splitting a difference still requires the operator to accept the shortfall before 入金確認 is written.
     const big = d.invoiceOf(9_000, 'ｺﾞｳｾｲｵｵｷｲ');
-    const importsBefore = d.demo.payments.imports(50).length;
-    const tooBig = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: big.id, invoiceVersion: big.version, categoryId: category, acceptShortNote: '合成の値引き', feeAsExpense: true });
-    expect(tooBig.status).toBe(422);
-    expect(d.demo.payments.imports(50).length).toBe(importsBefore);
+    const importsBefore = d.demo.payments.imports().length;
+    const unaccepted = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: big.id, invoiceVersion: big.version, categoryId: category, feeAsExpense: true });
+    expect(unaccepted.status).toBe(409);
+    expect(unaccepted.json.message).toContain('請求の残りの金額と違います');
+    expect(d.demo.payments.imports().length).toBe(importsBefore);
     expect(stateOf(d.demo.payments.invoice(big.id)!)).toBe('open');
     const res = await d.call(EDITOR, 'POST', `${BASE}/match-invoice`, { lineId: line.id, expectedVersion: line.version, invoiceId: invoice.id, invoiceVersion: invoice.version, categoryId: category, acceptShortNote: '振込手数料差し引き', feeAsExpense: true });
     expect(res.status, JSON.stringify(res.json)).toBe(200);

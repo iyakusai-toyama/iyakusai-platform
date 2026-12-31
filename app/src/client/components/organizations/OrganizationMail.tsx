@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { MANY_ORGANIZATIONS, type OrgMailBatch, type OrgMeta, type OrgTemplateView } from '../../../shared/organizations';
+import { MANY_ORGANIZATIONS, ORG_LIMITS, type OrgMailBatch, type OrgMeta, type OrgTemplateView } from '../../../shared/organizations';
 import { api, apiForm, toFailure } from '../../api';
+import { OverLimit } from '../OverLimit';
 
 // The batch mail (一斉送信・差し込み) to the checked organizations, in four steps: 作成 (the text with placeholders),
 // 下見と確認 (each message, why one is held back, the shared attachments, the count and the From address), 送信 (a
 // few messages per request, shown as progress), 結果 (what was sent, what was not, and 再送). One message goes to one
 // address; the screen never sends a message twice. A batch that was started and not finished can be continued from
-// the list (resumeBatchId).
+// the list (resumeBatchId), by everyone who may send from its mailbox.
 
 type Step = 'loading' | 'compose' | 'review' | 'sending' | 'result';
 
@@ -22,6 +23,9 @@ const STATUS_TEXT: Record<string, string> = { pending: '未送信', sending: '�
 function sizeText(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+/** Why a text is too long to keep, with what it is now; null when it fits. */
+const tooLong = (what: string, text: string, max: number) => (text.trim().length > max ? `${what}は ${max.toLocaleString('ja-JP')} 文字以内にしてください（いま ${text.trim().length.toLocaleString('ja-JP')} 文字）。` : null);
 
 export function OrganizationMail({
   meta,
@@ -127,7 +131,7 @@ export function OrganizationMail({
     const count = batch.attachments.length + list.length;
     const bytes = batch.attachments.reduce((n, a) => n + a.size, 0) + list.reduce((n, f) => n + f.size, 0);
     if (count > meta.limits.attachments) {
-      setAttachmentError(`添付は合わせて ${meta.limits.attachments} 個までです。`);
+      setAttachmentError(`添付は合わせて ${meta.limits.attachments} 個までです（いま ${count} 個）。`);
       return;
     }
     if (bytes > meta.limits.attachmentBytes) {
@@ -175,7 +179,8 @@ export function OrganizationMail({
     let last: OrgMailBatch = batch;
     try {
       let cursor = -1;
-      for (let i = 0; i < 200; i += 1) {
+      // Every answer moves at least one message on, or names none (lastIndex is null) and ends it.
+      for (;;) {
         const answer = await api<{ batch: OrgMailBatch; stopped: boolean; lastIndex: number | null }>(
           'POST',
           `/api/organizations/mail/batches/${encodeURIComponent(batch.id)}/send`,
@@ -183,13 +188,9 @@ export function OrganizationMail({
         );
         last = answer.batch;
         setBatch(answer.batch);
-        if (answer.stopped) break;
-        if (retry) {
-          if (answer.lastIndex === null) break;
-          cursor = answer.lastIndex;
-        } else if (answer.batch.counts.pending === 0) {
-          break;
-        }
+        if (answer.stopped || answer.lastIndex === null) break;
+        if (retry) cursor = answer.lastIndex;
+        else if (answer.batch.counts.pending === 0) break;
       }
     } catch (err) {
       setError(`送信を続けられませんでした（${toFailure(err).message}）。届いたかは下の結果で確認してください。`);
@@ -232,7 +233,8 @@ export function OrganizationMail({
         </div>
       );
     }
-    const missing = !mailboxId ? '送信元の受信箱を選んでください。' : !subject.trim() ? '件名を入力してください。' : !body.trim() ? '本文を入力してください。' : null;
+    const textProblem = tooLong('件名', subject, meta.limits.templateSubject) ?? tooLong('本文', body, meta.limits.templateBody);
+    const missing = !mailboxId ? '送信元の受信箱を選んでください。' : !subject.trim() ? '件名を入力してください。' : !body.trim() ? '本文を入力してください。' : textProblem;
     return (
       <div className="orgs-form" aria-label="一斉送信の作成">
         <div className="pane-head">
@@ -283,11 +285,11 @@ export function OrganizationMail({
           </label>
           <label className="field-wide">
             件名
-            <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} placeholder="例: {団体名} 様 協賛のご案内" />
+            <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="例: {団体名} 様 協賛のご案内" />
           </label>
           <label className="field-wide">
             本文
-            <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} maxLength={meta.limits.templateBody} placeholder={'例:\n{担当者名} 様\n\nいつもお世話になっております。{団体名} のご担当者様へ……'} />
+            <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} placeholder={'例:\n{担当者名} 様\n\nいつもお世話になっております。{団体名} のご担当者様へ……'} />
           </label>
         </div>
         <p className="hint">
@@ -301,16 +303,21 @@ export function OrganizationMail({
             キャンセル
           </button>
         </div>
-        {missing && <p className="hint">{missing}</p>}
+        {missing && (
+          <p className={textProblem === missing ? 'field-error' : 'hint'} role={textProblem === missing ? 'alert' : undefined}>
+            {missing}
+          </p>
+        )}
         <details>
           <summary>この文面をテンプレートとして保存する（一斉送信の画面だけで使えます）</summary>
           <div className="orgs-form">
             <label>
               テンプレート名
-              <input value={templateName} onChange={(e) => setTemplateName(e.target.value)} maxLength={40} />
+              <input value={templateName} onChange={(e) => setTemplateName(e.target.value)} />
             </label>
+            <OverLimit label="テンプレート名" value={templateName.trim()} max={ORG_LIMITS.templateName} />
             <div className="actions">
-              <button type="button" className="secondary" disabled={!templateName.trim() || !subject.trim() || !body.trim()} onClick={() => void saveTemplate()}>
+              <button type="button" className="secondary" disabled={!templateName.trim() || !subject.trim() || !body.trim() || textProblem !== null} onClick={() => void saveTemplate()}>
                 テンプレートに保存
               </button>
             </div>
@@ -371,7 +378,7 @@ export function OrganizationMail({
             />
           </label>
           <p className="hint">
-            1 通に添付できるのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。
+            1 通に添付できるのは合わせて {Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。
           </p>
           {attachmentError && (
             <p className="status error" role="alert">

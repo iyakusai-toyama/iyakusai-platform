@@ -123,8 +123,18 @@ const KINDS = new Set<string>([
   'mcp_refused',
   'mcp_revoked',
 ]);
-/** The newest part of the file that is read back (older lines stay in the file). */
+/** How much of the file's end is read back: for the newest events, and when someone goes further back (years of sign-ins). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;
+const READ_BACK_BYTES = 64 * 1024 * 1024;
+
+export interface LoginEventPage {
+  /** Newest first. */
+  events: LoginEvent[];
+  /** Some events since `since` did not fit. */
+  capped: boolean;
+  /** There are older ones than these. */
+  more: boolean;
+}
 
 /** A typed login ID worth keeping: the shape of a student ID or iy- ID, else nothing. */
 export function loggableLoginId(value: unknown): string | null {
@@ -162,20 +172,31 @@ export class LoginAudit {
 
   /** Events at or after `since`, newest first, at most `limit`. */
   recent(since: number, limit: number): LoginEvent[] {
-    const all = this.file ? this.readFile() : this.memory;
-    return all
-      .filter((e) => e.at >= since)
-      .sort((x, y) => y.at - x.at)
-      .slice(0, limit);
+    return this.page({ since, limit }).events.slice(0, limit);
   }
 
-  private readFile(): LoginEvent[] {
-    if (!this.file || !existsSync(this.file)) return [];
+  /**
+   * About `limit` events at or after `since` and before `before`. Those of the last one's moment all come with it, so
+   * the page before is asked for with that moment and nothing falls between two pages.
+   */
+  page({ since = null, before = Infinity, limit }: { since?: number | null; before?: number; limit: number }): LoginEventPage {
+    const { events, cut } = this.file ? this.readFile(since === null ? READ_BACK_BYTES : READ_TAIL_BYTES) : { events: this.memory, cut: false };
+    const older = events.filter((e) => e.at < before).sort((x, y) => y.at - x.at);
+    const due = since === null ? older : older.filter((e) => e.at >= since);
+    let n = Math.min(limit, due.length);
+    while (n > 0 && n < due.length && due[n]!.at === due[n - 1]!.at) n++;
+    const partly = cut && since !== null;
+    return { events: due.slice(0, n), capped: n < due.length || (partly && due.length === older.length), more: n < older.length || partly };
+  }
+
+  private readFile(bytes: number): { events: LoginEvent[]; cut: boolean } {
+    if (!this.file || !existsSync(this.file)) return { events: [], cut: false };
     const fd = openSync(this.file, 'r');
     let text: string;
+    let start: number;
     try {
       const size = fstatSync(fd).size;
-      const start = Math.max(0, size - READ_TAIL_BYTES);
+      start = Math.max(0, size - bytes);
       const buffer = Buffer.alloc(size - start);
       readSync(fd, buffer, 0, buffer.length, start);
       text = buffer.toString('utf8');
@@ -193,6 +214,6 @@ export class LoginAudit {
         // a torn line is skipped
       }
     }
-    return events;
+    return { events, cut: start > 0 };
   }
 }

@@ -29,6 +29,8 @@ const account = (n: number, o: { name: string; lastLoginAt: string | null; lastA
   sessions: 1,
 });
 
+const event = (at: string, loginId: string) => ({ at, kind: 'login_failed', loginId, account: null, name: null, client: '192.0.2.1', reason: 'unknown_id', site: null });
+
 async function serve(page: Page) {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -40,15 +42,34 @@ async function serve(page: Page) {
             account(1, { name: '合成 花子', lastLoginAt: '2026-11-20T01:00:00.000Z', lastAccessAt: '2026-12-05T09:30:00.000Z' }),
             account(2, { name: '合成 太郎', lastLoginAt: null, lastAccessAt: null }),
           ],
-          events: [],
-          days: 14,
-          limits: { accountTriesPer10Min: 5, accountFailuresPerDay: 15, clientFailures: 10, clientWindowMinutes: 15 },
+          events: [event('2026-12-05T09:00:00.000Z', '21000001')],
+          eventsSince: '2026-11-21T09:30:00.000Z',
+          moreEvents: true,
+          limits: { accountTriesPer10Min: 5, accountFailuresPerDay: 15, clientFailures: 60, clientWindowMinutes: 15 },
         },
       });
+    }
+    if (path.startsWith('/api/auth/admin/activity/events/')) {
+      expect(decodeURIComponent(path.split('/').at(-1)!)).toBe('2026-11-21T09:30:00.000Z');
+      return route.fulfill({ json: { events: [event('2026-11-01T00:00:00.000Z', '21000002')], moreEvents: false } });
     }
     return route.fulfill({ status: 404, json: { error: 'not_found', message: 'API が見つかりません。' } });
   });
 }
+
+test('the log goes on before the first fourteen days', async ({ page }) => {
+  await serve(page);
+  await page.goto('/#/settings/login');
+  const panel = page.getByTestId('login-activity');
+  const rows = page.getByTestId('login-activity-events').locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(panel).toContainText('記録（2026/11/21 18:30 から・新しい順）');
+  await page.getByTestId('login-activity-more').click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText('21000002');
+  await expect(panel).toContainText('記録（すべて・新しい順）');
+  await expect(page.getByTestId('login-activity-more')).toHaveCount(0);
+});
 
 test('the last access is shown next to the last sign-in', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });

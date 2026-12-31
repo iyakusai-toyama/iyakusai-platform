@@ -203,6 +203,11 @@ export function YayoiLedgerSection({ year, onChanged }: { year: number; onYear: 
                 </ul>
               </div>
             )}
+            {p.shortened.length > 0 && (
+              <p className="hint" data-testid="yayoi-ledger-shortened">
+                摘要が弥生に入る長さを超えるため、弥生へ書き出すファイルでは終わりを省きます（帳簿の摘要はそのままです）：{p.shortened.join('・')}
+              </p>
+            )}
             <div className="books-export" data-testid="yayoi-ledger-summary">
               {p.count === 0 ? (
                 <p>{p.fiscalYear}年度で、弥生にまだ無い仕訳はありません。</p>

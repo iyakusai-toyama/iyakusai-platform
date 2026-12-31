@@ -15,7 +15,7 @@ import type { MessagingTarget } from './types.js';
 // Replies from the Discord threads of the relayed official LINE messages (2026-11-02, contract C). The Bot's
 // slash command asks the app over the internal Docker network; the app does everything else as the screen does:
 // the person (the committee member signed in with that Discord account), the send grant, the monthly limits,
-// the draft, the five-minute confirmation and the send record. The Bot holds no LINE token and counts nothing.
+// the draft, the confirmation (one day) and the send record. The Bot holds no LINE token and counts nothing.
 //
 //   POST /internal/line/discord/preview  {threadId, discordUserId, text} -> a confirmation (consentId)
 //   POST /internal/line/discord/send     {consentId, discordUserId}      -> the send, as the screen's
@@ -313,7 +313,7 @@ export function registerDiscordLineRoutes(app: FastifyInstance, deps: Deps): voi
         const { consentId, discordUserId } = parsed.data;
         const user = member(discordUserId);
         const consent = store.current.consents.find((c) => c.tokenHash === sha256(consentId) && c.via === 'discord');
-        const expired = new Refusal(409, 'expired', '確認の有効期限（5 分）が切れたか、もう使われています。もう一度 /line返信 からやり直してください。');
+        const expired = new Refusal(409, 'expired', '確認の有効期限（1 日）が切れたか、もう使われています。もう一度 /line返信 からやり直してください。');
         if (!consent) throw expired;
         if (consent.actorId !== user.id) throw new Refusal(403, 'forbidden', '確認を作った本人だけが送れます。');
         if (consent.consumedByIntentId !== null || Date.parse(consent.expiresAt) <= Date.parse(clock())) throw expired;

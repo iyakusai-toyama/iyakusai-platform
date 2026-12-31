@@ -12,7 +12,7 @@ R(主担当)の推測は案として出すだけで、自動起票の条件(原�
   書かせない(画面に出す理由は、コードが確かめた事実から作る)。名簿の外の番号・知らない印は捨てる。
 - コードが印を事実と照らし、裏の取れない印は捨てる。印が 1 つも残らない人は案から外す。
 - 原文で名前が明示された担当がいる候補では、R の案は作らない(明示が先)。
-- 上限: A は 1 つ(タスクの決まり)、C は 3、I は 5。同じ人・部局は 1 つの役にだけ。R の人は A・C・I に入れない。
+- A は 1 つ(タスクの決まり)。ほかの役に人数の上限は無い。同じ人・部局は 1 つの役にだけ。R の人は A・C・I に入れない。
 
 2026-12-27 委員長「もうちょっと詳しく RACI 候補を挙げるように」。第 1 版の案は A が部局だけ・I が役員会だけで、
 人の名前がほとんど出なかった。次を足した(案の形は v2。v1 の案も読める):
@@ -49,9 +49,7 @@ ROLES = ("R", "H", "A", "C", "I")               # H は副担当(R補)。2026-12
 LIST_ROLES = ("H", "A", "C", "I")               # 複数を入れられる形の役(R だけは 1 つか None)
 ROLE_FIELDS = {"A": "accountable", "C": "consulted", "I": "informed"}
 ROLE_WORDS = {"R": "主担当", "H": "副担当", "A": "承認", "C": "相談", "I": "報告"}
-ROLE_MAX = {"R": 1, "H": 5, "A": 1, "C": 3, "I": 5}
-ALT_MAX = {"R": 2, "H": 3, "A": 2, "C": 3, "I": 3}      # ほかの候補(チェックを付けずに出す)
-MISSED_MAX = 5            # 委員に当てはめられなかった指定を残す数
+SINGLE_ROLES = ("R", "A")                       # 1 つだけの役。2 人目からは「ほかの候補」に置く
 # 根拠の印。人に付けるものと、部局に付けるもの(scope)。画面の言葉はアプリが持つ(印のまま渡す)。
 # 並びは画面に出す順(その仕事に近い事実が先)。
 PERSON_BASES = ("comment", "post", "named", "talk", "task", "history", "raci", "active", "dept")
@@ -82,8 +80,7 @@ DETAILS_SHOWN = 3         # 1 人に出す根拠の中身の数(並びは PERSON
 TASK_TITLE_MAX = 24       # 根拠の中身に出すタスク名の長さ(番号で引ける)
 TASKS_CITED = 2           # 1 人の根拠に出す似たタスクの数
 TASK_ALIKE = 0.2          # 部局が重ならないタスクを「似ている」とみなす、タイトルの近さ
-TASK_LINES_MAX = 60       # 差し戻しの修正で見せる、部局の近いタスクの数
-_REF = re.compile(r"P([0-9]{1,3})\Z")
+_REF = re.compile(r"P([0-9]{1,4})\Z")
 _TASK_REF = re.compile(r"[T#]?([0-9]{1,6})\Z")
 _HONORIFIC = r"(?:さん|くん|君|様|先輩|氏|ちゃん|課長|部長|局長|委員長|副委員長)"
 _USER_ID = re.compile(r"discord-([0-9]{1,25})\Z")
@@ -315,8 +312,6 @@ def task_lines(tasks: list[TaskPeople], roster: list[dict], tags) -> str:
         note = people_note(task, refs)
         if note and wanted & set(task.tags):
             lines.append(f"- T{task.number} [{_labels(task.tags)}] {task.title}（{note}）")
-            if len(lines) >= TASK_LINES_MAX:
-                break
     return "\n".join(lines)
 
 
@@ -440,8 +435,8 @@ def prompt_block(roster: list[dict], activity: dict[str, Counter], batch: list[M
 - R(主担当・実行する人)は合う順に 3 人まで。1 人目が案で、2 人目からは代わりの候補になる。
 - H(副担当・R補)は、原文に副担当・R補・補助として名前が書かれている人だけ。推測では入れない。無ければ []。
 - A(承認する人か部局)は合う順に 3 つまで。1 つ目が案。その仕事を決める立場の人を、できるだけ**人で**書く: その部局の長(役職のある人)、長がいない課ならその部の部長、部をまたぐ仕事や役員会の仕事なら委員長・副委員長。人が決められないときだけ部局を書く。その部局そのものは 2 つ目以降に添えてよい。
-- C(進める前に相談する相手)は合う順に 6 つまで: 似たタスクに入っていた人、根拠でその話をしている人、前提やお金・場所・相手先を握っている別の部局の人。
-- I(終わったら知らせる相手)は合う順に 6 つまで: 頼んだ人、結果を使う・待っている部局、その仕事の部局。役員会(yakuin)は、役員会が決める・待っている仕事のときだけにし、習慣で入れない。
+- C(進める前に相談する相手)は合う順に、6 つほどまでを目安に(原文に名前があればその全員): 似たタスクに入っていた人、根拠でその話をしている人、前提やお金・場所・相手先を握っている別の部局の人。
+- I(終わったら知らせる相手)は合う順に、6 つほどまでを目安に(原文に名前があればその全員): 頼んだ人、結果を使う・待っている部局、その仕事の部局。役員会(yakuin)は、役員会が決める・待っている仕事のときだけにし、習慣で入れない。
 - C と I の sure は、入れたほうがよい相手なら true、入れるかどうか人に選んでもらいたい相手なら false。false の人は画面でチェックを外して「ほかの候補」に出すので、迷う相手は捨てずに false で挙げる。まったく関係の無い人は挙げない。
 - C は、部局の名前だけで済ませず、その部局で実際に動いている人を名前で挙げる。I は部局ごと知らせれば足りることが多いので、部局を先に考え、個人に知らせたいときだけ人を書く。
 - who には名簿の番号("P3")か部局のキー("kaikei")を書く。名簿に無い人は書かない。部局は A・C・I にだけ書ける。
@@ -486,7 +481,7 @@ def revision_rules(roster: list[dict]) -> str:
 - 触れていない役は、コードが「今の RACI の案」のまま残す。だから、コメントに無い役を touched に入れない。今の案が「なし」だけの候補では、触れていない役にも上の決まりで案を書いてよい。
 - 役の呼び方: 主担当・担当・担当者=R / 副担当・R補・担当の補助・サブ=H / 承認・決裁=A / 相談=C / 報告・共有先=I。
 - コメントで名前・役職・部局が挙がった相手は、ほかの根拠が無くてもその役に入れる(basis に "comment")。A と C と I には部局も書ける。
-- touched に入れた役には、直したあとにその役に入る相手を**全部**書く。「〇〇も」「〇〇を追加」は今の相手を残して足す。「〇〇に」「〇〇じゃなくて△△」は入れ替える。「要らない」「外して」と言われて誰も残らなければ []。
+- touched に入れた役には、直したあとにその役に入る相手を**全部**書く(数の目安は気にしない)。「〇〇も」「〇〇を追加」は今の相手を残して足す。「〇〇に」「〇〇じゃなくて△△」は入れ替える。「要らない」「外して」と言われて誰も残らなければ []。
 - 「会計課長」のような役職は、名簿の役職からその人の番号を書く。コメントの「自分」「私」は、差し戻した人のこと。
 - 名簿の 1 人に決められない名前は、番号を当て推量せず、コメントに書かれたまま who に書く(例 "鈴木")。
 - "assignee" は主担当だけ。主担当を変える・決めるコメントなら、assignee にコメントの呼び名を書き、touched に "R" を入れる。副担当・承認・相談・報告の話だけなら、assignee は今の担当のまま(「なし」なら null)にし、touched に "R" を入れない。
@@ -603,8 +598,8 @@ def _dept_ok(key: str, tags) -> bool:
 
 
 def _as_list(value) -> list:
-    """AI は 1 つだけのとき配列にしないことがある。10 個より先は読まない。"""
-    return value[:10] if isinstance(value, list) else [value] if isinstance(value, dict) else []
+    """AI は 1 つだけのとき配列にしないことがある。"""
+    return value if isinstance(value, list) else [value] if isinstance(value, dict) else []
 
 
 def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dict[str, Counter],
@@ -616,7 +611,7 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
     形: {"v": 2, "R": 項目 | None, "A": [項目], "C": [...], "I": [...], "alt": {"R": [項目], "A": …}}。項目は
     {"kind": "user", "ref": "discord-…", "name": 名前, "facts": 事実, "basis": [印], "details": [中身]} か
     {"kind": "dept", "ref": "kaikei", "name": "会計課", "basis": ["scope"], "details": [中身]}。
-    alt は「ほかの候補」(画面ではチェックを付けない)。R・A の 2 人目からと、C・I の上限を超えた人・弱い根拠だけの人。
+    alt は「ほかの候補」(画面ではチェックを付けない)。R・A の 2 人目からと、C・I の弱い根拠だけの人。
     explicit_named は、原文に担当の名前があったこと(ID に引けなくても)。そのときは R の案を作らない
     (委員長の決定は「原文に担当名が無いとき」だけ R を推測する)。
     AI が選んだ印が 1 つも裏の取れない人は外す。残った人には、コードが確かめた印を(AI が書かなかったものも)全部付ける。
@@ -680,7 +675,7 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
             return None
         who = item["who"].strip()
         basis = item.get("basis")
-        asked = {b for b in basis[:10] if isinstance(b, str)} if isinstance(basis, list) else set()
+        asked = {b for b in basis if isinstance(b, str)} if isinstance(basis, list) else set()
         if role in touched and not _REF.match(who) and who not in DEPARTMENTS:
             # AI が番号で書けなかった相手: 元の案の人・部局の名前・コメントの名前の順に当てはめる
             kept = [x for x in stored.values() if normalize(x["name"]) == normalize(who)]
@@ -751,7 +746,7 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
                 continue   # 副担当は推測しない(原文かコメントに名前のある人だけ)
             # C・I は、AI が「入れたほうがよい」とし(sure)、かつ仕事に結び付いた根拠のある人だけをチェック済みにする
             strong = role in ("R", "H", "A") or named or (item.get("sure") is not False and tied(item, got))
-            full = out["R"] is not None if role == "R" else len(out[role]) >= ROLE_MAX[role]
+            full = role in SINGLE_ROLES and bool(out[role])
             if strong and not full:
                 used.add(ident(got))
                 if role == "R":
@@ -765,7 +760,7 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
     for role in ROLES:
         kept = []
         for item in alt[role]:
-            if (role != "R" and (ident(item) in used or ident(item) in seen)) or len(kept) >= ALT_MAX[role]:
+            if role != "R" and (ident(item) in used or ident(item) in seen):
                 continue
             if role != "R":
                 seen.add(ident(item))
@@ -774,7 +769,7 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
     if any(alt.values()):
         out["alt"] = {role: items for role, items in alt.items() if items}
     if missed:
-        out["missed"] = missed[:MISSED_MAX]
+        out["missed"] = missed
     return None if _empty(out) else out
 
 
@@ -879,7 +874,7 @@ def revise_raci(before: dict | None, raw, comment: ReturnComment, *, roster: lis
     if any(alt.values()):
         out["alt"] = {role: items for role, items in alt.items() if items}
     if missed:
-        out["missed"] = missed[:MISSED_MAX]
+        out["missed"] = missed
     return None if _empty(out) else out
 
 

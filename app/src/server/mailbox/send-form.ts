@@ -9,7 +9,8 @@ import type { OutgoingAttachment } from './compose.js';
 
 // eslint-disable-next-line no-control-regex
 const FILENAME_CONTROL = /[\u0000-\u001f\u007f]/g;
-const attachmentName = (name: string | undefined) => (name ?? '').replace(FILENAME_CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 200) || 'attachment';
+// 255: the longest name a file can have, so its extension is never cut off.
+const attachmentName = (name: string | undefined) => (name ?? '').replace(FILENAME_CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 255) || 'attachment';
 const attachmentType = (type: string | undefined) => {
   const t = (type ?? '').toLowerCase().trim();
   return /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/.test(t) ? t : 'application/octet-stream';

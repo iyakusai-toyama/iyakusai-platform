@@ -56,6 +56,11 @@ class Summary(unittest.TestCase):
         self.assertNotIn("正しい表記", bare)
         self.assertIn("unclear に書く。\n- 個人の事情", bare)
 
+    def test_a_long_corrected_body_is_given_whole(self):
+        body = "あ" * 99_990 + "最後の直し"
+        job = {"title": "役員会", "heldOn": "2026-11-07", "review": {"id": 1, "comment": "直して", "draft": {}, "body": body, "earlier": []}}
+        self.assertIn("最後の直し", w.build_revise_prompt(job, ["[00:00:00|0] あ"], 1, 1))
+
     def test_summary_glossary_is_cut_short(self):
         rule = w.glossary_rule(["名前%d" % i for i in range(1000)])
         words = rule.rstrip("\n").split(": ", 1)[1].split("、")

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { verifyBytesSignature } from '../tasks/signing.js';
 import { DRIVE_ERROR_CODES, type DriveErrorCode, type DriveWaiting, type RentalStore } from './store.js';
-import { canonical, RentalError } from './validate.js';
+import { canonical, MAX_PHOTOS, RentalError } from './validate.js';
 
 // Copies of the rental ledger in the committee's shared Drive, made by an Apps Script
 // (deploy/unified/gas/sync_rental_to_drive.gs) running on a committee account. The app holds no Google
@@ -11,7 +11,7 @@ import { canonical, RentalError } from './validate.js';
 // "rental-drive-sync", key file SMM_RENTAL_DRIVE_SYNC_KEY_FILE), writes it to Drive, and reports back.
 //
 //   GET  /v1/rental/sync/pending?limit=<1-20>        operations whose files are not all on Drive, oldest first
-//   GET  /v1/rental/sync/file?op=<uuid>&idx=<0-5>    one file: a photo as accepted, or (idx 0) the record
+//   GET  /v1/rental/sync/file?op=<uuid>&idx=<0-20>   one file: a photo as accepted, or (idx 0) the record
 //   POST /v1/rental/sync/ack                         { operation_id, saved: [{ idx, drive_id, sha256, size }], error? }
 //   GET  /v1/rental/sync/ledger?known=<version>      the sheet's contents, or { unchanged } when the version is the same
 //
@@ -396,7 +396,7 @@ export function createDriveSyncHandler(opts: DriveSyncOptions): (request: SyncRe
     const opId = v?.operation_id;
     const saved = v?.saved ?? [];
     const error = v?.error;
-    if (!v || typeof opId !== 'string' || !/^[0-9a-f-]{36}$/.test(opId) || !Array.isArray(saved) || saved.length > 6 || (error !== undefined && !DRIVE_ERROR_CODES.includes(error as DriveErrorCode))) {
+    if (!v || typeof opId !== 'string' || !/^[0-9a-f-]{36}$/.test(opId) || !Array.isArray(saved) || saved.length > MAX_PHOTOS + 1 || (error !== undefined && !DRIVE_ERROR_CODES.includes(error as DriveErrorCode))) {
       return { status: 400, json: { error: 'invalid_request', message: '報告の形式が正しくありません。' } };
     }
     const op = store.driveOperation(opId);
@@ -436,7 +436,7 @@ export function createDriveSyncHandler(opts: DriveSyncOptions): (request: SyncRe
   return (request: SyncRequest): SyncResponse => {
     const method = request.method.toUpperCase();
     const pending = /^\/v1\/rental\/sync\/pending\?limit=([1-9]|1\d|20)$/.exec(request.url);
-    const file = /^\/v1\/rental\/sync\/file\?op=([0-9a-f-]{36})&idx=([0-5])$/.exec(request.url);
+    const file = /^\/v1\/rental\/sync\/file\?op=([0-9a-f-]{36})&idx=(\d{1,2})$/.exec(request.url);
     const ledger = /^\/v1\/rental\/sync\/ledger\?known=([0-9a-f]{64})?$/.exec(request.url);
     const isAck = request.url === SYNC_ACK_PATH;
     const shape = method === 'GET' ? (pending || file || ledger) && request.body.length === 0 : method === 'POST' && isAck && request.body.length <= MAX_ACK_BYTES;

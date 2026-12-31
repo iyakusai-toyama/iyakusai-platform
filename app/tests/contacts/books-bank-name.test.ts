@@ -100,7 +100,7 @@ describe('the bank of an account', () => {
     const answers: [string, unknown][] = [];
     for (const [screen, url] of Object.entries(screens)) answers.push([screen, await call('GET', url)]);
     // The sheet of a closed month, without closing one here.
-    answers.push(['月の締め', monthSheet({ store: books, ledger: LedgerStore.of(books), today: '2026-10-01', now: T0, featureOn: () => true, nameOf: () => '合成 花子' }, '2026-09', '2026-09-30')]);
+    answers.push(['月の締め', monthSheet({ store: books, ledger: LedgerStore.of(books), today: '2026-10-01', now: T0, featureOn: () => true, nameOf: () => '合成 花子' }, '2026-09')]);
     for (const [screen, answer] of answers) {
       const names = named(answer);
       expect(names.length, screen).toBeGreaterThan(0);

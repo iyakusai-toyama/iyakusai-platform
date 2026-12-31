@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { yen, type AccountView, type BooksSettings } from '../../../shared/books';
 import { STATEMENT_FEE_ACCOUNT_NAME, type StatementMatchInvoiceResponse, type StatementOpenDeposit, type StatementOpenDepositsResponse } from '../../../shared/books-statements';
-import { normalizePayerName, TRANSFER_FEE_MAX } from '../../../shared/payments';
+import { FEE_NOTE, feeSized, normalizePayerName, TRANSFER_FEE_MAX } from '../../../shared/payments';
 import { api } from '../../api';
 import { FeeChoice } from '../books/statements/FeeChoice';
 import { invoiceBookedWords, orgWords } from '../books/statements/statementActions';
@@ -55,9 +55,9 @@ export function InvoiceSettleIntegrated({
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [pickedLineId, setPickedLineId] = useState('');
   const [bankMode, setBankMode] = useState<'short' | 'partial'>('short');
-  const [shortNote, setShortNote] = useState('振込手数料差し引き');
+  const [noteText, setNoteText] = useState<string | null>(null);
   const [bankCatId, setBankCatId] = useState('');
-  const [feeAsExpense, setFeeAsExpense] = useState(true);
+  const [feeChosen, setFeeChosen] = useState<boolean | null>(null);
   const [amountFilter, setAmountFilter] = useState('');
   const [nameFilter, setNameFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -99,7 +99,9 @@ export function InvoiceSettleIntegrated({
   const isShort = pickedLine !== null && pickedLine.amountYen < remainingYen;
   const isOver = pickedLine !== null && pickedLine.amountYen > remainingYen;
   const shortYen = pickedLine ? remainingYen - pickedLine.amountYen : 0;
-  const feeFits = isShort && bankMode === 'short' && shortYen <= TRANSFER_FEE_MAX;
+  const feeFits = isShort && bankMode === 'short';
+  const feeAsExpense = feeChosen ?? feeSized(shortYen);
+  const shortNote = noteText ?? (feeSized(shortYen) ? FEE_NOTE : '');
 
   // The filters (N10): an amount — the lines of it, and of it less a bank's fee —, and a name or a part of the 摘要.
   const wantYen = Number(amountFilter.replace(/[,，円\s]/g, ''));
@@ -124,7 +126,7 @@ export function InvoiceSettleIntegrated({
         invoiceId,
         invoiceVersion,
         categoryId: bankCatId,
-        ...(isShort && bankMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き', feeAsExpense: feeFits && feeAccount && feeAsExpense } : {}),
+        ...(isShort && bankMode === 'short' ? { acceptShortNote: shortNote.trim(), feeAsExpense: feeFits && feeAccount && feeAsExpense } : {}),
         ...(isShort && bankMode === 'partial' ? { allowPartial: true } : {}),
       });
       onDone(`銀行の入金（${pickedLine.date} ${yen(pickedLine.amountYen)}）と結び付け、${invoiceBookedWords(r)}${orgWords(r.org)}`);
@@ -252,11 +254,11 @@ export function InvoiceSettleIntegrated({
                   </label>
                   {bankMode === 'short' && (
                     <label>
-                      差額のメモ
-                      <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} />
+                      差額のメモ（任意）
+                      <input type="text" value={shortNote} onChange={(e) => setNoteText(e.target.value)} />
                     </label>
                   )}
-                  {feeFits && <FeeChoice shortYen={shortYen} lineYen={pickedLine!.amountYen} remainingYen={remainingYen} feeAccount={feeAccount} on={feeAsExpense} onChange={setFeeAsExpense} testId="invoice-bank-fee" />}
+                  {feeFits && <FeeChoice shortYen={shortYen} lineYen={pickedLine!.amountYen} remainingYen={remainingYen} feeAccount={feeAccount} on={feeAsExpense} onChange={setFeeChosen} testId="invoice-bank-fee" />}
                 </>
               )}
               {isOver && <p className="status error">選んだ入金額が請求の残額を超えています。</p>}
@@ -312,7 +314,7 @@ export function InvoiceSettleIntegrated({
             </label>
             <label>
               メモ（任意）
-              <input type="text" maxLength={150} value={cashMemo} onChange={(e) => setCashMemo(e.target.value)} placeholder="例：窓口にて現金で受領" data-testid="invoice-cash-memo" />
+              <input type="text" value={cashMemo} onChange={(e) => setCashMemo(e.target.value)} placeholder="例：窓口にて現金で受領" data-testid="invoice-cash-memo" />
             </label>
             <div className="actions">
               <button type="submit" disabled={busy} data-testid="invoice-cash-submit">

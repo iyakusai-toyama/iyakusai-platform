@@ -60,8 +60,6 @@ export function missingOf(plan: BackupPlan, drafts: Drafts): Missing[] {
   return plan.rows.flatMap((r): Missing[] => {
     const d = draftOf(drafts, r);
     if (d.choice === 'same' && d.tx.trim() === '') return [{ number: r.number, field: 'tx', message: '結び付ける取引を選ぶか、伝票番号を入力してください。' }];
-    if (d.choice === 'skip' && d.reason.trim() === '') return [{ number: r.number, field: 'reason', message: '取り込まない理由を入力してください。' }];
-    if (d.choice === 'import' && r.witness === 'required' && d.witnessId === '') return [{ number: r.number, field: 'witnessId', message: '立ち会った人を選択してください。' }];
     return [];
   });
 }

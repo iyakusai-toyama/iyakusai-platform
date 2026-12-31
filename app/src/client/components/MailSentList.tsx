@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LIMITS, PAGE_SIZE_CHOICES } from '../../shared/api';
 import { MAIL_SENT_STATE_LABELS, REAUTH_REQUIRED, type MailSentItem, type MailSentResponse } from '../../shared/mailbox';
 import { api, fmtListDate } from '../api';
+import { overLimit } from '../textLimit';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { PrivateSentRow } from './MailPrivate';
@@ -170,8 +171,9 @@ export function MailSentList(props: {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (draft.q.length > LIMITS.queryMaxLength) {
-      setFormError(`検索語は ${LIMITS.queryMaxLength} 文字以内で入力してください。`);
+    const tooLong = overLimit('検索語', draft.q, LIMITS.queryMaxLength);
+    if (tooLong) {
+      setFormError(tooLong);
       return;
     }
     setFormError(null);

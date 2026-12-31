@@ -71,7 +71,7 @@ export class Harness {
     if (o.connect !== false) this.config.connect = { sheetKey: null };
     if (o.line) {
       this.config.line = validateLineConfig(
-        { version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' }, send: { apiBase: 'https://api.example.invalid' } },
+        { version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' }, send: { apiBase: 'https://api.example.invalid', publicBaseUrl: 'https://app.example.invalid' } },
         this.config.dataDir,
         { pullToken: PULL, accessToken: ACCESS, discordKey: null },
       );

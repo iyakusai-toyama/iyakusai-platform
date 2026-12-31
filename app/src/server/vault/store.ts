@@ -385,8 +385,9 @@ export class VaultStore {
     this.event(at, actor, sectionId, entryId, action, detail);
   }
 
-  events(sectionId: string, limit: number = VAULT_LIMITS.events): EventRow[] {
-    const rows = this.db.prepare('SELECT * FROM events WHERE section_id=? ORDER BY id DESC LIMIT ?').all(sectionId, limit) as Record<string, unknown>[];
+  /** Newest first; `before`: only those older than that row. */
+  events(sectionId: string, limit: number = VAULT_LIMITS.eventsPage, before: number = Number.MAX_SAFE_INTEGER): EventRow[] {
+    const rows = this.db.prepare('SELECT * FROM events WHERE section_id=? AND id<? ORDER BY id DESC LIMIT ?').all(sectionId, before, limit) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: Number(r.id),
       at: String(r.at),

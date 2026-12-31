@@ -8,8 +8,8 @@
 export const MEMBER_NAME_LIMITS = {
   /** Characters of a name (the same as the roster file's check). */
   name: 60,
-  /** Changes kept in the record. */
-  history: 30,
+  /** Changes kept in the record (2026-12-31; 30 before): years of them. */
+  history: 1000,
 } as const;
 
 // C0 and C1 controls (line breaks and tabs among them), line and paragraph separators, and the bidirectional controls,

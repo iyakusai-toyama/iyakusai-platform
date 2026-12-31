@@ -22,10 +22,10 @@ export const STATUS_LABELS: Record<HandlingStatus, string> = {
 export type AccessLevel = 'none' | 'read' | 'edit';
 
 export const LIMITS = {
-  labelMaxLength: 20,
-  labelsPerReceipt: 8,
-  noteMaxLength: 2000,
-  queryMaxLength: 100,
+  /** Long enough for an organization's full name (a label is often one). */
+  labelMaxLength: 100,
+  noteMaxLength: 10_000,
+  queryMaxLength: 500,
   pageSizeMax: 100,
 } as const;
 
@@ -208,6 +208,19 @@ export type LoginEventKind =
   | 'mcp_refused'
   | 'mcp_revoked';
 
+export interface LoginActivityEvent {
+  at: string;
+  kind: LoginEventKind;
+  /** The typed login ID (only when it has the shape of one). */
+  loginId: string | null;
+  account: string | null;
+  name: string | null;
+  client: string | null;
+  reason: string | null;
+  /** The site signed in to through this app (2026-12-12), its client ID; absent from older servers. */
+  site?: string | null;
+}
+
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {
   accounts: {
@@ -224,20 +237,19 @@ export interface LoginActivityResponse {
     pendingCode: { expiresAt: string; bulk: boolean; attempts: number } | null;
     sessions: number;
   }[];
-  events: {
-    at: string;
-    kind: LoginEventKind;
-    /** The typed login ID (only when it has the shape of one). */
-    loginId: string | null;
-    account: string | null;
-    name: string | null;
-    client: string | null;
-    reason: string | null;
-    /** The site signed in to through this app (2026-12-12), its client ID; absent from older servers. */
-    site?: string | null;
-  }[];
-  days: number;
+  /** Newest first. */
+  events: LoginActivityEvent[];
+  /** The events go back to here. */
+  eventsSince: string;
+  /** There are older ones (GET /api/auth/admin/activity/events/<before>). */
+  moreEvents: boolean;
   limits: { accountTriesPer10Min: number; accountFailuresPerDay: number; clientFailures: number; clientWindowMinutes: number };
+}
+
+/** GET /api/auth/admin/activity/events/<before, ISO 8601>: the sign-in log before that time, newest first. */
+export interface LoginActivityEventsResponse {
+  events: LoginActivityEvent[];
+  moreEvents: boolean;
 }
 
 /** マスター管理者・権限設定者・なし。 */

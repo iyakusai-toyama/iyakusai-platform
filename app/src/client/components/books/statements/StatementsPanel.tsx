@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
 import { monthLabel } from '../../../../shared/books-month-close';
 import {
-  STATEMENT_CANDIDATE_LIMITS,
   STATEMENT_CANDIDATE_SOURCE_LABELS,
   STATEMENT_LINE_STATE_LABELS,
   type StatementAccountView,
@@ -254,9 +253,6 @@ export function StatementsPanel({
   const bulkMatch = async () => {
     if (busy || checkedLines.length === 0) return;
     const items = bulkMatchItems(checkedLines, (l) => (!l.conflict && !isClosed(l) ? bulkMatchOf(byLine.get(l.id)) : null));
-    // One request takes STATEMENT_CANDIDATE_LIMITS.matchBulk lines; the rest stay checked for the next press.
-    const sent = items.slice(0, STATEMENT_CANDIDATE_LIMITS.matchBulk);
-    const later = items.length - sent.length;
     const left = checkedLines.length - items.length;
     if (items.length === 0) {
       setNotice({ text: '', error: '選んだ行に、まとめて結び付けられる行がありません（結び付ける候補が帳簿の取引 1 つだけで、日付と金額がその取引と同じ行だけを、まとめて結び付けます）。' });
@@ -264,8 +260,8 @@ export function StatementsPanel({
     }
     setBusy(true);
     try {
-      const r = await matchBulk(sent);
-      setNotice({ text: `${r.matched} 件を帳簿の取引と結び付けました。${later > 0 ? `まだ ${later} 件あります。もう一度選んで押してください。` : ''}${left > 0 ? `残りの ${left} 件は、結び付ける候補が日付と金額の同じ帳簿の取引 1 つだけ、という行ではない（または同じ取引をほかの行と取り合う）ので、そのままです（1 行ずつ確かめてください）。` : ''}`, error: null });
+      const r = await matchBulk(items);
+      setNotice({ text: `${r.matched} 件を帳簿の取引と結び付けました。${left > 0 ? `残りの ${left} 件は、結び付ける候補が日付と金額の同じ帳簿の取引 1 つだけ、という行ではない（または同じ取引をほかの行と取り合う）ので、そのままです（1 行ずつ確かめてください）。` : ''}`, error: null });
       setLastDone(null);
       reload();
     } catch (err) {

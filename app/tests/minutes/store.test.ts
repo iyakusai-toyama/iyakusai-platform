@@ -255,7 +255,7 @@ describe("the AI's guesses, a part at a time beside the draft", () => {
 
   it('waits while the draft is reworked, and forgets the guesses with a new transcript or the meeting', () => {
     const id = toDraft([0]);
-    expect(store.sendBack(id, store.get(id)!.version, '要点を短く', 10, 'u1', iso(T0))).toMatchObject({ stage: 'summarize_wait' });
+    expect(store.sendBack(id, store.get(id)!.version, '要点を短く', 'u1', iso(T0))).toMatchObject({ stage: 'summarize_wait' });
     expect(store.claimSuggestion(T0, iso(T0))).toBeNull();
     expect(store.requestSuggestions(id, [0], 'u1', iso(T0))).toBe('locked');
     expect(store.suggestion(id)).toMatchObject({ status: 'wait' });

@@ -122,18 +122,18 @@ class ParentTests(_StoreCase):
         # 子が無くなった A はほかのタスクの下に入れられる
         self.assertEqual(self.update(a.number, 1, {"parent": b.number}).parent, b.number)
 
-    def test_done_confirmation_mentions_open_children(self):
+    def test_done_needs_no_confirmation_and_the_answer_mentions_open_children(self):
+        from iyakusai_bot import task_cog as C
         project = self.create("プロジェクト")
         self.create("子1", parent=project.number)
         done = self.create("子2", parent=project.number)
-        self.update(done.number, 1, {"status": "done"}, confirmed=True)
-        with self.assertRaises(D.TaskError) as caught:
-            self.update(project.number, 1, {"status": "done"})
-        self.assertEqual(caught.exception.code, "CONFIRM_REQUIRED")
-        self.assertIn("未完了の子タスクが 1 件", caught.exception.message)
-        # 確認すれば完了にできる(子は完了にならない)
-        self.assertEqual(self.update(project.number, 1, {"status": "done"}, confirmed=True).status, "done")
+        self.update(done.number, 1, {"status": "done"})
+        # 確認なしで完了にできる(子は完了にならない)。1 つ前の版の連携口が渡す confirmed は、何であっても止めない
+        finished = self.update(project.number, 1, {"status": "done"}, confirmed=False)
+        self.assertEqual(finished.status, "done")
         self.assertEqual(self.store.get_task(self.scope, 2).task.status, "todo")
+        self.assertIn("未完了の子タスクが 1 件", C.done_notes(finished, self.store.children(self.scope, project.number)))
+        self.assertEqual(self.store.reopen(self.actor(), self.scope, project.number, 2).view.task.status, "todo")
 
 
 class DiscordShowTests(_StoreCase):

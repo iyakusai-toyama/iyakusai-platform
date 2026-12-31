@@ -13,7 +13,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
-import { mayBeReceipt } from '../../src/shared/books-filebox.js';
+import { FILEBOX_LIMITS, mayBeReceipt } from '../../src/shared/books-filebox.js';
 import { CHAIR, MEMBER, PASSWORD, register, setup } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CONTACT, ingest, rawMail, testMailboxConfig } from './helpers.js';
@@ -166,13 +166,15 @@ describe('会計に渡す', () => {
 });
 
 describe('the words and the files', () => {
-  it('names the mail within the memo’s length, without the address', () => {
+  it('names the mail whole, without the address', () => {
     const from = { name: '', address: 'someone@partner.example' };
     expect(mailMemo({ subject: 'ご請求', from })).toBe('メール「ご請求」の添付');
     expect(mailMemo({ subject: 'ご請求', from: { name: "'合成 太郎' via 会計課", address: CONTACT }, originalFrom: { name: '合成 太郎', address: 'taro@partner.example' } })).toBe('メール「ご請求」（合成 太郎）の添付');
-    const long = mailMemo({ subject: `${'長い件名'.repeat(60)}\n改行`, from: { name: '名前'.repeat(60), address: '' } });
-    expect(long.length).toBeLessThanOrEqual(200);
-    expect(long.endsWith('の添付')).toBe(true);
+    expect(mailMemo({ subject: `${'長い件名'.repeat(60)}\n改行`, from: { name: '名前'.repeat(60), address: '' } })).toBe(`メール「${'長い件名'.repeat(60)} 改行」（${'名前'.repeat(60)}）の添付`);
+    // Longer than any real subject: cut where it says so, and within what a memo may hold.
+    const long = mailMemo({ subject: '長'.repeat(5_000), from: { name: '名'.repeat(500), address: '' } });
+    expect(long).toMatch(/^メール「長+…」（名+…）の添付$/);
+    expect(long.length).toBeLessThanOrEqual(FILEBOX_LIMITS.memo);
   });
 
   it('offers it for photos and PDFs, by the type or the name', () => {

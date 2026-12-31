@@ -3,6 +3,7 @@ import { BATCH_ITEM_LABELS, batchLeft, type BatchChecksResponse, type BatchDetai
 import { MAIL_APPROVAL_COMMENT_MAX } from '../../../shared/mailbox';
 import { japaneseDay, jstDay } from '../../../shared/mailDue';
 import { ApiFailure, api, fmtDate, toFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { BATCH_ACTION_LABELS, batchProgress, unitOf } from './batchText';
@@ -74,7 +75,7 @@ function Item({ batchId, item, onOpenThread, onOpenConversation }: { batchId: st
                 </p>
               )}
               <pre className="mail-text compose-preview-body" data-testid="batch-item-body">
-                {message.body}
+                {message.body || '（本文なし）'}
               </pre>
             </>
           )}
@@ -283,6 +284,9 @@ export function BatchDetailView({
   const tried = counts.sent + counts.failed + counts.unknown;
   const left = batchLeft(counts) + counts.canceled;
   const warnings = findings.filter((f) => f.level === 'warning').length;
+  const willGo = `この内容の ${n(count)} 通を、1 通ずつ${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`;
+  const commentTooLong = overLimit('差し戻す理由', comment.trim(), MAIL_APPROVAL_COMMENT_MAX);
+  const handoverTooLong = overLimit('書いた人への申し送り', handover.trim(), MAIL_APPROVAL_COMMENT_MAX);
   const today = jstDay(new Date());
   const canRetry = detail.canControl && counts.failed > 0 && (state === 'done' || state === 'paused' || state === 'stopped');
   const retryFailed = canRetry && (
@@ -339,6 +343,7 @@ export function BatchDetailView({
           {message.text}
         </p>
       )}
+      {state === 'returned' && !detail.returnComment && <p className="status warning" role="status">{detail.decidedByName ?? '校閲者'} が差し戻しました。理由は書かれていません。</p>}
       {detail.returnComment && (
         <p className="status warning approval-return" role="status" data-testid="batch-return-comment">
           <strong>差し戻しの理由（{detail.decidedByName ?? '校閲者'}）</strong>
@@ -496,7 +501,7 @@ export function BatchDetailView({
           )}
         </dl>
         <pre className="mail-text compose-preview-body" data-testid="batch-body">
-          {detail.body}
+          {detail.body || '（本文なし）'}
         </pre>
       </section>
 
@@ -516,11 +521,12 @@ export function BatchDetailView({
                 void step('return', '差し戻しました。', { comment });
               }}
             >
-              <label htmlFor="batch-return-comment">差し戻す理由（書いた人に見えます）</label>
-              <textarea id="batch-return-comment" rows={3} value={comment} maxLength={MAIL_APPROVAL_COMMENT_MAX} onChange={(e) => setComment(e.target.value)} data-testid="batch-return-text" />
-              <p className="field-hint">どこをどう修正してほしいかを書きます。送信しないでほしい行があるときは、その行の名前も書いてください。</p>
+              <label htmlFor="batch-return-comment">差し戻す理由（任意・書いた人に見えます）</label>
+              <textarea id="batch-return-comment" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} data-testid="batch-return-text" />
+              {commentTooLong && <p className="field-error">{commentTooLong}</p>}
+              <p className="field-hint">どこをどう修正してほしいかを書くと、書いた人が直しやすくなります。送信しないでほしい行があるときは、その行の名前も書いてください。</p>
               <div className="actions">
-                <button type="submit" disabled={busy || !comment.trim()} data-testid="batch-return-send">
+                <button type="submit" disabled={busy || !!commentTooLong} data-testid="batch-return-send">
                   {busy ? '差し戻し中…' : '差し戻す'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
@@ -532,17 +538,22 @@ export function BatchDetailView({
             <>
               <div className="approval-handover">
                 <label htmlFor="batch-handover">書いた人への申し送り（任意）</label>
-                <textarea id="batch-handover" rows={2} value={handover} maxLength={MAIL_APPROVAL_COMMENT_MAX} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="batch-handover-hint" />
+                <textarea id="batch-handover" rows={2} value={handover} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="batch-handover-hint" />
+                {handoverTooLong && <p className="field-error">{handoverTooLong}</p>}
                 <p className="field-hint" id="batch-handover-hint">
                   書いた人に伝えたいことがあれば書きます。書いた人とこの受信箱の校閲者に見えます。相手には送信されません。
                 </p>
               </div>
-              <label className="confirm-check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || !checked} data-testid="batch-confirm" />
-                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この内容の {n(count)} 通を、1 通ずつ{mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}
-              </label>
+              {warnings > 0 ? (
+                <label className="confirm-check">
+                  <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="batch-confirm" />
+                  注意 {warnings} 件を確認したうえで、{willGo}
+                </label>
+              ) : (
+                checked && <p className="hint">{willGo}。</p>
+              )}
               <div className="actions">
-                <button type="button" disabled={!confirmed || busy} onClick={() => void step('approve', `承認しました。${n(count)} 通の${verb}を始めました。`, { comment: handover })} data-testid="batch-approve">
+                <button type="button" disabled={!checked || (warnings > 0 && !confirmed) || busy || !!handoverTooLong} onClick={() => void step('approve', `承認しました。${n(count)} 通の${verb}を始めました。`, { comment: handover })} data-testid="batch-approve">
                   {busy ? '承認中…' : `承認して ${n(count)} 通を${verb}`}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('return')} data-testid="batch-return-open">

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BATCH_STATE_LABELS, type BatchKind, type BatchListResponse, type BatchState, type BatchSummary } from '../../../shared/connect';
+import { BATCHES_DONE_STEP, BATCH_STATE_LABELS, type BatchKind, type BatchListResponse, type BatchState, type BatchSummary } from '../../../shared/connect';
 import { api, fmtListDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { batchProgress } from './batchText';
@@ -13,15 +13,17 @@ export function BatchStateChip({ state }: { state: BatchState }) {
   return <span className={`chip approval-state batch-${state}`}>{BATCH_STATE_LABELS[state]}</span>;
 }
 
+/** `more`: reads on in the finished ones; null at their end. */
 export function useBatches(kind: BatchKind, enabled: boolean, refresh: number) {
   const [tick, setTick] = useState(0);
+  const [done, setDone] = useState(BATCHES_DONE_STEP);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
       void tick;
-      return enabled ? api<BatchListResponse>('GET', `/api/connect/batches?kind=${kind}`, undefined, signal) : Promise.resolve(null);
+      return enabled ? api<BatchListResponse>('GET', `/api/connect/batches?kind=${kind}&done=${done}`, undefined, signal) : Promise.resolve(null);
     },
-    [kind, enabled, refresh, tick],
+    [kind, enabled, refresh, tick, done],
   );
   const loader = useLoader(load);
   const { data } = loader;
@@ -31,7 +33,18 @@ export function useBatches(kind: BatchKind, enabled: boolean, refresh: number) {
     const t = window.setTimeout(() => setTick((v) => v + 1), LOOK_AGAIN_MS);
     return () => window.clearTimeout(t);
   }, [moving, data]);
-  return loader;
+  return { ...loader, more: data?.doneMore ? () => setDone((v) => v + BATCHES_DONE_STEP) : null };
+}
+
+/** Under the finished ones. */
+export function MoreBatches({ of: { more, loading } }: { of: { more: (() => void) | null; loading: boolean } }) {
+  return more ? (
+    <div className="actions">
+      <button type="button" className="secondary" disabled={loading} onClick={more} data-testid="batches-more">
+        {loading ? '読み込み中…' : '続きを読む'}
+      </button>
+    </div>
+  ) : null;
 }
 
 export function BatchRow({ item, selected, onSelect, showAuthor }: { item: BatchSummary; selected: boolean; onSelect: (id: string) => void; showAuthor: boolean }) {

@@ -71,7 +71,7 @@ const ids = (value: string | undefined): string[] => {
 };
 
 function safeFilename(name: string | null, index: number, mimeType: string): string {
-  const cleaned = (name ?? '').replace(CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 200);
+  const cleaned = (name ?? '').replace(CONTROL, '').replace(/[\\/]/g, '_').trim().slice(0, 255);
   if (cleaned) return cleaned;
   const ext = mimeType === 'message/rfc822' ? '.eml' : mimeType === 'text/calendar' ? '.ics' : '';
   return `attachment-${index + 1}${ext}`;

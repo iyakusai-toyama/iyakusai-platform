@@ -107,7 +107,7 @@ describe('sending one mail for each row', () => {
     expect(long.status).toBe(422);
     expect(long.json.message).toMatch(/^2 行目「合成商店」：本文は、.*100,000 文字以内/);
     expect(h.sent).toHaveLength(0);
-    expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: member.cookie })).json).toEqual({ review: [], open: [], done: [] });
+    expect((await h.call('GET', '/api/connect/batches?kind=mail', { cookie: member.cookie })).json).toEqual({ review: [], open: [], done: [], doneMore: false });
   });
 });
 
@@ -362,7 +362,6 @@ describe('mail that needs an approval', () => {
   it('comes back with the reviewer\'s words, opens in the form again, and waits once more', async () => {
     const { chair, member } = await h.people('approval');
     const made = await h.create(member, {}, [PDF]);
-    expect((await h.step(chair, made.json.id, 'return', { expectedVersion: 1, comment: ' ' })).status).toBe(422);
     expect((await h.step(chair, made.json.id, 'return', { expectedVersion: 1, comment: '時刻を太字に' })).json).toMatchObject({ state: 'returned', returnComment: '時刻を太字に', form: null });
     const back = await h.detail(member, made.json.id);
     expect(back.form).toEqual({ rows: mailBatch().rows });
@@ -370,7 +369,8 @@ describe('mail that needs an approval', () => {
     const url = `/api/connect/batches/${made.json.id}/mail`;
     const next = mailBatch({ rows: back.form!.rows.slice(0, 1), subject: '改めて {団体名} 様へ', expectedVersion: back.version, keepAttachments: [0] });
     expect((await h.mailRows('PUT', url, member, { ...next, expectedVersion: 1 })).status).toBe(409);
-    expect((await h.mailRows('PUT', url, member, { ...next, mailboxId: 'contact' })).status).toBe(422);
+    // Nobody approves mail from there.
+    expect((await h.mailRows('PUT', url, member, { ...next, mailboxId: 'contact' })).status).toBe(403);
     expect((await h.mailRows('PUT', url, chair, next)).status).toBe(403);
     const again = await h.mailRows('PUT', url, member, next);
     expect(again.json).toMatchObject({ state: 'pending', count: 1, returnComment: null, attachments: [{ filename: 'map.pdf' }] });
@@ -378,6 +378,19 @@ describe('mail that needs an approval', () => {
     await h.until(member, made.json.id, 'done');
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.raw).toContain('map.pdf');
+  });
+
+  it('comes back without words too, and can go from another mailbox, whose reviewers have it from then on', async () => {
+    const { chair, member } = await h.people('approval');
+    const other = await h.signIn(OTHER, '21000003');
+    const made = await h.create(member);
+    expect((await h.step(chair, made.json.id, 'return', { expectedVersion: 1, comment: ' ' })).json).toMatchObject({ state: 'returned', returnComment: null });
+    await h.grant(chair, { userId: other.id, mailboxId: 'contact', review: true });
+    const again = await h.mailRows('PUT', `/api/connect/batches/${made.json.id}/mail`, member, mailBatch({ mailboxId: 'contact', expectedVersion: 2 }));
+    expect(again.json).toMatchObject({ state: 'pending', from: { id: 'contact' } });
+    expect((await h.step(other, made.json.id, 'approve', { expectedVersion: again.json.version })).status).toBe(200);
+    await h.until(member, made.json.id, 'done');
+    expect(h.sent[0]!.raw).toMatch(/^From:[^<]*<contact@/m);
   });
 
   it('goes by the author\'s own right once their mail no longer needs an approval', async () => {

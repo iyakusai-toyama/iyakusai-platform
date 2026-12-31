@@ -80,7 +80,7 @@ export interface BooksRouteContext {
   addHistoryText(text: (h: HistoryRow) => string | null): void;
   /**
    * A count on this section's switch (BooksSummary.sectionCounts[key]), for the members who see the summary. It gets the
-   * member who asks too (2026-12-21: 現金の立ち会い確認 counts what waits for this member's own check).
+   * member who asks too (2026-12-21: 現金の出し入れの確認 counts what this member can check).
    */
   addSummaryCount(key: string, count: (fiscalYear: number, member: User) => number): void;
   /** The count a part added for a key (home.ts reads it). */

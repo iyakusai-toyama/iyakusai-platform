@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HANDLING_STATUSES, LIMITS, type ThreadListResponse } from '../../shared/api.js';
 import type { InboxResponse } from '../../shared/line.js';
-import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
+import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, RECIPIENT_MAX, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
 import { RECIPIENT_LABELS_MAX, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { fiscalYearOf, tokyoDate } from '../../shared/books.js';
@@ -206,7 +206,7 @@ const triageBody = z
     expectedVersion: z.number().int().min(1),
     status: z.enum(HANDLING_STATUSES).optional(),
     assigneeId: z.string().min(1).max(40).regex(/^[a-z0-9-]+$/).nullable().optional(),
-    labels: z.array(z.string().max(200)).max(50).optional(),
+    labels: z.array(z.string().max(LIMITS.labelMaxLength * 2)).optional(),
   })
   .refine((b) => b.status !== undefined || b.assigneeId !== undefined || b.labels !== undefined, { message: '変更内容がありません' });
 const threadStatusBody = z.strictObject({ status: z.enum(HANDLING_STATUSES) });
@@ -235,7 +235,8 @@ const approvalMarksBody = z.strictObject({
   approval: z.boolean(),
   restore: z.boolean().optional(),
 });
-const recipientList = z.array(z.string().max(400)).max(100);
+// The size of a request; how many recipients one mail may have, and why, is said by the send's own check (send.ts).
+const recipientList = z.array(z.string().max(RECIPIENT_MAX)).max(1000);
 const sendBody = z.strictObject({
   clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
   mailboxId: shortId,
@@ -247,7 +248,7 @@ const sendBody = z.strictObject({
   replyToReceiptId: z.string().regex(/^rc_[0-9a-f]{16}$/).nullable(),
   markThreadDone: z.boolean(),
   // Optional: screens opened before 2026-10-26 do not send it.
-  replyTo: z.string().max(400).nullable().optional(),
+  replyTo: z.string().max(RECIPIENT_MAX).nullable().optional(),
   // Reply deadline (2026-11-03), optional: screens opened before it do not send it.
   replyDue: dueDay.nullable().optional(),
   // A scheduled send (2026-12-31), optional: absent or null sends at once.
@@ -775,7 +776,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     return service.updateTriage(user, receiptId, deps.parse(triageBody, request.body), deps.clock());
   });
 
-  // Deadlines of one message (2026-11-03): needs the mailbox edit grant; the version must be the current one.
+  // Deadlines of one message (2026-11-03): needs the mailbox's edit or send grant; the version must be the current one.
   app.patch('/api/receipts/:receiptId/due', async (request) => {
     const user = reader(request, true);
     const { receiptId } = deps.parse(messageParams, request.params);
@@ -948,14 +949,14 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
     const options = sender.options(user);
     const approval = service.writeMailboxes(user).approval;
     const from = fromChoices(user);
-    const editable = service.grantedMailboxes(user, 'edit');
+    const due = service.dueMailboxes(user);
     // The person's own signatures (2026-12-07); none without the settings file (the form keeps the standard one).
     const signaturePresets = signatures?.choices(user);
     return {
       ...options,
       from,
       approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId),
-      dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId),
+      dueMailboxIds: from.filter((f) => due.has(f.mailboxId)).map((f) => f.mailboxId),
       signature,
       ...(signaturePresets ? { signaturePresets } : {}),
       ...(ctx.mock ? { mock: true as const } : {}),
@@ -964,7 +965,7 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
   };
   app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => optionsFor(reader(request, false)));
 
-  // One message: the "message" part (JSON, MailSendRequest) and up to ten "attachments" files.
+  // One message: the "message" part (JSON, MailSendRequest) and the "attachments" files.
   if (!sender || !sendConfig) return { optionsFor };
   const formLimits: SendFormLimits = { attachmentBytes: sendConfig.maxAttachmentBytes, messageBytes: 512 * 1024 };
   const readForm = (request: FastifyRequest) => readSendForm(request, formLimits);

@@ -14,10 +14,11 @@ export class FileboxPdfError extends Error {}
 export interface OpenedFileboxPdf {
   pageCount: number;
   /**
-   * The PDFs of the parts, in the order given (each part's pages copied as they are). Stops with FileboxPdfError when
-   * one comes to more than a receipt may be, or all of them to more than FILEBOX_LIMITS.splitBytes.
+   * The PDFs of the parts, in the order given (each part's pages copied as they are), one at a time: the caller writes
+   * one down before the next is made, so a long PDF is not held in memory many times over. Stops with FileboxPdfError
+   * when one comes to more than a receipt may be, or all of them to more than FILEBOX_LIMITS.splitBytes.
    */
-  cut(parts: FileboxSplitPart[], limits?: { each: number; total: number }): Promise<Buffer[]>;
+  cut(parts: FileboxSplitPart[], limits?: { each: number; total: number }): AsyncGenerator<Buffer>;
 }
 
 export async function openFileboxPdf(data: Uint8Array): Promise<OpenedFileboxPdf> {
@@ -33,8 +34,7 @@ export async function openFileboxPdf(data: Uint8Array): Promise<OpenedFileboxPdf
   if (pageCount < 1) throw new FileboxPdfError('ページの無い PDF です。');
   return {
     pageCount,
-    async cut(parts, limits = { each: BOOKS_LIMITS.receiptBytes, total: FILEBOX_LIMITS.splitBytes }) {
-      const out: Buffer[] = [];
+    async *cut(parts, limits = { each: BOOKS_LIMITS.receiptBytes, total: FILEBOX_LIMITS.splitBytes }) {
       let total = 0;
       for (const part of parts) {
         const doc = await PDFDocument.create({ updateMetadata: false });
@@ -44,9 +44,8 @@ export async function openFileboxPdf(data: Uint8Array): Promise<OpenedFileboxPdf
         total += data.length;
         if (data.length > limits.each) throw new FileboxPdfError(`分けたファイルが大きすぎます（1 件 ${limits.each / 1024 / 1024} MB まで）。分け方を細かくしてください。`);
         if (total > limits.total) throw new FileboxPdfError(`分けたファイルが合わせて大きすぎます（${limits.total / 1024 / 1024} MB まで）。ページの多い PDF は、いくつかに分けてからアップロードしてください。`);
-        out.push(data);
+        yield data;
       }
-      return out;
     },
   };
 }

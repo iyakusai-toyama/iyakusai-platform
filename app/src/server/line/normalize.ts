@@ -39,6 +39,9 @@ const base = {
   targetLabel: label.optional(),
 };
 
+/** The longest text of a received message that is kept: above what LINE lets a person send in one. */
+export const LINE_TEXT_MAX = 20_000;
+
 const MESSAGE_TYPES = ['text', 'image', 'video', 'audio', 'file', 'sticker', 'location'] as const;
 
 export const lineEventSchema = z.discriminatedUnion('type', [
@@ -48,7 +51,7 @@ export const lineEventSchema = z.discriminatedUnion('type', [
     message: z.strictObject({
       id: z.string().regex(/^\d{1,20}$/),
       type: z.enum(MESSAGE_TYPES),
-      text: z.string().max(5000).optional(),
+      text: z.string().max(LINE_TEXT_MAX).optional(),
     }),
   }),
   z.strictObject({ ...base, type: z.literal('unsend'), unsend: z.strictObject({ messageId: z.string().regex(/^\d{1,20}$/) }) }),

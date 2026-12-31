@@ -54,6 +54,12 @@ describe('events', () => {
     expect(history[1]?.action).toBe('created');
   });
 
+  it('answers every change of an event, however many there are', () => {
+    const row = store.create(input(), 'u-a', NOW);
+    for (let i = 1; i <= 60; i += 1) store.update(row.id, i, input({ title: `${i} 回目` }), 'u-b', LATER);
+    expect(store.history(row.id)).toHaveLength(61);
+  });
+
   it('refuses a save with an old version, so a second editor never overwrites silently', () => {
     const row = store.create(input(), 'u-a', NOW);
     store.update(row.id, 1, input({ title: '先の変更' }), 'u-b', LATER);

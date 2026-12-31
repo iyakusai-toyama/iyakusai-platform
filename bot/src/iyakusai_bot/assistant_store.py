@@ -15,8 +15,7 @@ Bot 起動時に残っていた running は INTERRUPTED で failed にする(単
 
 meta の既定キー(Bot が起動時と定期に書き、連携口が読む):
 - capabilities: {"features":{ask,doc,image,remind,screening: bool}, "gemini": bool, "notice": bool,
-  "maxActivePerUser": int, "reminderChannels": [{"id","name"}], "shareChannel": {"id","name"}|None,
-  "updatedAt": ISO}
+  "reminderChannels": [{"id","name"}], "shareChannel": {"id","name"}|None, "updatedAt": ISO}
 reminder_snapshot.body の形: {"takenAt": ISO, "reminders": [未完了のリマインド]}(役員の判定は連携口が本人の権限で行う)
 """
 
@@ -39,8 +38,6 @@ SCHEMA_VERSION = "1"
 
 # taskdraft(2026-11-09): タスクの起票支援。概略からタスクの分け方と担当の案を作る(本人だけが読む)。
 KINDS = ("ask", "doc", "image", "remind", "screening", "taskdraft")
-# 利用者ごとの同時受付上限(max_active_per_user)の対象。remind/screening は即時処理なので数えない。
-ACTIVE_KINDS = ("ask", "doc", "image", "taskdraft")
 STATES = ("queued", "running", "done", "failed", "canceled")
 ACTIVE_STATES = ("queued", "running")
 JOB_ID_RE = re.compile(r"j_[a-z0-9]{20}\Z")
@@ -118,10 +115,6 @@ class AssistantStoreError(RuntimeError):
     """ジョブ表の操作の失敗。code は連携口がそのまま HTTP の code に使える形。"""
 
     code = "LOAD_FAILED"
-
-
-class TooManyJobs(AssistantStoreError):
-    code = "TOO_MANY_JOBS"
 
 
 class JobNotFound(AssistantStoreError):
@@ -302,7 +295,8 @@ class AssistantStore:
                 op: str | None, input_obj: dict, *, max_active: int | None = None) -> tuple[Job, bool]:
         """ジョブを作る。同じ actor・同じ clientOperationId は既存のジョブを返す(replayed=True)。
 
-        ask/doc/image は actor ごとの受付中(queued・running)の件数が max_active 以上なら TooManyJobs。
+        1 人が何件でも頼める(同時に動くのは Cog の本数まで・残りは順番を待つ)。max_active は 1 つ前の版の
+        連携口が渡してくるので受けるだけ。
         """
         if kind not in KINDS:
             raise AssistantStoreError("未対応の種類です")
@@ -311,13 +305,6 @@ class AssistantStore:
                               (actor_id, client_operation_id)).fetchone()
             if row is not None:
                 return _job(row), True
-            if kind in ACTIVE_KINDS and max_active is not None:
-                marks = ",".join("?" * len(ACTIVE_KINDS))
-                active = con.execute(
-                    f"SELECT COUNT(*) FROM jobs WHERE actor_id = ? AND kind IN ({marks}) "
-                    f"AND state IN ('queued','running')", (actor_id, *ACTIVE_KINDS)).fetchone()[0]
-                if active >= max_active:
-                    raise TooManyJobs("同時に依頼できる件数の上限です。完了を待ってから、もう一度依頼してください。")
             now = now_iso()
             job_id = new_job_id()
             while con.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is not None:
@@ -477,11 +464,10 @@ class AssistantStore:
         return scored[:limit]
 
     def count_active(self, actor_id: str) -> int:
-        marks = ",".join("?" * len(ACTIVE_KINDS))
+        """その人の終わっていないジョブの件数。"""
         with self._connect() as con:
-            return con.execute(
-                f"SELECT COUNT(*) FROM jobs WHERE actor_id = ? AND kind IN ({marks}) "
-                f"AND state IN ('queued','running')", (actor_id, *ACTIVE_KINDS)).fetchone()[0]
+            return con.execute("SELECT COUNT(*) FROM jobs WHERE actor_id = ? AND state IN ('queued','running')",
+                               (actor_id,)).fetchone()[0]
 
     # ---- Bot の生存記録・リマインドの写し・meta ----
 

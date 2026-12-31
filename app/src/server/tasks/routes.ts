@@ -56,6 +56,8 @@ const operationId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = z.string().max(TASK_LIMITS.textMax * 2);
 const title = z.string().max(TASK_LIMITS.titleMax * 2);
+// A task can carry all four requirement fields and a description at the Task service's text limit.
+const TASK_WRITE_BODY_LIMIT = 1024 * 1024;
 const requirements = z.strictObject(Object.fromEntries(REQUIREMENT_FIELDS.map((f) => [f, text])) as Record<(typeof REQUIREMENT_FIELDS)[number], typeof text>);
 const partialRequirements = requirements.partial();
 
@@ -65,13 +67,11 @@ const listQuery = z.strictObject({
   deadline: z.enum(['overdue', 'set', 'none']).optional(),
 });
 // Department tags (2026-10-14): one or more department keys. The Task service checks they exist.
-const tags = z.array(z.string().regex(/^[a-z]{2,16}$/)).min(1).max(TASK_LIMITS.tagsMax);
-const helperIds = z.array(id).max(TASK_LIMITS.helpersMax);
+const tags = z.array(z.string().regex(/^[a-z]{2,16}$/)).min(1);
+const helperIds = z.array(id);
 // RACI (2026-12-14): people and departments. The Task service checks the people are members, the departments
 // exist and how many each role takes (A: one).
-const raciList = z
-  .array(z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('person'), id }), z.strictObject({ kind: z.literal('department'), key: z.string().regex(/^[a-z]{2,16}$/) })]))
-  .max(20);
+const raciList = z.array(z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('person'), id }), z.strictObject({ kind: z.literal('department'), key: z.string().regex(/^[a-z]{2,16}$/) })]));
 const raci = { accountable: raciList.optional(), consulted: raciList.optional(), informed: raciList.optional() };
 const createBody = z.strictObject({
   operationId,
@@ -83,7 +83,7 @@ const createBody = z.strictObject({
   tags: tags.optional(),
   // Parent tasks (2026-10-25): the Task service checks the parent exists and the one-level rule.
   parentId: id.nullable().optional(),
-  // Helpers (2026-10-28): the Task service checks they are members, not the assignee, and only with one.
+  // Helpers (2026-10-28): the Task service checks membership and that the assignee is distinct.
   helperIds: helperIds.optional(),
   ...raci,
 });
@@ -235,7 +235,7 @@ export function registerTaskRoutes(app: FastifyInstance, ctx: TaskRouteContext):
     return rt.client.members(actor, workspaceId).catch(toHttp);
   });
 
-  app.post('/api/tasks/workspaces/:workspaceId/tasks', async (request, reply) => {
+  app.post('/api/tasks/workspaces/:workspaceId/tasks', { bodyLimit: TASK_WRITE_BODY_LIMIT }, async (request, reply) => {
     const { actor, rt } = taskActor(request);
     const { workspaceId } = parse(z.strictObject({ workspaceId: id }), request.params);
     const body = parse(createBody, request.body);
@@ -257,7 +257,7 @@ export function registerTaskRoutes(app: FastifyInstance, ctx: TaskRouteContext):
     return { task, provenance };
   });
 
-  app.patch('/api/tasks/:taskId', async (request): Promise<TaskMutationResponse> => {
+  app.patch('/api/tasks/:taskId', { bodyLimit: TASK_WRITE_BODY_LIMIT }, async (request): Promise<TaskMutationResponse> => {
     const { actor, rt } = taskActor(request);
     const { taskId } = parse(z.strictObject({ taskId: id }), request.params);
     const body = parse(updateBody, request.body);
@@ -304,7 +304,7 @@ export function registerTaskRoutes(app: FastifyInstance, ctx: TaskRouteContext):
     return { canCreate: true, tasks, unavailable, pending };
   });
 
-  app.post('/api/cases/:kind/:sourceId/tasks', async (request, reply) => {
+  app.post('/api/cases/:kind/:sourceId/tasks', { bodyLimit: TASK_WRITE_BODY_LIMIT }, async (request, reply) => {
     const { user, actor, rt } = taskActor(request);
     const { kind, sourceId } = parse(caseParams, request.params);
     // Source authorization first: no task is ever created for a case the user cannot read now.

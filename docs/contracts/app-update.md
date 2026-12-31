@@ -241,7 +241,7 @@ accepted ─┬─> refused
 { "version": 1, "requestedAt": "2026-12-11T10:00:00.000Z", "requestedBy": { "userId": "discord-0001", "name": "表示名" } }
 ```
 
-- **アプリだけが書く**。書き方は §2 と同じ（同じフォルダの一時ファイル → rename、`0600`）。押せるのはマスター管理者だけ。パスワードの入れ直しは求めない（本番が変わらないため）。アプリは、`available.json` の `refreshRequests` が `true` で、`refresh.json` が無く、更新の依頼（`request.json`）も進行中の回も無いときだけ書く。1 分に 1 回まで、直前の確認（`checkedAt`）から 1 分たつまでは書かない。
+- **アプリだけが書く**。書き方は §2 と同じ（同じフォルダの一時ファイル → rename、`0600`）。押せるのはマスター管理者だけ。パスワードの入れ直しは求めない（本番が変わらないため）。アプリは、`available.json` の `refreshRequests` が `true` で、`refresh.json` が無く、更新の依頼（`request.json`）も進行中の回も無いときだけ書く。直前の確認（`checkedAt`）から 1 分たつまでは書かない（この節の下のとおり、ホストがその間は GitHub に問い合わせないため。2026-12-31 までは、押した回数も 1 分に 1 回までだった）。
 - **ホストは中身を信じない**。あることだけを使う（名前は記録の 1 行に写すだけで、行を崩す文字は空白にする）。リンク・フォルダでもたどらずに消す（消せないフォルダは名前を変えてよける）。
 - ホストの systemd の path ユニット `iyakusai-app-update-refresh.path`（`PathExists`）が、1 時間ごとの timer と同じ `iyakusai-app-update-refresh.service`（`app_update.py refresh`）を起こす。
 - `refresh` は、`refresh.json` があれば**反映の錠を握ってから**消す（入れ替えの最中の `state/` を変えない。錠は最長 15 分待ち、取れなければ残して次に起こされたときに受け取る）。そのあと、直前の確認から 60 秒たっていなければ GitHub に問い合わせずに終わる。たっていれば今までの `refresh` と同じ（更新の回が動いていれば見送る＝回の最後に書き直される）。

@@ -47,7 +47,7 @@ const RACI_KEYS = ['accountable', 'consulted', 'informed'] as const;
 type RaciRole = (typeof RACI_KEYS)[number];
 type RaciRef = { kind: 'person'; id: string } | { kind: 'department'; key: string };
 /** The Bot's limits: approve takes one; each role at most ten. */
-const badRaci = (raci: Partial<Record<RaciRole, RaciRef[]>>) => RACI_KEYS.some((r) => (raci[r]?.length ?? 0) > (r === 'accountable' ? 1 : 10));
+const badRaci = (raci: Partial<Record<RaciRole, RaciRef[]>>) => (raci.accountable?.length ?? 0) > 1;
 
 export interface TaskFakeOptions {
   /** Answer like the Bot-host Task API: departments as workspaces (dept-<key>) and tasks with tags. */
@@ -100,8 +100,8 @@ const view = ({ tags, raci, ...t }: FakeTask) => ({
 
 const error = (code: string, message: string) => ({ error: { code, message } });
 
-/** The Bot's rule: helpers only with an assignee, and never the assignee. */
-const badAssignees = (assigneeId: string | null, helperIds: string[]) => helperIds.length > 0 && (assigneeId === null || helperIds.includes(assigneeId));
+/** The Bot's rule: a person cannot be the main assignee and a helper at once. */
+const badAssignees = (assigneeId: string | null, helperIds: string[]) => assigneeId !== null && helperIds.includes(assigneeId);
 
 export async function startTaskFake(options: TaskFakeOptions = {}): Promise<TaskFake> {
   const key = randomBytes(32);

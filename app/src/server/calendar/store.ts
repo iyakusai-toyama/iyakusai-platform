@@ -156,8 +156,9 @@ export class CalendarStore {
     return raw ? CalendarStore.row(raw) : null;
   }
 
-  history(id: string, limit = 50): CalendarHistoryRow[] {
-    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM event_history WHERE event_id=? ORDER BY id DESC LIMIT ?').all(id, limit) as { at: string; actor_id: string; action: string; changed_json: string }[];
+  /** Every change of an event, the latest first. */
+  history(id: string): CalendarHistoryRow[] {
+    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM event_history WHERE event_id=? ORDER BY id DESC').all(id) as { at: string; actor_id: string; action: string; changed_json: string }[];
     return rows.map((r) => ({ at: r.at, actorId: r.actor_id, action: r.action as CalendarHistoryRow['action'], changed: JSON.parse(r.changed_json) as (keyof CalendarEventInput)[] }));
   }
 

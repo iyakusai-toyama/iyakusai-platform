@@ -31,7 +31,7 @@ export function prepareDirect(state: LineState, user: User, input: DirectBatchIn
   const bodies = messages.map((m) => {
     if (!targets.has(m.conversationId)) throw new DomainError('validation', `${m.line} 行目「${m.title}」の相手には送信できません（友だち解除など）。画面を再読み込みして、選び直してください。`, { field: 'rows' });
     try {
-      const out = attachedText(normalizeReplyBody(m.body), images, files, input.publicDays, nowMs);
+      const out = attachedText(normalizeReplyBody(m.body, images.length + files.length > 0), images, files, input.publicDays, nowMs);
       until = out.until;
       return out.text;
     } catch (err) {

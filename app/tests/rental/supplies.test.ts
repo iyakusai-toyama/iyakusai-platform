@@ -69,14 +69,18 @@ describe('counted items', () => {
     await expectError(() => supplies.createItem({ name: 'a\tb', unit: '脚', kind: 'lend' }, STAFF), 400);
   });
 
-  it('keeps the kind fixed and archives only when nothing is in stock or lent out', async () => {
+  it('keeps the kind fixed, and removes an item with stock left but not one that is lent out', async () => {
     const item = newItem({ initial_on_hand: 1 });
     await expectError(() => supplies.updateItem(item.id, { kind: 'consumable', expected_version: item.version }, STAFF), 400, 'invalid_kind');
-    await expectError(() => supplies.updateItem(item.id, { archived: true, expected_version: item.version }, STAFF), 409, 'not_empty');
-    const emptied = supplies.createItem({ name: `試験 空 ${randomUUID().slice(0, 8)}`, unit: '個', kind: 'lend' }, STAFF);
-    const archived = supplies.updateItem(emptied.id, { archived: true, expected_version: emptied.version }, STAFF);
-    expect(archived.id).toBe(emptied.id);
-    expect(supplies.snapshot().items.some((i) => i.id === emptied.id)).toBe(false);
+    supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: item.id, qty: 1, expected_version: item.version }] }, STAFF);
+    const version = () => supplies.snapshot().items.find((i) => i.id === item.id)!.version;
+    await expectError(() => supplies.updateItem(item.id, { archived: true, expected_version: version() }, STAFF), 409, 'still_lent');
+    supplies.giveBack({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: item.id, qty: 1, expected_version: version() }] }, STAFF);
+    const removed = supplies.updateItem(item.id, { archived: true, expected_version: version() }, STAFF);
+    expect(removed.id).toBe(item.id);
+    expect(supplies.snapshot().items.some((i) => i.id === item.id)).toBe(false);
+    // Put back, it has the stock it had.
+    expect(supplies.updateItem(item.id, { archived: false, expected_version: removed.version }, STAFF).on_hand).toBe(1);
   });
 });
 
@@ -128,15 +132,17 @@ describe('lending and returning', () => {
 });
 
 describe('consumables and stock corrections', () => {
-  it('uses a consumable up, counting the total used, and needs a note for a decrease', async () => {
+  it('uses a consumable up, counting the total used, and takes a decrease without a note', () => {
     const pen = newItem({ kind: 'consumable', initial_on_hand: 5, low_threshold: 1 });
     const used = supplies.consume({ id: randomUUID(), item_id: pen.id, qty: 2, expected_version: pen.version }, STAFF);
     expect(used.on_hand).toBe(3);
     const snap = supplies.snapshot().items.find((i) => i.id === pen.id)!;
     expect(snap.consumed).toBe(2);
-    await expectError(() => supplies.adjustStock(pen.id, { delta: -1, expected_version: snap.version }, STAFF), 400, 'note_required');
-    const fixed = supplies.adjustStock(pen.id, { delta: 4, expected_version: snap.version, note: '補充' }, STAFF);
-    expect(fixed.on_hand).toBe(7);
+    const fewer = supplies.adjustStock(pen.id, { delta: -1, expected_version: snap.version }, STAFF);
+    expect(fewer.on_hand).toBe(2);
+    expect(supplies.movements(pen.id, 1).movements[0]).toMatchObject({ kind: 'stock', delta_on_hand: -1, note: '在庫の補正' });
+    const fixed = supplies.adjustStock(pen.id, { delta: 4, expected_version: fewer.version, note: '補充' }, STAFF);
+    expect(fixed.on_hand).toBe(6);
   });
 
   it('refuses a correction that would take the stock below zero', async () => {
@@ -149,21 +155,47 @@ describe('undo', () => {
   it('undoes a loan with a new record, keeps the original, and refuses a second undo', async () => {
     const chair = newItem({ initial_on_hand: 5 });
     supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version }] }, STAFF);
-    const lendRecord = supplies.movements(chair.id, 10).find((m) => (m as { kind: string }).kind === 'lend') as { id: number; reversible: boolean };
+    const lendRecord = supplies.movements(chair.id, 10).movements.find((m) => (m as { kind: string }).kind === 'lend') as { id: number; reversible: boolean };
     expect(lendRecord.reversible).toBe(true);
     const version = supplies.snapshot().items.find((i) => i.id === chair.id)!.version;
     const undone = supplies.reverse(lendRecord.id, { reason: '別の団体に貸した', expected_version: version }, STAFF, ['rental.loan']);
     expect(undone.on_hand).toBe(5);
     expect(undone.lent).toBe(0);
-    const again = supplies.movements(chair.id, 10).find((m) => (m as { id: number }).id === lendRecord.id) as { reversed: boolean; reversible: boolean };
+    const again = supplies.movements(chair.id, 10).movements.find((m) => (m as { id: number }).id === lendRecord.id) as { reversed: boolean; reversible: boolean };
     expect(again.reversed).toBe(true);
     expect(again.reversible).toBe(false);
     await expectError(() => supplies.reverse(lendRecord.id, { reason: '二度目', expected_version: undone.version }, STAFF, ['rental.loan']), 409, 'already_reversed');
   });
 
+  it('undoes without a reason, and refuses one that is too long instead of cutting it', async () => {
+    const chair = newItem({ initial_on_hand: 5 });
+    supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version }] }, STAFF);
+    const lendRecord = supplies.movements(chair.id, 10).movements.find((m) => (m as { kind: string }).kind === 'lend') as { id: number };
+    const version = supplies.snapshot().items.find((i) => i.id === chair.id)!.version;
+    await expectError(() => supplies.reverse(lendRecord.id, { reason: 'あ'.repeat(10_001), expected_version: version }, STAFF, ['rental.loan']), 400);
+    expect(supplies.reverse(lendRecord.id, { expected_version: version }, STAFF, ['rental.loan'])).toMatchObject({ on_hand: 5, lent: 0 });
+    expect(supplies.movements(chair.id, 1).movements[0]).toMatchObject({ kind: 'reverse', note: '' });
+  });
+
+  it('reads the whole history page by page, and says when there is more', () => {
+    const pen = newItem({ kind: 'consumable', initial_on_hand: 10 });
+    let version = pen.version;
+    for (let n = 0; n < 6; n += 1) version = supplies.adjustStock(pen.id, { delta: 1, expected_version: version }, STAFF).version;
+    const ids: number[] = [];
+    const pages: boolean[] = [];
+    for (let before: number | null = null, more = true; more; before = ids.at(-1)!) {
+      const page = supplies.movements(pen.id, 3, before);
+      ids.push(...page.movements.map((m) => (m as { id: number }).id));
+      pages.push((more = page.more));
+    }
+    expect(pages).toEqual([true, true, false]); // 7 records: the first stock and six corrections
+    expect(ids).toHaveLength(7);
+    expect(ids).toEqual([...new Set(ids)].sort((a, b) => b - a));
+  });
+
   it('needs the permission that matches the record: loan for loans, issue for stock', async () => {
     const chair = newItem({ initial_on_hand: 5 });
-    const stock = supplies.movements(chair.id, 5)[0] as { id: number };
+    const stock = supplies.movements(chair.id, 5).movements[0] as { id: number };
     await expectError(() => supplies.reverse(stock.id, { reason: '取り消し', expected_version: chair.version + 0 }, STAFF, ['rental.loan']), 403, 'forbidden');
   });
 
@@ -172,7 +204,7 @@ describe('undo', () => {
     supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version }] }, STAFF);
     const v1 = supplies.snapshot().items.find((i) => i.id === chair.id)!.version;
     supplies.giveBack({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 1, expected_version: v1 }] }, STAFF);
-    const lendRecord = supplies.movements(chair.id, 10).find((m) => (m as { kind: string }).kind === 'lend') as { id: number };
+    const lendRecord = supplies.movements(chair.id, 10).movements.find((m) => (m as { kind: string }).kind === 'lend') as { id: number };
     const v2 = supplies.snapshot().items.find((i) => i.id === chair.id)!.version;
     await expectError(() => supplies.reverse(lendRecord.id, { reason: '取り消し', expected_version: v2 }, STAFF, ['rental.loan']), 409, 'lent_short');
   });
@@ -223,15 +255,33 @@ describe('attachments and checks', () => {
     expect(supplies.recordCheck({ id: randomUUID(), owner_kind: 'supply', owner_key: chair.id, phase: 'check', units: 2, lines: [{ attachment_id: cover.id, found: 2 }] }, STAFF).replay).toBe(false);
   });
 
-  it('refuses a lend of an item with attachments unless every attachment is counted, and writes nothing then', async () => {
+  it('refuses a lend whose attachments are counted wrong or are another item’s, and writes nothing then', async () => {
     const chair = newItem({ initial_on_hand: 5 });
     const cover = supplies.createAttachment({ owner_kind: 'supply', owner_key: chair.id, name: '座面カバー', expected: 1 }, STAFF);
     const plain = newItem({ initial_on_hand: 5 });
-    await expectError(() => supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version }] }, STAFF), 400, 'attachments_required');
+    // An empty list is a screen that did not know the attachments: it reads them again.
+    await expectError(() => supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version, attachments: [] }] }, STAFF), 400, 'attachments_changed');
     await expectError(() => supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version, attachments: [{ attachment_id: cover.id, found: 3 }] }] }, STAFF), 400);
     await expectError(() => supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: plain.id, qty: 1, expected_version: plain.version, attachments: [{ attachment_id: cover.id, found: 1 }] }] }, STAFF), 400, 'attachments_changed');
     expect(supplies.snapshot().items.find((i) => i.id === chair.id)!.on_hand).toBe(5);
-    expect(supplies.movements(chair.id, 10).filter((m) => (m as { kind: string }).kind === 'lend')).toHaveLength(0);
+    expect(supplies.movements(chair.id, 10).movements.filter((m) => (m as { kind: string }).kind === 'lend')).toHaveLength(0);
+  });
+
+  it('lends and returns without checking the attachments, and shows them as not checked instead of complete', () => {
+    const chair = newItem({ initial_on_hand: 5 });
+    const cover = supplies.createAttachment({ owner_kind: 'supply', owner_key: chair.id, name: '座面カバー', expected: 1 }, STAFF);
+    const lent = supplies.lend({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 2, expected_version: chair.version }] }, STAFF);
+    expect(lent).toMatchObject({ lines: [{ on_hand: 3, lent: 2 }], checks: [] });
+    const attachment = () => supplies.board(GROUP_A).supplies.find((s) => s.item_id === chair.id)!.attachments[0]!;
+    expect(attachment()).toMatchObject({ id: cover.id, missing: null });
+    expect(supplies.board(GROUP_A).attachment_shortage).toBe(0);
+    const version = () => supplies.snapshot().items.find((i) => i.id === chair.id)!.version;
+    const back = supplies.giveBack({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 1, expected_version: version(), attachments: null }] }, STAFF);
+    expect(back).toMatchObject({ lines: [{ on_hand: 4, lent: 1 }], checks: [] });
+    expect(attachment().missing).toBeNull();
+    // A later check counts as usual.
+    supplies.giveBack({ id: randomUUID(), group: GROUP_A, lines: [{ item_id: chair.id, qty: 1, expected_version: version(), attachments: [{ attachment_id: cover.id, found: 0 }] }] }, STAFF);
+    expect(supplies.shortages().filter((s) => s.owner_key === chair.id)).toMatchObject([{ missing_total: 1 }]);
   });
 
   it('answers the same request id with the stored lend and writes the lend once, and refuses an id reused for other content', async () => {
@@ -240,7 +290,7 @@ describe('attachments and checks', () => {
     const first = supplies.lend(body, STAFF);
     expect(supplies.lend(body, STAFF)).toEqual(first);
     expect(supplies.snapshot().items.find((i) => i.id === chair.id)!.on_hand).toBe(3);
-    expect(supplies.movements(chair.id, 10).filter((m) => (m as { kind: string }).kind === 'lend')).toHaveLength(1);
+    expect(supplies.movements(chair.id, 10).movements.filter((m) => (m as { kind: string }).kind === 'lend')).toHaveLength(1);
     await expectError(() => supplies.lend({ ...body, lines: [{ item_id: chair.id, qty: 1, expected_version: chair.version }] }, STAFF), 409, 'request_conflict');
     await expectError(() => supplies.lend(body, { id: 'u-other', name: '別の委員' }), 409, 'request_conflict');
     await expectError(() => supplies.lend({ group: GROUP_A, lines: body.lines }, STAFF), 400);
@@ -365,6 +415,6 @@ describe('demo data', () => {
     expect(supplies.snapshot().items.length).toBe(first);
     expect(first).toBeGreaterThanOrEqual(5);
     expect(supplies.board(GROUP_A).supplies.length).toBeGreaterThanOrEqual(1);
-    expect(supplies.movements(null, 200).length).toBeGreaterThan(0);
+    expect(supplies.movements(null, 200).movements.length).toBeGreaterThan(0);
   });
 });

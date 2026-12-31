@@ -28,7 +28,7 @@ export interface ApprovalNotice {
   subject: string;
   /** The time it is sent at, or (requested) the author's wish; null: none (2026-12-31). */
   sendAt?: string | null;
-  /** The reviewer left words for the author with the approval, or the author for the reviewers with the request (never the words themselves). */
+  /** The reviewer left words for the author with the approval or the return, or the author for the reviewers with the request (never the words themselves). */
   hasComment?: boolean;
   /** Scheduled mail that needed no approval. */
   direct?: boolean;
@@ -38,6 +38,7 @@ export interface ApprovalNotice {
 
 export type ApprovalNotifier = (notice: ApprovalNotice) => void;
 
+/** How many people one job of the Bot tells (its contract); more people are told in several jobs (http/app.ts). */
 export const APPROVAL_NOTICE_MAX_TARGETS = 30;
 
 /** Where the request opens in the app (a path of it). A batch of the official LINE opens on its send screen. */
@@ -81,7 +82,7 @@ export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string 
     requested: () => [`📨 メールの承認依頼が届きました（書いた人：${notice.authorName}／${box}）。`, ...(at ? [`希望の送信日時：${at}`] : []), `${comment}内容を確かめて、承認か差し戻しをしてください。${where}`],
     approved: () => [`✅ 依頼したメール（${box}）が ${by}に承認され、送信されました。`, `${comment}${where}`],
     scheduled: () => [`✅ 依頼したメール（${box}）が ${by}に承認されました。${at} に送信します。`, `${comment}${where}`],
-    returned: () => [`↩️ 依頼したメール（${box}）が ${by}から差し戻されました。`, `理由を確かめて、直して出し直すか取り下げてください。${where}`],
+    returned: () => [`↩️ 依頼したメール（${box}）が ${by}から差し戻されました。`, `${notice.hasComment ? '理由を確かめて、' : ''}直して出し直すか取り下げてください。${where}`],
     rescheduled: () => [at ? `🕒 予約したメール（${box}）の送信日時を、${by}が ${at} に変えました。` : `✅ 予約したメール（${box}）を、${by}が送信しました。`, where],
     unscheduled: () => [`↩️ 予約したメール（${box}）の予約を ${by}が取り消し、承認待ちに戻しました。`, where],
     send_failed: () => [`⚠️ 予約したメール（書いた人：${notice.authorName}／${box}）を送信できませんでした。`, `${notice.direct ? '理由を確かめて、直して送り直すか取り下げてください。' : '承認待ちに戻しました。校閲者が内容を確かめて、もう一度承認すると送信できます。'}${where}`],

@@ -20,23 +20,27 @@ export const FILEBOX_STATE_LABELS: Record<FileboxState, string> = { open: '未�
 export type FileboxFilter = FileboxState | 'all';
 
 export const FILEBOX_LIMITS = {
-  partner: 60,
-  memo: 200,
+  partner: 200,
+  memo: 2000,
   /** The small picture sent with a photo, for the list (the screen makes it at about 480px). */
   thumbBytes: 256 * 1024,
   thumbPx: 480,
   /** The list's page (a grid of 4 × 6 on a wide screen). */
   pageSize: 24,
-  /** The candidates offered to attach to. */
+  /** The candidates offered to attach to at a time: the answer says how many there are, and the screen asks for more. */
   candidates: 20,
-  query: 60,
-  /** A PDF of at most this many pages can be cut into files of its own (ページで分ける, 2026-12-14). */
-  splitPages: 50,
+  query: 1000,
   /**
-   * The files cut from one PDF, together (held in memory before they are written). A font or picture shared by the
-   * pages is copied into each file, so they can come to more than the PDF (a 4-page PDF of 592 KB: 1.5 MB, measured).
+   * A PDF of at most this many pages can be cut into files of its own (ページで分ける, 2026-12-14; 50 pages until
+   * 2026-12-31). Every page is drawn on the screen and becomes a row of the box in one write.
    */
-  splitBytes: 40 * 1024 * 1024,
+  splitPages: 300,
+  /**
+   * The files cut from one PDF, together. A font or picture shared by the pages is copied into each file, so they can
+   * come to more than the PDF (a 4-page PDF of 592 KB: 1.5 MB, measured); a PDF whose every page shares one large
+   * picture would fill the disk. Each file is written before the next is made, so this is not held in memory.
+   */
+  splitBytes: 500 * 1024 * 1024,
 } as const;
 
 /** Pages first to last (from 1) of a PDF, made into a file of its own (ページで分ける). */
@@ -199,7 +203,10 @@ export interface FileboxCandidate extends FileboxAttachedView {
 }
 
 export interface FileboxCandidates {
+  /** The first `limit` of them (FILEBOX_LIMITS.candidates when not asked). */
   candidates: FileboxCandidate[];
+  /** How many there are in all. */
+  total: number;
   /** How they were chosen, in words ("同じ金額" / "検索" / "近い日付"). */
   basis: 'amount' | 'query' | 'recent';
 }

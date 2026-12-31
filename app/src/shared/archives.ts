@@ -62,7 +62,7 @@ export interface ArchiveMessagesPage {
 
 export interface ArchiveSearchPage {
   query: string;
-  /** Newest first. At most ARCHIVE_LIMITS.search; `more` says there were more. */
+  /** Newest first, ARCHIVE_LIMITS.search at a time; `more`: the next ones are read with `skip`. */
   hits: ArchiveMessage[];
   more: boolean;
 }

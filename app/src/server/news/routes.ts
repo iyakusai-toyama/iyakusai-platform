@@ -15,8 +15,9 @@ const newsParams = z.strictObject({ newsId: z.string().regex(NEWS_ID) });
 const editBody = z.strictObject({
   area: z.enum(NEWS_AREAS),
   kind: z.enum(NEWS_KINDS),
-  title: z.string().max(1000),
-  body: z.string().max(5000),
+  // Their length is newsFormProblem's to tell, with how long the text is now.
+  title: z.string(),
+  body: z.string(),
   href: z.string().max(100).nullable(),
   hidden: z.boolean(),
   expectedRevision: z.number().int().min(1),

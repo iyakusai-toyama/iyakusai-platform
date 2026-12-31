@@ -277,8 +277,17 @@ describe('books: reimbursement claims (立替精算)', () => {
     const approved = await call('POST', `/api/books/claims/${claim.id}/approve`, { cookie: accountant.cookie, body: { expectedVersion: claim.version, accountId: id('事務用品費') } });
     expect(approved.status).toBe(200);
     expect(approved.json.claim.state).toBe('approved');
-    // The member can no longer change the receipts of an approved claim.
-    expect((await upload(`/api/books/claims/${claim.id}/receipts`, member.cookie, 'receipt.png', PNG)).status).toBe(403);
+    // The member still adds a receipt to an approved claim, marked as such; taking one off is 会計課's from now on.
+    ctx.clock.now += 60_000;
+    expect((await upload(`/api/books/claims/${claim.id}/receipts`, member.cookie, 'later.png', PNG)).status).toBe(201);
+    const held = (await call('GET', `/api/books/claims/${claim.id}`, { cookie: accountant.cookie })).json.claim.receipts as { id: string; name: string; addedAfterApproval?: boolean }[];
+    expect(held.map((r) => [r.name, r.addedAfterApproval ?? false])).toEqual([
+      ['receipt.png', false],
+      ['later.png', true],
+    ]);
+    const off = await call('POST', `/api/books/receipts/${held[0]!.id}/remove`, { cookie: member.cookie, body: {} });
+    expect(off.status).toBe(403);
+    expect(off.json.message).toContain('削除できるのは会計課だけです');
     const owed = (await call('GET', '/api/books/claims?fiscalYear=2026', { cookie: accountant.cookie })).json;
     expect(owed.owed).toEqual([{ claimantId: member.id, claimantName: '合成 太郎', count: 1, amountYen: 1_980 }]);
 

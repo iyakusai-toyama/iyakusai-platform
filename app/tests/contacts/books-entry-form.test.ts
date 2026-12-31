@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOOKS_LIMITS, type AccountView } from '../../src/shared/books.js';
 import type { TxInput } from '../../src/shared/books-ledger.js';
-import { counterpartyKey, TX_SUGGESTIONS_MAX, type TxSuggestionsResponse } from '../../src/shared/books-tx-suggest.js';
+import { counterpartyKey, type TxSuggestionsResponse } from '../../src/shared/books-tx-suggest.js';
 import { createTx, LEDGER_REFUSALS, LedgerStore } from '../../src/server/books/ledger/index.js';
 import { sheetTabs } from '../../src/server/books/sheet-tabs.js';
 import { BOOKS_BACKUP_TABLES } from '../../src/server/books/tables.js';
@@ -138,7 +138,7 @@ describe('前回の相手先 (GET /api/books/ledger/tx/suggestions)', () => {
     expect([...dates].sort().reverse()).toEqual(dates);
   });
 
-  it('leaves out what is older than last fiscal year and accounts turned off, and stops at the most it sends', async () => {
+  it('leaves out what is older than last fiscal year and accounts turned off, and sends all the others', async () => {
     // Two years on: the year before last (the demo's year) is left out, last year is in.
     const d = await demoApp('2', `${YEAR + 2}-06-01T00:00:00.000Z`);
     tx(d, { counterparty: '合成の古い取引先', date: `${YEAR}-12-31` });
@@ -157,12 +157,12 @@ describe('前回の相手先 (GET /api/books/ledger/tx/suggestions)', () => {
     expect(got.find((s) => s.counterparty === '合成の旅行会社')).toMatchObject({ categoryId: null, accountId: d.id('現金') });
 
     d.ledger.run(() => {
-      for (let i = 0; i < TX_SUGGESTIONS_MAX + 5; i += 1) tx(d, { counterparty: `合成の取引先${String(i).padStart(3, '0')}`, date: `${YEAR + 1}-11-30` });
+      for (let i = 0; i < 305; i += 1) tx(d, { counterparty: `合成の取引先${String(i).padStart(3, '0')}`, date: `${YEAR + 1}-11-30` });
     });
     got = (await d.suggestions()).suggestions;
-    expect(got).toHaveLength(TX_SUGGESTIONS_MAX);
-    // The newest are kept: the last one written comes first.
-    expect(got[0]!.counterparty).toBe(`合成の取引先${String(TX_SUGGESTIONS_MAX + 4).padStart(3, '0')}`);
+    expect(got.filter((s) => /^合成の取引先\d{3}$/.test(s.counterparty))).toHaveLength(305);
+    // The last one written comes first.
+    expect(got[0]!.counterparty).toBe('合成の取引先304');
   });
 });
 

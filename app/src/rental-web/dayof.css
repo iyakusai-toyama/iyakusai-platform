@@ -11,6 +11,8 @@
 .dayof-n-item.dayof-n-fresh{box-shadow:inset 0 0 0 2px var(--blue)}
 .dayof-n-line{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0}
 .dayof-n-body{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:700;line-height:1.6}
+.dayof-n-fold{max-height:12.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+.dayof-n-toggle{min-height:44px;padding:6px 0;border:0;background:none;color:var(--blue);font-weight:700;text-decoration:underline;cursor:pointer}
 .dayof-n-where{margin:2px 0 0;overflow-wrap:anywhere}
 .dayof-n-tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}
 .dayof-n-tag-urgent{background:var(--red);color:white}

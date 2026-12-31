@@ -437,8 +437,6 @@ export class AssignmentsStore {
       const units = new Map(this.units().map((u) => [u.id, u]));
       const positions = new Map(this.positions().map((p) => [p.id, p]));
       const before = this.people().get(userId) ?? { unitIds: [], positionIds: [] };
-      if (next.unitIds.length > ASSIGNMENT_LIMITS.perPerson) invalid(`ひとりの所属は ${ASSIGNMENT_LIMITS.perPerson} つまでです。`, 'unitIds');
-      if (next.positionIds.length > ASSIGNMENT_LIMITS.positionsPerPerson) invalid(`ひとりの役職は ${ASSIGNMENT_LIMITS.positionsPerPerson} つまでです。`, 'positionIds');
       const check = <T extends { name: string; retired: boolean }>(ids: string[], known: Map<string, T>, had: string[], what: string, field: string) => {
         const seen = new Set<string>();
         for (const id of ids) {
@@ -510,7 +508,7 @@ export class AssignmentsStore {
       let peopleAssigned = 0;
       for (const p of people) {
         if (current.get(p.id)?.unitIds.length) continue;
-        const units = [...new Set(p.departments.map((d) => byName.get(d.normalize('NFKC').trim())).filter((u): u is AssignmentUnit => !!u))].slice(0, ASSIGNMENT_LIMITS.perPerson);
+        const units = [...new Set(p.departments.map((d) => byName.get(d.normalize('NFKC').trim())).filter((u): u is AssignmentUnit => !!u))];
         if (!units.length) continue;
         units.forEach((u, i) => this.db.prepare('INSERT INTO members(user_id, unit_id, position, assigned_at, assigned_by) VALUES(?,?,?,?,?)').run(p.id, u.id, i, now, actorId));
         peopleAssigned++;

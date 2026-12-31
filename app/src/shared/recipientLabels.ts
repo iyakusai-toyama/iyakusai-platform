@@ -12,8 +12,8 @@ export interface LabelCount {
   count: number;
 }
 
-/** Labels chosen at once (more narrows to nobody in practice). */
-export const RECIPIENT_LABELS_MAX = 5;
+/** Labels one request names: the size of a request (they are in its address), not a rule of the screen. */
+export const RECIPIENT_LABELS_MAX = 200;
 
 const KIND_ORDER = new Map<string, number>(LINE_LABEL_KINDS.map((k, i) => [k, i]));
 

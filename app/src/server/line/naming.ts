@@ -1,4 +1,4 @@
-import type { LineMergeTarget, LineMergeView, LineNamingView } from '../../shared/line.js';
+import { LINE_LIMITS, type LineMergeTarget, type LineMergeView, type LineNamingView } from '../../shared/line.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { canEditLine, canReadLine, canReplyLine, readableConversation } from './access.js';
 import { automaticTitle, lineNameBeside, mergedHistoryOf, shownTitle } from './names.js';
@@ -12,7 +12,7 @@ import { nextLineId, type LineConversation, type LineState } from './types.js';
 // were imported, and the 1:1 conversation reads them while `mergedInto` points to it). Whether a person can be sent
 // to is never changed: history rows are not webhook events (reply.ts, contract §2).
 
-export const LINE_NAME_MAX = 60;
+export const LINE_NAME_MAX = LINE_LIMITS.nameMaxLength;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
@@ -43,7 +43,8 @@ export function renameConversation(state: LineState, user: User, conversationId:
   }
   const text = name.normalize('NFC').trim();
   if (CONTROL.test(text)) throw new DomainError('validation', '名前に改行や制御文字は使えません。');
-  if (Array.from(text).length > LINE_NAME_MAX) throw new DomainError('validation', `名前は ${LINE_NAME_MAX} 文字までです。`);
+  const length = Array.from(text).length;
+  if (length > LINE_NAME_MAX) throw new DomainError('validation', `名前は ${LINE_NAME_MAX} 文字までです（いま ${length} 文字）。`);
   const before = shownTitle(state, conv);
   const custom = text === '' || text === automaticTitle(state, conv) ? null : text;
   if (custom === (conv.customTitle?.name ?? null)) return namingView(state, user, conv);

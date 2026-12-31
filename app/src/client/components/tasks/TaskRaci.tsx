@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RACI_HINTS, RACI_LABELS, RACI_MAX, RACI_ROLES, raciLabel, type Department, type RaciEntry, type RaciRef, type RaciRole, type TaskMember, type TaskView } from '../../../shared/tasks';
+import { RACI_HINTS, RACI_LABELS, RACI_ROLES, raciLabel, type Department, type RaciEntry, type RaciRef, type RaciRole, type TaskMember, type TaskView } from '../../../shared/tasks';
 import { deadlineInfo, StatusChip } from './common';
 import { departmentLetters, parseRaciKey, personLetters, raciKey, raciPeople, refName, roleText, type RaciDraft, type RaciLetter } from './raci';
 
@@ -30,14 +30,12 @@ export function RaciPicker({
   id: string;
   disabled?: boolean;
 }) {
-  const max = RACI_MAX[role];
-  const single = max === 1;
+  const single = role === 'accountable';
   const chosen = new Set(value.map(raciKey));
   const name = (ref: RaciRef) => refName(ref, members, departments, known);
   const inactive = (ref: RaciRef) => ref.kind === 'person' && !members.some((m) => m.userId === ref.id && m.active);
   const people = members.filter((m) => m.active && !chosen.has(`p:${m.userId}`));
   const others = departments.filter((d) => !chosen.has(`d:${d.key}`));
-  const full = !single && value.length >= max;
   const add = (key: string) => {
     const ref = parseRaciKey(key);
     if (ref) onChange(single ? [ref] : [...value, ref]);
@@ -57,30 +55,27 @@ export function RaciPicker({
           ))}
         </ul>
       )}
-      {!full && (
-        <select id={id} value="" disabled={disabled} onChange={(e) => e.target.value && add(e.target.value)}>
-          <option value="">{single ? (value.length > 0 ? '別の人・部署に変更' : '＋ 選ぶ') : '＋ 追加'}</option>
-          {people.length > 0 && (
-            <optgroup label="人">
-              {people.map((m) => (
-                <option key={m.userId} value={`p:${m.userId}`}>
-                  {m.displayName}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {others.length > 0 && (
-            <optgroup label="部署">
-              {others.map((d) => (
-                <option key={d.key} value={`d:${d.key}`}>
-                  {d.label}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      )}
-      {full && <p className="hint">{RACI_LABELS[role]}は {max} までです。</p>}
+      <select id={id} value="" disabled={disabled} onChange={(e) => e.target.value && add(e.target.value)}>
+        <option value="">{single ? (value.length > 0 ? '別の人・部署に変更' : '＋ 選ぶ') : '＋ 追加'}</option>
+        {people.length > 0 && (
+          <optgroup label="人">
+            {people.map((m) => (
+              <option key={m.userId} value={`p:${m.userId}`}>
+                {m.displayName}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {others.length > 0 && (
+          <optgroup label="部署">
+            {others.map((d) => (
+              <option key={d.key} value={`d:${d.key}`}>
+                {d.label}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
     </div>
   );
 }

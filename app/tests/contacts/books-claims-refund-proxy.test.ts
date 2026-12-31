@@ -62,7 +62,7 @@ async function demoApp(on: string[] = ['claims-refund']) {
   const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, T0, { bookVersion: '2' })!;
   const books = demo.ledger;
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -106,16 +106,15 @@ async function demoApp(on: string[] = ['claims-refund']) {
 }
 
 describe('返金先を代わりに登録 (K2)', () => {
-  it('lets 会計の確定 save a member’s account, for a member with a claim only, and tells the member who did', async () => {
+  it('lets 会計の確定 save a member’s account, and tells the member who did', async () => {
     const d = await demoApp();
     await d.owedClaim(MEMBER, 1_200);
-    // 会計を見る only, oneself, someone unknown, a member without a claim: refused.
+    // 会計を見る only, oneself, someone unknown: refused.
     expect((await d.accountFor(VIEWER, MEMBER)).status).toBe(403);
     const self = await d.accountFor(EDITOR, EDITOR);
     expect(self.status).toBe(403);
     expect(self.json.message).toContain('ご自身の返金先');
     expect((await d.accountFor(EDITOR, 'u-nobody')).status).toBe(404);
-    expect((await d.accountFor(EDITOR, NOBODY)).status).toBe(404);
     expect((await d.saveFor(VIEWER, MEMBER, 0, ACCOUNT)).status).toBe(403);
 
     const empty = await d.accountFor(EDITOR, MEMBER);
@@ -150,6 +149,17 @@ describe('返金先を代わりに登録 (K2)', () => {
     expect(await d.summaryOf(EDITOR, MEMBER)).toMatchObject({ setBy: null, setByYou: false });
   });
 
+  it('saves the account of a member who has no claim yet (2026-12-31)', async () => {
+    const d = await demoApp();
+    expect((await d.accountFor(EDITOR, NOBODY)).json).toMatchObject({ account: null, version: 0, member: { id: NOBODY } });
+    const saved = await d.saveFor(EDITOR, NOBODY, 0, ACCOUNT);
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    const own = (await d.call(NOBODY, 'GET', '/api/books/refund-account')).json;
+    expect(own.account).toMatchObject({ accountNumber: '1234567' });
+    expect(own.setBy.name).toBe(saved.json.setBy.name);
+    expect((await d.saveFor(VIEWER, NOBODY, 1, ACCOUNT)).status).toBe(403);
+  });
+
   it('keeps whoever saved it from paying the member back until the member saves it, even after another accountant changed it', async () => {
     const d = await demoApp();
     const claim = await d.owedClaim(MEMBER, 1_500);
@@ -159,11 +169,11 @@ describe('返金先を代わりに登録 (K2)', () => {
     expect(paid.status).toBe(403);
     expect(paid.json.message).toContain(`${claim.number} は、あなたが返金先を代わりに登録した人`);
     expect(paid.json.message).toContain('ほかの「会計の確定」の権限がある人');
-    const file = await d.call(EDITOR, 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+    const file = await d.call(EDITOR, 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
     expect(file.status).toBe(422);
     expect(file.json.message).toContain('あなたが代わりに登録した');
     // Another accountant makes the file.
-    const theirs = await d.call(OTHER, 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+    const theirs = await d.call(OTHER, 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
     expect(theirs.status).toBe(200);
     expect(new TextDecoder('shift_jis').decode(theirs.raw)).toBe('0310,101,1,1234567,ｺﾞｳｾｲ ｲﾁﾛｳ,1500,,\r\n');
 
@@ -199,14 +209,14 @@ describe('返金先を代わりに登録 (K2)', () => {
     const claim = await d.owedClaim(MEMBER, 980);
     expect((await d.call(MEMBER, 'PUT', '/api/books/refund-account', { expectedVersion: 0, account: NO_CODES })).status).toBe(200);
     expect(await d.summaryOf(EDITOR, MEMBER)).toMatchObject({ method: 'transfer', registered: true, codesMissing: true, line: '合成銀行 / 合成支店 / 普通 1234567 / ｺﾞｳｾｲ ｲﾁﾛｳ' });
-    const file = await d.call(EDITOR, 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+    const file = await d.call(EDITOR, 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
     expect(file.status).toBe(422);
     // The member by name (the demo's persona), with the reason.
     expect(file.json.message).toContain(`${claim.number}（編集担当Aさんは金融機関コードか支店コードが未入力）`);
     // 会計課 enters the codes for the member: in the file then (made by another accountant).
     expect((await d.saveFor(EDITOR, MEMBER, 1, ACCOUNT)).status).toBe(200);
     expect(await d.summaryOf(OTHER, MEMBER)).toMatchObject({ codesMissing: false });
-    expect((await d.call(OTHER, 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`)).status).toBe(200);
+    expect((await d.call(OTHER, 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] })).status).toBe(200);
 
     // Cash with an account without codes keeps the account (not emptied as cash without one).
     expect((await d.call(MEMBER, 'PUT', '/api/books/refund-account', { expectedVersion: 2, account: { ...NO_CODES, method: 'cash' } })).status).toBe(200);

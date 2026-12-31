@@ -49,7 +49,7 @@ STATUSES = {"todo", "in_progress", "blocked", "done"}
 RACI_KEYS = ("accountable", "consulted", "informed")
 VIEW, SEND, ADMIN, MANAGE_CHANNEL = 1 << 10, 1 << 11, 1 << 3, 1 << 4
 ID_PATTERN = re.compile(r"[1-9][0-9]{16,19}\Z")
-MAX_BODY = 65536
+MAX_BODY = 1024 * 1024   # 長いメールの校閲・起票支援の名簿と未完了のタスクが入る大きさ
 # 2026-10-14 追加: Bot タブの連携口(assistant_gateway.py)。タスクの経路とは別の枝で処理する。
 ASSISTANT_PREFIX = "/api/integration/v1/assistant"
 ASSISTANT_MODULES = ("assistant_store.py", "assistant_logic.py", "remind_logic.py", "screening_store.py")
@@ -807,8 +807,8 @@ class SqliteGateway:
         """承認・相談・報告の並び({kind:'person', id} か {kind:'department', key})→ 保存の形の組。
 
         人は委員だけ、部署は知っている部局のキーだけ(廃止した部署も古いタスクのために受ける)。
-        数の上限と同じものの重複は保存処理が確かめる。"""
-        if not self.raci or not isinstance(value, list) or len(value) > 20:
+        承認が 1 件までなのと、同じものの重複は保存処理が確かめる。"""
+        if not self.raci or not isinstance(value, list):
             invalid()
         out = []
         for item in value:
@@ -866,7 +866,7 @@ class SqliteGateway:
         return {FIELD_MAP[key]: text for key, text in value.items()}
 
     def tags(self, value):
-        if not isinstance(value, list) or not value or len(value) > 10 or any(t not in self.all_departments for t in value):
+        if not isinstance(value, list) or not value or any(t not in self.all_departments for t in value):
             invalid()
         return value
 
@@ -900,8 +900,8 @@ class SqliteGateway:
         return assigned
 
     def helper_ids(self, value, context):
-        """副担当の ID の並び → ユーザー ID の並び。委員だけ。人数の上限と主担当との規則は保存処理が確かめる。"""
-        if not self.helpers or not isinstance(value, list) or len(value) > 20 or None in value:
+        """副担当の ID の並び → ユーザー ID の並び。委員だけ。主担当との規則は保存処理が確かめる。"""
+        if not self.helpers or not isinstance(value, list) or None in value:
             invalid()
         return [self.assigned(item, context) for item in value]
 
@@ -1061,7 +1061,8 @@ class SqliteGateway:
                     mine = (row.assignee_id, *getattr(row, "helpers", ()))
                     if status and status != "all" and row.status != status:
                         continue
-                    if assignee in {"none", "unassigned"} and row.assignee_id is not None:
+                    # 副担当だけのタスクは未割当と言わない(だれかが受け持っている)
+                    if assignee in {"none", "unassigned"} and any(user is not None for user in mine):
                         continue
                     if assignee == "me" and user_id(context.actor_id) not in mine:
                         continue
@@ -1170,8 +1171,7 @@ class SqliteGateway:
                 updated = self.store.update(
                     self.actor(context, self.operation(payload.get("operationId"))), scope, number,
                     self.expected(payload.get("expectedVersion")), translated,
-                    # Selecting and submitting "done" is the Web completion action.
-                    # Other edits keep the Bot store's default confirmation rules.
+                    # The store no longer asks for this; a store of the version before still does.
                     confirmed=translated.get("status") == "done",
                 )
                 return 200, {"task": self.task_view(updated.view, context), "replayed": updated.replayed}
@@ -1242,7 +1242,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             if self.headers.get_all("Transfer-Encoding"):
                 invalid()
             lengths = self.headers.get_all("Content-Length", [])
-            if len(lengths) > 1 or lengths and not re.fullmatch(r"[0-9]{1,6}", lengths[0]):
+            if len(lengths) > 1 or lengths and not re.fullmatch(r"[0-9]{1,8}", lengths[0]):
                 invalid()
             length = int(lengths[0]) if lengths else 0
             if length > MAX_BODY or self.command == "GET" and length:

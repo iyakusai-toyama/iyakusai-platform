@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, oneLine } from '../../../shared/books.js';
-import { LEDGER_LIMITS, TX_ID, validateReason, type Tx, type TxInput } from '../../../shared/books-ledger.js';
+import { ACCOUNT_ID, BOOKS_LIMITS, oneLine } from '../../../shared/books.js';
+import { LEDGER_LIMITS, optionalReason, TX_ID, validateReason, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import { FILEBOX_ID } from '../../../shared/books-filebox.js';
 import {
-  STATEMENT_CANDIDATE_LIMITS,
   STATEMENT_FEE_ACCOUNT_NAME,
+  STATEMENT_LIMITS,
   STATEMENT_LINE_ID,
   STATEMENT_YAYOI_NOTE,
   type StatementCandidatesResponse,
@@ -38,7 +38,7 @@ import { StatementsStore, type StatementLineRow } from './store.js';
 //   changed: this is a second way, and the line's key stops the second of the two ways (the write gate refuses a second
 //   tie of the key; 入金から記帳 lists the deposit as booked).
 // - 弥生で記帳済み (mark): the line tied to no transaction with a note (並走中; 入金確認's 別に記帳済み).
-// - 解除 (unlink): only this line's own tie, with the reason. A transaction made from the line (source 'statement') or a
+// - 解除 (unlink): only this line's own tie, with the reason when one is written. A transaction made from the line (source 'statement') or a
 //   deposit booked from it (source 'payments') is withdrawn with it, in the same SQLite transaction; transactions it
 //   was only matched to stay. A 証憑 on a withdrawn transaction goes back to the box afterwards. A tie made by
 //   入金から記帳 is taken back there.
@@ -56,7 +56,7 @@ const registerBody = z.strictObject({
         categoryId: z.string().regex(ACCOUNT_ID).nullable().optional(),
         otherAccountId: z.string().regex(ACCOUNT_ID).nullable().optional(),
         counterparty: z.string().max(400),
-        memo: z.string().max(800),
+        memo: z.string().max(BOOKS_LIMITS.memo * 2),
         department: z.string().max(200),
         accrualDate: day.nullable().optional(),
         fileboxId: z.string().regex(FILEBOX_ID).nullable().optional(),
@@ -64,8 +64,10 @@ const registerBody = z.strictObject({
       }),
     )
     .min(1)
-    .max(STATEMENT_CANDIDATE_LIMITS.register),
+    .max(STATEMENT_LIMITS.bulk),
 });
+/** The lines of one action with their 摘要 are more than the app's own limit of a body (64 KB). */
+const REGISTER_BODY = 8 * 1024 * 1024;
 const matchBody = z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax), settleAhead: z.boolean().optional() });
 const depositBody = z.strictObject({
   ...lineRef,
@@ -75,7 +77,7 @@ const depositBody = z.strictObject({
   feeAsExpense: z.boolean().optional(),
 });
 const markBody = z.strictObject({ ...lineRef, note: z.string().max(LEDGER_LIMITS.note * 2).optional() });
-const unlinkBody = z.strictObject({ ...lineRef, reason: z.string().max(LEDGER_LIMITS.reason * 2) });
+const unlinkBody = z.strictObject({ ...lineRef, reason: z.string().max(LEDGER_LIMITS.reason * 2).optional() });
 const candidatesQuery = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID), lineId: z.string().regex(STATEMENT_LINE_ID).optional() });
 
 export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
@@ -86,6 +88,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
   ctx.addHistoryText((h) => {
     if (h.subject !== 'stmt_line') return null;
     const { s, n, withNote } = historyDetail(h);
+    const withReason = (text: string) => (s('reason') ? `${text}（${s('reason')}）` : text);
     switch (h.action) {
       case 'statement_registered':
         return `明細の行から登録しました（${s('number')}）`;
@@ -94,7 +97,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       case 'statement_marked':
         return withNote('明細の行に「帳簿に別に記帳済み」の印を付けました');
       case 'statement_unlinked':
-        return n('voided') > 0 ? `明細の行の登録を解除し、取引 ${n('voided')} 件を取り消しました（${s('reason')}）` : `明細の行と帳簿の取引の結び付けを解除しました（${s('reason')}）`;
+        return withReason(n('voided') > 0 ? `明細の行の登録を解除し、取引 ${n('voided')} 件を取り消しました` : '明細の行と帳簿の取引の結び付けを解除しました');
       default:
         return null;
     }
@@ -133,15 +136,14 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const rows = q.lineId ? [statements.line(q.lineId)].filter((r): r is StatementLineRow => r !== null && r.removedAt === null && r.accountId === q.accountId) : statements.linesOf(q.accountId);
     const statuses = lineStatuses(ledger, statements, rows);
     const open = rows.filter((r) => statuses.get(r.id)!.state === 'open' && statuses.get(r.id)!.conflict === null);
-    const shown = open.slice(0, STATEMENT_CANDIDATE_LIMITS.lines);
-    const sources = candidateSources(ctx, statements, user.id);
-    const lines: StatementLineCandidates[] = shown.map((r) => ({ lineId: r.id, version: r.version, ...lineCandidates(ctx, ledger, statements, sources, r) }));
-    return { accountId: q.accountId, lines, truncated: shown.length < open.length };
+    const sources = candidateSources(ctx, ledger, statements, user.id);
+    const lines: StatementLineCandidates[] = open.map((r) => ({ lineId: r.id, version: r.version, ...lineCandidates(ctx, ledger, statements, sources, r) }));
+    return { accountId: q.accountId, lines };
   });
 
   // ---- 登録 (one line or many)
 
-  app.post('/api/books/ledger/statements/register', async (request): Promise<StatementRegisterResponse> => {
+  app.post('/api/books/ledger/statements/register', { bodyLimit: REGISTER_BODY }, async (request): Promise<StatementRegisterResponse> => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(registerBody, request.body);
     if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw new DomainError('validation', '同じ行が 2 回あります。', { field: 'items' });
@@ -225,7 +227,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
         if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金と結び付けられるのは、入金の行だけです。', { field: 'lineId' });
-        const sources = candidateSources(ctx, statements, user.id);
+        const sources = candidateSources(ctx, ledger, statements, user.id);
         // The deposit of the same bank line, or one of another day the line's candidates offer (K4: apartFits).
         const same = sources.deposits.get(row.lineKey);
         const d = same?.depositId === body.depositId ? same : (sources.apart.find((x) => x.depositId === body.depositId && apartFits(sources, x, row)) ?? null);
@@ -267,12 +269,12 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     return { marked: true };
   });
 
-  // ---- 解除: this line's own tie, with the reason
+  // ---- 解除: this line's own tie
 
   app.post('/api/books/ledger/statements/unlink', async (request) => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(unlinkBody, request.body);
-    const reason = ctx.checked(() => validateReason(body.reason));
+    const reason = ctx.checked(() => optionalReason(body.reason));
     const opts = w(user.id);
     const withdrawn = ctx.checked(() =>
       ctx.store.tx(() => {
@@ -286,6 +288,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
         const made = status.link!.txIds
           .map((id) => ledger.tx(id)!)
           .filter((t) => !t.voided && ((t.source === 'statement' && t.sourceRef === row.id) || t.source === 'payments'));
+        if (made.length > 0) validateReason(reason);
         unlinkLine(ledger, row.lineKey, reason, opts);
         for (const t of made) voidTx(ledger, t.id, t.version, reason, { ...opts, by: t.source });
         statements.touch(row.id);

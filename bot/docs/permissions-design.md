@@ -23,7 +23,7 @@ Bot は 3 つの経路で動く。(a) Discord のスラッシュコマンドと�
 | 共有ドライブの `_目録`（`knowledge_dir`）の raw（Discord・メール・LINE） | 収集・ミラーの作成の元（`collector.py`・`mirror.py`）、`/haiku scan` | Discord・メール・LINE の記録、議事録、文書 | 直接検索の層ごとの守り（下の一覧）と、ミラーの変換 |
 | 統合アプリの写し（`kiban/`） | ミラーの `kiban/` に置かれ、エージェント検索が読む（`kiban.py` は `mirror_dir` へ書く。`bot-datasource.md` §4） | 物品の台帳（メモ欄を含む）、メールの対応状況（本文・アドレスは渡さない） | 署名付きの読み取り専用の口。鍵は経路ごと |
 | タスク DB（`store_dir`、SQLite） | `/todo` の一覧・詳細・履歴、ホームの件数（`/api/integration/v1/...`） | 委員会のタスク | 閲覧は、そのチャンネルを見られる人だけ（`task_cog.authorize`） |
-| リマインド・候補の台帳・ジョブ表（`data_dir`、`store_path`） | `/remind`、候補の承認、統合アプリの依頼 | 期限・文面・依頼の入力 | 登録者・対象者・役員の規則（`reminders.py`・`assistant_logic.py`） |
+| リマインド・候補の台帳・ジョブ表（`data_dir`、`store_path`） | `/remind`、候補の承認、統合アプリの依頼 | 期限・文面・依頼の入力 | 委員なら誰でも完了・削除できる（`reminders.py`・`assistant_cog.py`） |
 | 共有ドライブのメール（`gas` 経由の raw、`mail/`） | 直接検索（`/ask`・`/doc`・`/mail`）とミラー（エージェント検索） | 委員会メール | 直接検索は下の層ごとの守り。ミラーは変換（認証の行の除外など）を通す |
 
 直接検索（`KnowledgeBase`）の層ごとの守り（2026-11-03 にコードで確かめた内容。`knowledge_search.py`）:
@@ -56,7 +56,7 @@ Bot は 3 つの経路で動く。(a) Discord のスラッシュコマンドと�
 | 共有用チャンネルへの投稿（統合アプリの `ask`・`doc`・`image` の依頼） | `assistant_cog.py`（`share_channel_id`） | `#` 共有チャンネルの全員。`post_to_discord = false`（2026-11-21）なら投稿しない | なし |
 | 共有ドライブへの履歴の書き出し（統合アプリの `ask`・`doc`・`image`） | `history_export.py`（`[assistant] history_dir`） | 共有ドライブ（`_目録/Bot履歴/`）を読める人。#bottest の収集（`_目録/discord/raw/`）と同じ範囲 | なし |
 | 文書・メールの草案（ファイル添付） | `/doc`・`/mail`（`documents.py`） | 依頼者への返信。草案はそのまま外で使える | 人が貼り付けて送る（Bot は送信しない） |
-| 画像（PNG と SVG） | `/image`（`images.py`） | チャンネルに投稿 | なし。1 人 1 日の上限あり |
+| 画像（PNG と SVG） | `/image`（`images.py`） | チャンネルに投稿 | なし |
 | ネタ動画 | `/ネタ動画`（`neta_video.py`） | 本人に返す | なし |
 | リマインドの通知 | 定期（`reminders.py`） | 対象のチャンネル・メンション | なし（期限超過は 24 時間ごとに催促） |
 | タスク候補の投稿・自動起票 | 定期（`screening_cog.py`、`task_screening` が有効なとき） | 候補のチャンネル | 承認ボタン（人が押す）。自動起票は人が差し戻せる |
@@ -79,16 +79,15 @@ Bot は 3 つの経路で動く。(a) Discord のスラッシュコマンドと�
 | 入口 | 今の確かめ方 | 出典 |
 |---|---|---|
 | `/ask`・`/usage`・`/help`・`/persona show`・`/haiku check`・`list`・`ranking` | なし（サーバーのメンバーなら誰でも） | 各 cog |
-| `/doc`・`/mail`・`/image`・`/ネタ動画` | なし（`/image` は 1 人 1 日の上限、ネタ動画は `cooldown_sec` と待ちの上限） | `documents.py`・`images.py`・`neta_video_core.py` |
+| `/doc`・`/mail`・`/image`・`/ネタ動画` | なし（ネタ動画は待ちの上限） | `documents.py`・`images.py`・`neta_video_core.py` |
 | `/remind add`・`list` | なし | `reminders.py` |
-| `/remind done` | 登録者・催促の対象・`manage_guild` | `reminders.py` `_is_owner_or_admin` |
-| `/remind delete` | 登録者・`manage_guild` | 同上 |
+| `/remind done`・`/remind delete` | なし（2026-12-31 まで登録者・対象・`manage_guild` に限っていた。だれがしたかは、チャンネルに出る応答と監査の記録に残る） | `reminders.py` |
 | `/todo` 全部（読む・書く） | チャンネルを閲覧できる人。書く操作も同じ（2026-10-14 の方針で「委員なら全部局を変えられる」） | `task_cog.authorize` |
 | 候補のボタン（承認・却下・取り消し・差し戻し） | `/todo` と同じ（`task_cog.authorize(edit=True)`）＋候補のチャンネル一致 | `screening_cog._authorize` |
 | `/persona set`・`off` | `manage_guild` | `persona_cmd.py` |
 | `/haiku scan` | `manage_guild` | `haiku.py` |
 | `/haiku optout`・`optin` | 本人の発言だけ（操作の対象が自分） | `haiku.py` |
-| 統合アプリの依頼（ask・doc・image・remind・screening） | 依頼者が委員であること（ゲートウェイ）。リマインドの完了・削除は登録者・対象・役員（`manage_guild`）の規則 | `bot-front.md` §3、`assistant_logic.py` |
+| 統合アプリの依頼（ask・doc・image・remind・screening） | 依頼者が委員であること（ゲートウェイ） | `bot-front.md` §3、`assistant_logic.py` |
 
 注意（今の事実）:
 - 設定の `admin_roles`（TOML の鍵。読み込み先の属性は `admin_role_names`。既定は「役員」「システム課」）は、**今回の変更の前は読まれるだけで、判定には使われていなかった**。役員の判定は Discord の「サーバー管理」権限（`manage_guild`）で行っている。2026-11-03 の権限の表で、`admin_roles` は表で絞った操作を通す役割として使う（§6）。
@@ -98,13 +97,13 @@ Bot は 3 つの経路で動く。(a) Discord のスラッシュコマンドと�
 
 | 上限 | 値（既定） | 範囲 | 出典 |
 |---|---|---|---|
-| 統合アプリの依頼：1 人の同時受付 | 3 件（`max_active_per_user`） | ask・doc のみ（remind・screening は即時で数えない） | `assistant_store.py`・`config.example.toml` |
-| 統合アプリの依頼：全体の同時実行 | ask・doc は 2 本、image は 1 本 | 全員 | `assistant_cog.py` の `ASK_DOC_LANES`・`IMAGE_LANES` |
-| `/image`：1 人 1 日 | 20 枚（`daily_limit_per_user`） | Discord とアプリの合計 | `images.py`・`config.py` |
+| 統合アプリの依頼：1 人の同時受付 | **上限なし**（超えた分は受けた順に待つ） | — | `assistant_store.py` |
+| 統合アプリの依頼：全体の同時実行 | ask・doc は 2 本、image は `[image] max_concurrent` 本（既定 2） | 全員 | `assistant_cog.py` の `ASK_DOC_LANES`・`config.py` |
+| `/image`：1 人 1 日 | **上限なし**（`daily_limit_per_user` を書いたときだけ） | Discord とアプリの合計 | `images.py`・`config.py` |
 | `/haiku`：転記の 1 日 | 5 件（`daily_limit`） | 全体 | `haiku.py` |
 | AI の CLI の同時実行 | 2 本 | 全体 | `ai_provider.py` |
 | エージェント検索：最大ターン | 15（`agent_max_turns`）・タイムアウト 300 秒 | 1 回の検索 | `config.py` |
-| ネタ動画：待ち・冷却 | 冷却 60 秒・待ち 2 件（`cooldown_sec`・`max_waiting`） | 1 人ごと | `neta_video_core.py` |
+| ネタ動画：待ち | 待ち 2 件（`max_waiting`） | 全体 | `neta_video_core.py` |
 | `/ask`（Discord）：1 人の回数 | **上限なし**（確認した範囲では回数の制限は無い。全体の同時実行 2 本だけ） | — | `knowledge.py` |
 | `/doc`・`/mail`（Discord）：1 人の回数 | **上限なし** | — | `documents.py` |
 
@@ -117,8 +116,8 @@ Bot は 3 つの経路で動く。(a) Discord のスラッシュコマンドと�
 | **通常の検索からの機微の漏れ**（今回の調査で判明） | `/ask` の通常の検索・`/doc`・`/mail` が、共有ドライブの資料の抜粋を文脈に入れる | 層ごとの守り（§1-1 の一覧）。Discord と LINE の原文は、機微の兆候があれば丸ごと不採用。文書とメールの原文は伏せ字。遮断リストと raw の日数の上限は設定で掛かる | **digest（要約）は電話・〒・口座番号の伏せ字を通さない**（設計判断）。**メールアドレスは、メールの原文と digest で伏せない**（設計判断）。ミラーの変換（電話・メールの伏せ字、7 桁の除外）は通らない。遮断リストの取りこぼしは、そのまま公開の応答に出うる（**穴**）。対策案：digest の伏せ字の規則を委員会で決める。通常の検索もミラーを読む形に寄せる案は §5 で比べる |
 | **権限の無い人のコマンド** | 委員でない人が `/todo create` | サーバーのメンバーかつチャンネル閲覧の権限が必要（`task_cog.authorize`）。依頼の経路は委員のゲートウェイ | 「委員」と「サーバーのメンバー」が同じ扱い。役割による区別は無い（**穴**）。2026-11-03 から表（§6）で操作の種類ごとに絞れる（既定は今と同じ） |
 | **権限の無い人のコマンド（ボタン・依頼の経路）** | 候補の承認ボタンを別の委員が押す | `task_cog.authorize` と候補のチャンネル一致 | 同上。依頼の経路は表の確認が無かった（2026-11-03 に追加） |
-| **大量の呼び出し** | `/ask` を連打して AI の枠を使い切る | 全体の同時実行 2 本（待たされる）。統合アプリ 1 人 3 件まで | Discord の `/ask`・`/doc`・`/mail` には個人の回数上限が無い（**穴**）。対策案：操作の種類ごとの 1 分あたりの上限（提案） |
-| **大量の呼び出し（物品・画像）** | 画像を何枚も作る | 1 人 1 日 20 枚 | 上限は Discord とアプリで共有だが、表を変えて変えられない（設定の値を変えるだけ） |
+| **大量の呼び出し** | `/ask` を連打して AI の枠を使い切る | 全体の同時実行 2 本（待たされる） | 個人の回数の上限は無い。使うのは委員だけなので付けない（順番待ちで足りる） |
+| **大量の呼び出し（物品・画像）** | 画像を何枚も作る | 全体の同時実行 2 本（待たされる） | 個人の枚数の上限は既定では無い（設定の `daily_limit_per_user` で付けられる） |
 | **ミラーの機微な行の漏れ** | 機微な発言が回答に出る | 変換（伏せ字・除外）、遮断リスト（`kn_blocklist`）、回答の注意書き | 変換は規則で、人の名前・金額は残る。遮断リストの更新は人の作業（**穴**）。提案：遮断リストの点検を運用の手順に入れる |
 | **Bot の書き込みで資料を壊す** | 収集・編集の記録が共有ドライブの資料を変える | 書き込み先は設定の `knowledge_dir` の中に固定されている（`edit_watch.py`）。収集が既存の記録を上書きするか追記するかは、この調査では確かめていない（未確認） | `edit_watch` の `_edits.jsonl` と収集の出力は**共有ドライブに直接書く**（**穴**）。書き込みの検査（許可リスト）は未実装（§3-1）。提案：ホストのローカルに書いて、同期で送る（§5） |
 | **ロール名の偽装** | ロール名を変えて権限を得る | 表はロール名で判定する | ロール名は「ロールの管理」権限のある人が変えられる（**穴**）。提案：ロールの ID で判定する（§4） |
@@ -203,7 +202,7 @@ audit = true                             # 監査ログを書く（既定は tru
 | 書き込みのガード | Bot が作る文書・画像の名前に【AI】を付ける（既にあれば付けない）。同名の番号は接頭辞の後ろに付ける。統合アプリの生成物は files_dir の中だけに書く | `bot/src/iyakusai_bot/write_guard.py`、`docgen.py`・`images.py`・`assistant_cog.py` |
 | /help の注記 | 表で絞っている操作があるときだけ、種類の名前を出す（役割の名前は出さない） | `bot/src/iyakusai_bot/help.py` |
 
-今は実装していない（提案のまま）：ロール ID での判定、操作ごとの回数上限、回答の URL の展開の抑止、確認ボタン付きの外への出力（§3-2）、フォルダごとの許可リスト（§3-1）、ドライブへの書き込みのローカル化（§5 の B）、遮断リストの点検の手順、依頼者ごとの入口の表示（統合アプリの Bot タブ）。
+今は実装していない（提案のまま）：ロール ID での判定、回答の URL の展開の抑止、確認ボタン付きの外への出力（§3-2）、フォルダごとの許可リスト（§3-1）、ドライブへの書き込みのローカル化（§5 の B）、遮断リストの点検の手順、依頼者ごとの入口の表示（統合アプリの Bot タブ）。
 
 ### 6-1. 検証（2026-11-03）
 
@@ -250,7 +249,6 @@ audit = true                             # 監査ログを書く（既定は tru
 - 「役員」の定義（サーバー管理権限か、ロールか）。
 - ロール ID での判定に変えるかどうか。
 - 回答の URL の展開（`<>` で囲むか、展開を止めるか）。
-- 個人ごとの回数上限の値。
 - ミラーの変換の規則（金融の文脈語・名前・金額の扱い）。
 - 直接検索の層ごとの守り（digest の電話・〒・口座番号、メールアドレス）を、どこまで掛けるかの判断（§1-1・§2）。
 - ドライブへの書き込みを、ローカルに書いて送る形に変えるかどうか（§5 の B）。

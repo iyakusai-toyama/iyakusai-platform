@@ -109,6 +109,16 @@ export class MailboxService {
     return new Set([...own, ...this.store.departmentMailboxes(departments, kind)]);
   }
 
+  /** Mailboxes on whose mail this person may put deadlines: those they edit, and those they send from (2026-12-31). */
+  dueMailboxes(user: User): Set<string> {
+    return new Set([...this.grantedMailboxes(user, 'edit'), ...this.grantedMailboxes(user, 'send')]);
+  }
+
+  private canSetDue(user: User, linked: string[]): boolean {
+    const mine = this.dueMailboxes(user);
+    return this.mailboxesOf(linked).some((m) => mine.has(m.id));
+  }
+
   /**
    * The From mailboxes of this person (2026-11-11), among those the server can send from. `direct`: they send at once
    * (a send grant, and not marked 承認必須 there). `approval`: their mail waits for a reviewer, which is every other
@@ -255,7 +265,7 @@ export class MailboxService {
       ...(sanitized ? this.imageCounts(row.id, row.html!) : {}),
       attachments,
       triage: this.triageView(row),
-      due: messageDueView(loadDue(this.store, [row.id]).get(row.id) ?? NO_DUE, row.status, this.today(), row.version, editable, this.addresses.isCommitteeAddress(row.from_address)),
+      due: messageDueView(loadDue(this.store, [row.id]).get(row.id) ?? NO_DUE, row.status, this.today(), row.version, this.canSetDue(user, linked), this.addresses.isCommitteeAddress(row.from_address)),
       notes,
       history: this.store.history(row.id).map((h) => ({ id: String(h.id), at: h.at, actorName: h.actor_id === AUTO_ACTOR ? AUTO_ACTOR_NAME : this.name(h.actor_id), action: h.action, from: h.from_value, to: h.to_value })),
     };
@@ -455,7 +465,7 @@ export class MailboxService {
     this.editable(user, id);
     const text = body.replace(/\r\n/g, '\n').trim();
     if (text.length === 0) throw new DomainError('validation', 'メモを入力してください。', { field: 'body' });
-    if (text.length > LIMITS.noteMaxLength) throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength} 文字以内で入力してください。`, { field: 'body' });
+    if (text.length > LIMITS.noteMaxLength) throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength.toLocaleString('ja-JP')} 文字以内で入力してください。`, { field: 'body' });
     const note = this.store.addNote(id, user.id, text, now);
     return { id: note.id, authorName: user.displayName, createdAt: now, body: text };
   }
@@ -467,13 +477,13 @@ export class MailboxService {
 
   /**
    * Sets, changes or removes a message's deadlines (2026-11-03): 対応期限 (responseDue) and 回答期限 (replyDue, which
-   * makes the thread wait for a reply). Needs the mailbox edit grant, as notes do. `undefined` keeps a deadline,
+   * makes the thread wait for a reply). Needs the mailbox's edit or send grant. `undefined` keeps a deadline,
    * `null` removes it. A 回答期限 can only be set on a mail the committee sent. The version must be the message's
    * current one, or the answer is a conflict with the newer state. Every change is in the history.
    */
   updateDue(user: User, id: string, change: { expectedVersion: number; responseDue?: string | null; replyDue?: string | null }, now: string): MessageDueView {
     const { row, linked } = this.visible(id);
-    if (!this.canEdit(user, linked)) throw new DomainError('forbidden', '期限を付ける・変えるには、このメールの受信箱の編集権限が要ります。権限管理者に依頼してください。');
+    if (!this.canSetDue(user, linked)) throw new DomainError('forbidden', '期限を付ける・変えるには、このメールの受信箱の編集権限か送信権限が要ります。権限管理者に依頼してください。');
     const today = jstDay(now);
     const conflict = () => new DomainError('conflict', '他の利用者が先に更新しました。最新の内容を確認してから、もう一度保存してください。', { current: this.dueViewOf(id, today, true) });
     if (change.expectedVersion !== row.version) throw conflict();

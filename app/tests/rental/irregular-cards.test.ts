@@ -63,14 +63,22 @@ describe('reusable irregular cards', () => {
     expect(ctx.store.inspection(code).group?.inventory).toEqual([{ name: detail.name, item_scope: '学内', item_owner: '大学', quantity: 3, unit: '本', codes: [code] }]);
     expect(ctx.store.overview().items.find(i => i.code === code)?.name).toContain('3本');
   });
-  it('keeps external photo requirements for borrow, return and check', () => {
+  it('needs a photo for the loan of an external item, and none for its return or check', () => {
     const code = create(), ext = { ...detail, item_scope: '学外', item_owner: '試験業者' };
     const meta = metadata({ item_code: code, irregular: ext });
     expect(statusOf(() => ctx.store.submit(meta, [], ACTOR))).toBe(400);
     ctx.store.submit(meta, [RED], ACTOR);
-    for (const action of ['return','check']) expect(statusOf(() => ctx.store.submit(metadata({ item_code: code, item_version: 1, action }), [], ACTOR))).toBe(400);
-    ctx.store.submit(metadata({ item_code: code, item_version: 1, action: 'return' }), [RED], ACTOR);
-    expect(ctx.store.item(code).photo_required).toBe(false);
+    ctx.store.submit(metadata({ item_code: code, item_version: 1, action: 'check' }), [], ACTOR);
+    ctx.store.submit(metadata({ item_code: code, item_version: 2, action: 'return' }), [], ACTOR);
+    expect(ctx.store.item(code)).toMatchObject({ status: 'ready', photo_required: false });
+  });
+  it('keeps every past loan of a card in its history', () => {
+    const code = create();
+    for (let n = 0; n < 30; n += 1) {
+      lend(code, { item_version: n * 2 });
+      ctx.store.submit(metadata({ item_code: code, item_version: n * 2 + 1, action: 'return' }), [], ACTOR);
+    }
+    expect(ctx.store.inspection(code).irregular_history).toHaveLength(60);
   });
   it.each([{ quantity: 0 }, { quantity: 1.1 }, { quantity: true }, { name: '' }, { name: 'a\nb' }, { unit: '' }, { item_scope: '区分未確認' }, { item_scope: '学外', item_owner: '' }])('rejects invalid loan details %j', changes => {
     const code = create(); expect(statusOf(() => lend(code, { irregular: { ...detail, ...changes } }))).toBe(400);

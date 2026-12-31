@@ -8,7 +8,7 @@ import type { AiDown, AiFailureKind, AiHealthReport, NoticeState } from './watch
 // The files of 設定 › 期限と見張り (2026-12-11, ../../../docs/watch.md), beside the notice board in the mail folder (the
 // demo's data folder in the demo); the app's backup copies both. Never inside mail.sqlite3 or accounts.json: a version
 // from before does not know them and simply does not read them.
-// - watch-deadlines.json: the deadlines outside the app, saved by a master administrator (as department-roles.json:
+// - watch-deadlines.json: the deadlines outside the app, saved by an access administrator (as department-roles.json:
 //   a version number for conflicts, a short record, and a file that cannot be read is not used at all — the screen
 //   says why, and saving again keeps the unreadable file under another name).
 // - watch-state.json: what the Bot last reported and which notices it posted. A file that cannot be read starts over
@@ -19,7 +19,7 @@ export const WATCH_STATE_FILE = 'watch-state.json';
 
 export interface DeadlineHistoryEntry {
   at: string;
-  /** The app's user ID of the master administrator (the name is looked up when shown). */
+  /** The app's user ID of who saved it (the name is looked up when shown). */
   actor: string;
   action: 'add' | 'edit' | 'delete';
   name: string;
@@ -45,16 +45,15 @@ const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 /** Why `items` cannot be the list, or null. Names and notes are already trimmed. */
 export function deadlinesProblem(items: readonly ExternalDeadline[]): string | null {
-  if (items.length > EXTERNAL_DEADLINE_LIMITS.items) return `期限は ${EXTERNAL_DEADLINE_LIMITS.items} 件までです。`;
   const ids = new Set<string>();
   for (const d of items) {
     if (!/^d-[0-9a-f]{12}$/.test(d.id) || ids.has(d.id)) return '期限の ID が正しくありません。再読み込みしてからやり直してください。';
     ids.add(d.id);
     if (!d.name) return '名前を入力してください。';
-    if (d.name.length > EXTERNAL_DEADLINE_LIMITS.name) return `名前は ${EXTERNAL_DEADLINE_LIMITS.name} 文字までです（${d.name.slice(0, 20)}…）。`;
+    if (d.name.length > EXTERNAL_DEADLINE_LIMITS.name) return `名前は ${EXTERNAL_DEADLINE_LIMITS.name} 文字までです（「${d.name.slice(0, 20)}…」はいま ${d.name.length.toLocaleString('ja-JP')} 文字）。`;
     if (CONTROL.test(d.name)) return `名前に改行などは使えません（${d.name.slice(0, 20)}）。`;
     if (!isDeadlineDate(d.date)) return `${d.name}：期限の日付が正しくありません。`;
-    if (d.note.length > EXTERNAL_DEADLINE_LIMITS.note) return `${d.name}：メモは ${EXTERNAL_DEADLINE_LIMITS.note} 文字までです。`;
+    if (d.note.length > EXTERNAL_DEADLINE_LIMITS.note) return `${d.name}：メモは ${EXTERNAL_DEADLINE_LIMITS.note.toLocaleString('ja-JP')} 文字までです（いま ${d.note.length.toLocaleString('ja-JP')} 文字）。`;
     if (CONTROL.test(d.note)) return `${d.name}：メモに改行などは使えません。`;
   }
   return null;

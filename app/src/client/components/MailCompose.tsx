@@ -9,9 +9,13 @@ import {
   MAIL_ATTACHMENTS_MAX,
   MAIL_BODY_MAX,
   MAIL_SUBJECT_MAX,
+  MANY_RECIPIENTS,
   parseRecipient,
   SEND_UNKNOWN,
   splitRecipients,
+  toMissing,
+  tooManyRecipients,
+  toOrSender,
   type MailApprovalDetail,
   type MailApprovalSubmitRequest,
   type MailPrivateSend,
@@ -44,7 +48,7 @@ import { RecipientInput } from './RecipientInput';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
-// Write → check what will be sent (with a confirmation tick) → send once. The browser makes one token per
+// Write → check what will be sent (with a confirmation tick when the check found something) → send once. The browser makes one token per
 // message, so pressing again after a lost answer never sends it twice. Mail also goes as BCC to the archive.
 // A reply-to address other than From can be given. The first text of the form is made in mailDrafts.ts.
 // Approval before sending (2026-11-11): from a mailbox where this person's mail needs an approval, the same form
@@ -97,8 +101,10 @@ export const resubmitTitle = (resubmit: Pick<ComposeResubmit, 'returnComment'>) 
 /** The form of a mail that is back with its author, to change and ask or send again. */
 export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDraft; resubmit: ComposeResubmit; mode: ComposeMode; replyDue: string; markDone: boolean; sendAt: string; privateSend: MailPrivateSend | null } {
   const m = detail.message;
+  // Mail to BCC alone went with its From address in To (toOrSender): empty again here, so another From brings its own.
+  const to = !m.privateSend && m.bcc.length > 0 && m.to.length === 1 && m.to[0] === detail.mailbox.address ? [] : m.to;
   return {
-    initial: { mailboxId: detail.mailbox.id, to: m.to.join(', '), cc: m.cc.join(', '), bcc: m.bcc.join(', '), subject: m.subject, body: m.body, replyToReceiptId: m.replyToReceiptId, replyTo: m.replyTo ?? '' },
+    initial: { mailboxId: detail.mailbox.id, to: to.join(', '), cc: m.cc.join(', '), bcc: m.bcc.join(', '), subject: m.subject, body: m.body, replyToReceiptId: m.replyToReceiptId, replyTo: m.replyTo ?? '' },
     resubmit: { id: detail.id, version: detail.version, note: detail.note, returnComment: detail.returnComment, attachments: detail.attachments, direct: detail.direct === true },
     mode: m.replyToReceiptId ? 'reply' : 'new',
     replyDue: m.replyDue ?? '',
@@ -256,8 +262,8 @@ export function MailCompose({
   const [preview, setPreview] = useState<Checked | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Partial<Record<'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'attachments' | 'replyDue' | 'note' | 'sendAt', string>>>({});
-  // Reply deadline (2026-11-03): only for a From mailbox the sender may edit; the sentence is on by default.
+  const [errors, setErrors] = useState<Partial<Record<'mailboxId' | 'to' | 'cc' | 'bcc' | 'replyTo' | 'subject' | 'body' | 'attachments' | 'replyDue' | 'note' | 'sendAt', string>>>({});
+  // Reply deadline (2026-11-03): where the sender may edit or send (dueMailboxIds); the sentence is on by default.
   const [replyDue, setReplyDue] = useState(initialReplyDue);
   // A returned mail already has its deadline sentence in the text.
   const [dueSentence, setDueSentence] = useState(initialDueSentence ?? !resubmit);
@@ -313,8 +319,7 @@ export function MailCompose({
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
-  // (A returned 差し込み送信 goes by the mailbox's rule of now, as the server decides it.)
-  const needsApproval = (!!resubmit && !resubmit.direct && !resubmit.table) || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
+  const needsApproval = options.approvalMailboxIds?.includes(draft.mailboxId) ?? false;
   // The demo's sending (2026-12-16): nothing goes out, and every line about sending says 模擬送信.
   const mock = options.mock === true;
   const verb = mock ? '模擬送信' : '送信';
@@ -382,6 +387,16 @@ export function MailCompose({
   };
   // Typed before it became a 差し込み送信, which has no time of its own.
   const timeNotUsed = table && sendAt ? `入力した日時（${sendAtLabel(sendAtFromLocal(sendAt) ?? sendAt)}）は使われません。` : '';
+  const recipientCount = preview ? preview.to.length + preview.cc.length + preview.bcc.length : 0;
+  const willGo = !preview
+    ? ''
+    : table
+      ? needsApproval
+        ? `この内容の ${n(mergedCount)} 通で、承認を依頼します（校閲者が承認すると、1 通ずつ${verb}されます）`
+        : `この内容の ${n(mergedCount)} 通を、1 通ずつ${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
+      : needsApproval
+        ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : privately ? '、個人情報送信モードで' : ''}${verb}されます）`
+        : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`;
   // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
   const choices = signatureChoices(options, draft.mailboxId);
   const inBody = choices.length > 1 ? currentSignature(options, draft.mailboxId, draft.body) : null;
@@ -530,18 +545,23 @@ export function MailCompose({
 
   function check(): Checked | null {
     const next: typeof errors = {};
+    if (!from) next.mailboxId = '差出人を選んでください。';
     const read = (field: 'to' | 'cc' | 'bcc', label: string) => {
       const values = splitRecipients(draft[field]);
       const bad = values.filter((v) => !parseRecipient(v));
       if (bad.length > 0) next[field] = `${label}の「${bad[0]!.slice(0, 60)}」はメールアドレスとして読めません。「名前 <アドレス>」かアドレスだけで書き、複数はカンマか改行で区切ります。`;
       return values;
     };
-    // 差し込み送信: the rows are whom it goes to; what was typed in 宛先 before is not used.
-    const to = table ? [] : read('to', '宛先');
+    const typedTo = read('to', '宛先');
     const cc = read('cc', 'CC');
     const bcc = read('bcc', 'BCC');
-    if (!table && to.length === 0 && !next.to) next.to = '宛先を入力してください。';
-    if (table?.people.length === 0) next.to = '送信する行を 1 行以上選択してください。';
+    // 差し込み送信: the rows are whom it goes to; what was typed in 宛先 before is not used. Else BCC alone goes with
+    // the From address in To (the check before sending says so).
+    const to = table ? [] : toOrSender(typedTo, bcc, from?.address ?? '', privately);
+    if (table) {
+      delete next.to;
+      if (table.people.length === 0) next.to = '送信する行を 1 行以上選択してください。';
+    } else if (to.length === 0 && !next.to) next.to = toMissing(privately);
     const replyText = (draft.replyTo ?? '').trim();
     let replyTo: string | null = null;
     if (replyText) {
@@ -552,16 +572,18 @@ export function MailCompose({
       // From itself needs no Reply-To.
       else if (one.address.toLowerCase() !== (from?.address ?? '').toLowerCase()) replyTo = typed[0]!;
     }
-    if (!table && to.length + cc.length + bcc.length > options.maxRecipients) next.to = `宛先・CC・BCC は合わせて ${options.maxRecipients} 件までです。`;
+    // The same address twice is one recipient, as the server sends it. (Of a 差し込み送信 each row is counted on its own.)
+    const count = new Set(parsed([...to, ...cc, ...bcc]).map((a) => a.address.toLowerCase())).size;
+    if (!table && count > options.maxRecipients) next.to = tooManyRecipients(count, options.maxRecipients);
     if (!draft.subject.trim()) next.subject = '件名を入力してください。';
-    else if (draft.subject.length > MAIL_SUBJECT_MAX) next.subject = `件名は ${MAIL_SUBJECT_MAX} 文字以内にしてください。`;
+    else if (draft.subject.length > MAIL_SUBJECT_MAX) next.subject = `件名は ${MAIL_SUBJECT_MAX} 文字以内にしてください（いま ${draft.subject.length} 文字）。`;
     if (fileCount > MAIL_ATTACHMENTS_MAX) next.attachments = `添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個までです。`;
     else if (size > options.maxAttachmentBytes) next.attachments = `添付ファイルは合わせて ${fmtSize(options.maxAttachmentBytes)} までです（いま ${fmtSize(size)}）。`;
     const due = dueHere && replyDue ? replyDue : null;
     if (due && !isDueDate(due)) next.replyDue = '回答期限は、実在する日付で入力してください。';
     else if (due && due < today) next.replyDue = '回答期限は今日以降の日付にしてください。';
     const body = due && dueSentence && isDueDate(due) ? withDueSentence(options, draft.mailboxId, draft.body, replyDueSentence(due, today)) : draft.body;
-    if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください。`;
+    if (body.length > MAIL_BODY_MAX) next.body = `本文は ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 文字以内にしてください（いま ${body.length.toLocaleString('ja-JP')} 文字）。`;
     if (table) {
       const unknown = (text: string) => mergeText(text, table.columns, []).unknown;
       const say = (names: string[]) => `${names.join('、')} という列は、読み込んだ表にありません。列の名前を修正してください。この文字のまま送信したいときは、全角の｛ ｝で書いてください。`;
@@ -570,7 +592,7 @@ export function MailCompose({
       if (inSubject.length > 0 && !next.subject) next.subject = say(inSubject);
       if (inBody.length > 0 && !next.body) next.body = say(inBody);
     }
-    if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`;
+    if (needsApproval && note.trim().length > MAIL_APPROVAL_NOTE_MAX) next.note = `校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX.toLocaleString('ja-JP')} 文字以内にしてください（いま ${note.trim().length.toLocaleString('ja-JP')} 文字）。`;
     // 個人情報送信モード and a 差し込み送信 start at once: the field is not shown, and a time typed before counts again only when they are off.
     const time = privately || table ? '' : sendAt;
     const timeProblem = !privately && !table && isHalfFilled(sendAtField.current) ? '送信する日時は、日付と時刻の両方を入力してください。' : time ? sendTimeProblem(time) : null;
@@ -627,7 +649,7 @@ export function MailCompose({
   }
 
   async function send() {
-    if (!preview || !confirmed || !from || sending.current || locked) return;
+    if (!preview || (warnings > 0 && !confirmed) || !from || sending.current || locked) return;
     sending.current = true;
     setBusy(true);
     setMessage(null);
@@ -651,7 +673,7 @@ export function MailCompose({
       return;
     }
     const form = new FormData();
-    const asked: MailApprovalSubmitRequest = { ...body, note: note.trim(), ...(resubmit ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx) } : {}) };
+    const asked: MailApprovalSubmitRequest = { ...body, note: note.trim(), ...(resubmit ? { expectedVersion: resubmit.version, keepAttachments: kept.map((a) => a.idx), direct: !needsApproval } : {}) };
     form.append('message', JSON.stringify(needsApproval || resubmit ? asked : body));
     for (const f of files) form.append('attachments', f, f.name);
     try {
@@ -768,13 +790,19 @@ export function MailCompose({
             />
           )}
           <label htmlFor={`${p}-from`}>差出人</label>
-          <select id={`${p}-from`} value={draft.mailboxId} onChange={(e) => changeFrom(e.target.value)} disabled={busy || !!resubmit} data-testid="compose-from">
+          <select id={`${p}-from`} value={from ? draft.mailboxId : ''} onChange={(e) => changeFrom(e.target.value)} disabled={busy} {...field('mailboxId')} data-testid="compose-from">
+            {!from && (
+              <option value="" disabled>
+                （差出人を選んでください）
+              </option>
+            )}
             {options.from.map((f) => (
               <option key={f.mailboxId} value={f.mailboxId}>
                 {f.name}（{f.address}）{options.approvalMailboxIds?.includes(f.mailboxId) ? '・承認が必要' : ''}
               </option>
             ))}
           </select>
+          {errorOf('mailboxId')}
           {initial.notice && (
             <p className="status warning" role="status" data-testid="compose-notice">
               {initial.notice}
@@ -947,7 +975,6 @@ export function MailCompose({
             ref={subjectInput}
             type="text"
             value={draft.subject}
-            maxLength={MAIL_SUBJECT_MAX}
             onChange={(e) => edit('subject', e.target.value)}
             onFocus={() => {
               lastField.current = 'subject';
@@ -1031,7 +1058,7 @@ export function MailCompose({
               <input ref={fileInput} type="file" multiple className="sr-only" onChange={(e) => addFiles(e.target.files)} data-testid="compose-files" />
             </label>
             <p className="hint">
-              {MAIL_ATTACHMENTS_MAX} 個・合わせて {fmtSize(options.maxAttachmentBytes)} まで{fileCount > 0 ? `（いま ${fileCount} 個・${fmtSize(size)}）` : ''}
+              合わせて {fmtSize(options.maxAttachmentBytes)} まで{fileCount > 0 ? `（いま ${fileCount} 個・${fmtSize(size)}）` : ''}
             </p>
             {errorOf('attachments')}
           </div>
@@ -1062,7 +1089,6 @@ export function MailCompose({
                 id={`${p}-note`}
                 rows={2}
                 value={note}
-                maxLength={MAIL_APPROVAL_NOTE_MAX}
                 onChange={(e) => {
                   setNote(e.target.value);
                   setPreview(null);
@@ -1138,7 +1164,10 @@ export function MailCompose({
                 「{table.source}」の {n(mergedCount)} 行に 1 通ずつ（合わせて {n(mergedCount)} 通）
               </dd>
             ) : (
-              <dd data-testid="preview-to">{preview.to.join('、')}</dd>
+              <dd data-testid="preview-to">
+                {preview.to.join('、')}
+                {splitRecipients(draft.to).length === 0 && <span className="hint">（宛先が空のため、差出人のアドレスを自動で入れました）</span>}
+              </dd>
             )}
             {preview.cc.length > 0 && (
               <>
@@ -1228,6 +1257,11 @@ export function MailCompose({
               校閲者への申し送り：{note.trim()}
             </p>
           )}
+          {!table && recipientCount > MANY_RECIPIENTS && (
+            <p className="status warning" role="status" data-testid="compose-many">
+              宛先・CC・BCC を合わせて {recipientCount} 件に送信します。宛先に間違いがないか確認してください。
+            </p>
+          )}
           {table ? (
             <MergeChecks findings={mergedFindings} clean="署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。" onShow={showRow} testId="compose-screen" />
           ) : (
@@ -1246,19 +1280,16 @@ export function MailCompose({
               )}
             </section>
           )}
-          <label className="confirm-check">
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked || (!!table && mergedCount === 0)} data-testid="compose-confirm" />
-            {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
-            {table
-              ? needsApproval
-                ? `この内容の ${n(mergedCount)} 通で、承認を依頼します（校閲者が承認すると、1 通ずつ${verb}されます）`
-                : `この内容の ${n(mergedCount)} 通を、1 通ずつ${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
-              : needsApproval
-              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${preview.sendAt ? `、${sendAtLabel(preview.sendAt)} に` : privately ? '、個人情報送信モードで' : ''}${verb}されます）`
-              : `この宛先と内容で、${preview.sendAt ? `${sendAtLabel(preview.sendAt)} に` : privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
-          </label>
+          {warnings > 0 ? (
+            <label className="confirm-check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked || (!!table && mergedCount === 0)} data-testid="compose-confirm" />
+              注意 {warnings} 件を確認したうえで、{willGo}
+            </label>
+          ) : (
+            <p className="hint">{willGo}。</p>
+          )}
           <div className="actions">
-            <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked || (!!table && mergedCount === 0)} data-testid="compose-send">
+            <button type="button" onClick={() => void send()} disabled={(warnings > 0 && !confirmed) || busy || locked || (!!table && mergedCount === 0)} data-testid="compose-send">
               {table && !needsApproval ? (busy ? '送信開始中…' : `${n(mergedCount)} 通を${verb}する`) : needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? (preview.sendAt ? '予約中…' : '送信中…') : sendLabel}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>

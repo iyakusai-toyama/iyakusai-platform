@@ -133,10 +133,10 @@ describe('input checks (contract §3-2, §3-4)', () => {
   it('rejects empty, overlong and out-of-list input before anything is sent', async () => {
     const bad = [
       askBody('   \u0007  '),
-      askBody('あ'.repeat(1001)),
+      askBody('あ'.repeat(10_001)),
       askBody('質問', { model: 'GPT 5' }), // the form only: which models exist is the Bot host's list (meta.models)
       askBody('質問', { effort: 'extreme' }),
-      askBody('質問', { tone: 'x'.repeat(101) }),
+      askBody('質問', { tone: 'x'.repeat(1001) }),
       { clientOperationId: randomUUID(), kind: 'remind', input: { question: '質問' } },
       { clientOperationId: randomUUID(), kind: 'ask', input: { question: '質問', extra: true } },
       { clientOperationId: 'short', kind: 'ask', input: { question: '質問' } },
@@ -149,9 +149,9 @@ describe('input checks (contract §3-2, §3-4)', () => {
   });
 
   it('removes control characters before counting, and keeps tabs and line breaks', async () => {
-    const res = await call(EDITOR_A, 'POST', '/api/assistant/jobs', askBody(`${'a'.repeat(999)}\u0007\u0007`));
+    const res = await call(EDITOR_A, 'POST', '/api/assistant/jobs', askBody(`${'a'.repeat(9999)}\u0007\u0007`));
     expect(res.status).toBe(202);
-    expect(res.json.job.input.question).toBe('a'.repeat(999));
+    expect(res.json.job.input.question).toBe('a'.repeat(9999));
     const multi = await call(EDITOR_A, 'POST', '/api/assistant/jobs', askBody('一行目\n\t二行目\u0000'));
     expect(multi.json.job.input.question).toBe('一行目\n\t二行目');
   });
@@ -173,15 +173,15 @@ describe('input checks (contract §3-2, §3-4)', () => {
       kind: 'doc',
       input: { docType: 'notice', content, format: 'docx', useSources: true, ...extra },
     });
-    expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('a'.repeat(2000)))).status).toBe(202);
-    expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('a'.repeat(2001)))).status).toBe(400);
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('あ'.repeat(50_000)))).status).toBe(202);
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('あ'.repeat(50_001)))).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('本文', { docType: 'letter' }))).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', doc('本文', { format: 'pdf' }))).status).toBe(400);
     const image = (aspect: string) => ({ clientOperationId: id(), kind: 'image', input: { prompt: '医薬祭のポスター', aspect } });
     expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', image('16:9'))).status).toBe(202);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/jobs', image('2:1'))).status).toBe(400);
     const reminder = (extra: Record<string, unknown>) => ({ clientOperationId: id(), text: '資料を印刷', due: '2026-10-20T18:00:00+09:00', ...extra });
-    expect((await call(EDITOR_A, 'POST', '/api/assistant/reminders', reminder({ text: 'x'.repeat(501) }))).status).toBe(400);
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/reminders', reminder({ text: 'x'.repeat(1501) }))).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/reminders', reminder({ targetId: '1000000000000000001' }))).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/reminders', reminder({ repeat: 'hourly' }))).status).toBe(400);
     const noDue = { clientOperationId: id(), text: '資料を印刷' };
@@ -189,12 +189,12 @@ describe('input checks (contract §3-2, §3-4)', () => {
     expect((await call(EDITOR_A, 'POST', '/api/assistant/reminders', reminder({ targetId: 'discord-1000000000000000001', repeat: 'weekly', channelId: '1000000000000000001' }))).status).toBe(200);
   });
 
-  it('needs a comment of at most 1000 characters to return a candidate, and nothing else for ok', async () => {
+  it('accepts a ten-thousand-character return comment and needs no comment for ok', async () => {
     const act = (action: string, body: Record<string, unknown>) => call(EDITOR_A, 'POST', `/api/assistant/candidates/3/${action}`, { clientOperationId: randomUUID(), ...body });
     expect((await act('return', {})).status).toBe(400);
     expect((await act('return', { comment: '   ' })).status).toBe(400);
-    expect((await act('return', { comment: 'c'.repeat(1001) })).status).toBe(400);
-    expect((await act('return', { comment: '日程を確認してください' })).status).toBe(200);
+    expect((await act('return', { comment: '済'.repeat(10_001) })).status).toBe(400);
+    expect((await act('return', { comment: '済'.repeat(10_000) })).status).toBe(200);
     expect((await act('ok', {})).status).toBe(200);
     // 完了済みとして閉じる (2026-12-12) goes to the Bot host as its own action, with nothing else to fill in.
     const done = await act('done', {});
@@ -451,7 +451,16 @@ describe('reminders and candidates', () => {
     expect((await act('ng', { raci: { skip: [] } })).status).toBe(400);
     expect((await act('ok', { raci: { skip: ['X:dept:kaikei'] } })).status).toBe(400);
     expect((await act('ok', { raci: { add: ['A:dept:kaikei'] } })).status).toBe(400);
-    expect((await act('ok', { raci: { skip: Array.from({ length: 21 }, (_, n) => `C:user:discord-${n}`) } })).status).toBe(400);
+    const many = Array.from({ length: 21 }, (_, n) => `C:user:discord-${n}`);
+    expect((await act('ok', { raci: { skip: many } })).status).toBe(200);
+    expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: many } });
+  });
+
+  it('keeps a suggestion with a long name and many words behind it', async () => {
+    const wordy = { key: 'R:user:discord-1000000000000000001', kind: 'user', id: 'discord-1000000000000000001', name: '合'.repeat(100), facts: '企画課'.repeat(80), basis: Array.from({ length: 14 }, () => 'task'), details: Array.from({ length: 10 }, () => '似たタスクの主担当'.repeat(20)) };
+    const raci = { responsible: wordy, accountable: [], consulted: [], informed: [], missed: [{ role: 'C', name: '名'.repeat(120), why: 'none' }] };
+    fake.candidatePatch = { raci };
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].raci).toEqual(raci);
   });
 
   it('approves a candidate and shows the task message from the Bot host', async () => {

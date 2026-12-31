@@ -1,4 +1,4 @@
-import { BOOKS_LIMITS, type ClaimInput, type ClaimState } from '../../../shared/books.js';
+import { accountTitle, BOOKS_LIMITS, yen, type ClaimInput, type ClaimState } from '../../../shared/books.js';
 import type { Item, ItemInput, LineRef, Tx } from '../../../shared/books-ledger.js';
 import { LedgerStore, openItem, settleItems, voidItem, voidTx } from '../ledger/index.js';
 import { BooksRefused, newId, type BooksStore, type NewJournal } from '../store.js';
@@ -69,9 +69,31 @@ const recordRow = (r: Record<string, unknown>): ClaimRecordRow => ({
 
 export const claimNumber = (year: number, seq: number) => `TK-${year}-${String(seq).padStart(3, '0')}`;
 
-/** A claim's 摘要 in the books: its number, use and payee, and the member (the same words as the journal of version '1'). */
+/**
+ * A claim's 摘要 in the books: its number, use and payee, and the member (the same words as the journal of version '1').
+ * Never cut: what a claim's own fields may hold (BOOKS_LIMITS.purpose, counterparty) fits in a memo with room to spare.
+ */
 export const claimMemo = (c: Pick<ClaimRow, 'fiscal_year' | 'seq' | 'purpose' | 'payee' | 'claimant_name'>) =>
-  `立替精算 ${claimNumber(c.fiscal_year, c.seq)} ${c.purpose}${c.payee ? `（${c.payee}）` : ''} ${c.claimant_name}`.slice(0, BOOKS_LIMITS.memo);
+  `立替精算 ${claimNumber(c.fiscal_year, c.seq)} ${c.purpose}${c.payee ? `（${c.payee}）` : ''} ${c.claimant_name}`;
+
+/** What a change of a claim changed, for its history: each field by the form's name, as it was and as it is. */
+export interface ClaimChange {
+  label: string;
+  from: string;
+  to: string;
+}
+export function claimChanges(before: ClaimRow, input: ClaimInput, titleOf: (accountId: string | null) => string): ClaimChange[] {
+  const fields: ClaimChange[] = [
+    { label: '金額', from: yen(before.amount_yen), to: yen(input.amountYen) },
+    { label: '払った日', from: before.spent_on, to: input.spentOn },
+    { label: '払った先', from: before.payee, to: input.payee },
+    { label: '何を、何のために', from: before.purpose, to: input.purpose },
+    { label: '部局', from: before.department, to: input.department },
+    { label: '科目', from: titleOf(before.account_id), to: titleOf(input.accountId) },
+    { label: '事前の承認', from: before.preapproval, to: input.preapproval },
+  ];
+  return fields.filter((f) => f.from !== f.to);
+}
 
 /** The record a claim's payment back is made from in the single-entry book (one live transaction per claim). */
 export const claimPaymentRef = (claimId: string) => `${claimId}:payment`;
@@ -286,12 +308,19 @@ export class ClaimsStore {
     return row;
   }
 
-  /** The member changes a claim while it waits (確認待ち) or after it was turned down (差し戻し: it waits again). */
+  /**
+   * A claim is changed while it waits (確認待ち) or after it was turned down (差し戻し: it waits again), by its member, or
+   * by 会計課 when it was recorded for them (claims/routes.ts). The history keeps what was changed, from what to what.
+   */
   updateClaim(id: string, expectedVersion: number, input: ClaimInput, fiscalYear: number, actor: string, now: string): ClaimRow | null {
     return this.books.tx(() => {
       if (!this.claim(id)) return null;
       const before = this.checkedClaim(id, expectedVersion);
       if (before.state !== 'submitted' && before.state !== 'rejected') throw new BooksRefused('claim_state');
+      const titleOf = (accountId: string | null) => {
+        const a = accountId ? this.books.account(accountId) : null;
+        return a ? accountTitle(a) : '';
+      };
       let seq = before.seq;
       if (fiscalYear !== before.fiscal_year) seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
       this.db
@@ -299,7 +328,7 @@ export class ClaimsStore {
           `UPDATE claims SET fiscal_year=?,seq=?,spent_on=?,amount_yen=?,payee=?,purpose=?,department=?,account_id=?,preapproval=?,state='submitted',note='',version=version+1,updated_at=?,updated_by=? WHERE id=?`,
         )
         .run(fiscalYear, seq, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, actor, id);
-      this.books.addHistory('claim', id, actor, now, before.state === 'rejected' ? 'claim_resubmitted' : 'claim_updated', { amountYen: input.amountYen });
+      this.books.addHistory('claim', id, actor, now, before.state === 'rejected' ? 'claim_resubmitted' : 'claim_updated', { amountYen: input.amountYen, changes: claimChanges(before, input, titleOf) });
       this.books.bumpRevision();
       return this.claim(id);
     });

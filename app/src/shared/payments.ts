@@ -28,15 +28,15 @@ export const INVOICE_STATE_LABELS: Record<InvoiceState, string> = {
 
 export const PAYMENT_LIMITS = {
   number: 30,
-  memo: 500,
+  memo: 2000,
   payerKana: 60,
-  note: 200,
+  note: 2000,
   amountMax: 999_999_999,
   /** Rows of one statement import (not counting the header). */
   statementRows: 3000,
   statementCell: 200,
-  /** Deposits put on one invoice in one confirmation. */
-  confirmMax: 20,
+  /** Deposits put on one invoice (or taken off it) at once: as many as fit in a request's body (64 KB). */
+  confirmMax: 1000,
   candidates: 10,
   fiscalYearMin: 2000,
   fiscalYearMax: 2100,
@@ -251,8 +251,17 @@ export interface Ranked {
   reasons: string[];
 }
 
-/** Transfer fees a payer may take off the amount (the banks' fees are at most a few hundred yen). */
+/**
+ * Transfer fees a payer may take off the amount (the banks' fees are at most a few hundred yen). For what is offered by
+ * itself only: a person may take a larger difference as a fee (the screens say it is large).
+ */
 export const TRANSFER_FEE_MAX = 990;
+
+/** Whether a shortfall is of a bank fee's size: what the screens choose by themselves (a person may choose otherwise). */
+export const feeSized = (shortYen: number): boolean => shortYen >= 1 && shortYen <= TRANSFER_FEE_MAX;
+
+/** The note a fee-sized shortfall starts with. */
+export const FEE_NOTE = '振込手数料差し引き';
 
 /**
  * Ranks one deposit for one invoice: the amount first (the amount still owed, the amount less a transfer fee, a part

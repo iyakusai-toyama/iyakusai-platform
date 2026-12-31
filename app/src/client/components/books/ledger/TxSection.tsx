@@ -345,8 +345,7 @@ export function TxSection({
           }
           onChanged={(text) => {
             reload();
-            // A receipt added or taken off says nothing more than the pane shows.
-            if (text) setNotice({ text });
+            setNotice(text ? { text } : null);
           }}
           onEdit={(d) => open({ kind: 'edit', detail: d })}
           onDuplicate={canEdit ? (tx) => open({ kind: 'new', from: tx }) : undefined}
@@ -432,7 +431,7 @@ export function TxSection({
         <label htmlFor="ledger-tx-search" className="sr-only">
           帳簿を検索
         </label>
-        <input id="ledger-tx-search" className="list-search" type="search" value={typed} placeholder="摘要・相手先・科目・金額・番号" maxLength={100} onChange={(e) => setTyped(e.target.value)} data-testid="ledger-tx-search" />
+        <input id="ledger-tx-search" className="list-search" type="search" value={typed} placeholder="摘要・相手先・科目・金額・番号" onChange={(e) => setTyped(e.target.value)} data-testid="ledger-tx-search" />
         <label className="books-inline-field">
           区分
           <select value={filters.kind} onChange={(e) => set('kind', e.target.value as TxKind | '')} data-testid="ledger-tx-kind">
@@ -520,7 +519,7 @@ export function TxSection({
             </div>
             <label className="books-inline-field">
               金額（この額以上）
-              <YenInput value={minTyped} maxLength={14} onValue={setMinTyped} data-testid="ledger-tx-min" />
+              <YenInput value={minTyped} onValue={setMinTyped} data-testid="ledger-tx-min" />
             </label>
             <label className="ledger-tx-check">
               <input type="checkbox" checked={filters.upcoming} onChange={(e) => set('upcoming', e.target.checked)} data-testid="ledger-tx-upcoming-only" />

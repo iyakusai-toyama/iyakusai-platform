@@ -134,7 +134,7 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     ...(snap.sendAt ? { sendAt: snap.sendAt } : {}),
     clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
-    attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
+    attachments: snap.files.length > 0 ? snap.files : s.savedFiles,
     ...(table ? { table } : {}),
     ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode, markDone: snap.markDone } } : {}),
   };

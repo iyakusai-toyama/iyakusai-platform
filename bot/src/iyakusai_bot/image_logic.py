@@ -52,7 +52,7 @@ _GENERIC_FAMILIES = {
     "cursive": "Klee One", "fantasy": "Dela Gothic One", "system-ui": "Noto Sans JP",
 }
 
-PROMPT_MAX = 1000
+PROMPT_MAX = 10_000         # assistant_logic.IMAGE_PROMPT_MAX(アプリからの依頼)と同じ
 MAX_SVG_CHARS = 400_000     # これより長い出力は描かない(Pi のメモリ・変換時間を守る)
 MAX_ELEMENTS = 6000
 MAX_DEPTH = 40

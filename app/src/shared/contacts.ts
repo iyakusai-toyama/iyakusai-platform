@@ -14,22 +14,21 @@ export const CATEGORY_LABELS: Record<ContactCategory, string> = {
   member: '委員',
 };
 
+/** Lengths no ordinary entry reaches. How many addresses, numbers and tags a contact has is not limited. */
 export const CONTACT_LIMITS = {
   /** organization, section, name, nameKana */
-  text: 100,
-  address: 300,
-  notes: 2000,
-  tag: 30,
-  tags: 10,
-  emails: 5,
-  phones: 5,
-  label: 20,
-  source: 300,
+  text: 200,
+  address: 1000,
+  notes: 10_000,
+  tag: 100,
+  label: 100,
+  source: 1000,
   /** Contacts in one import. */
   importMax: 3000,
   /** The list's 「すべて」 (a few hundred committee contacts; the rows are short). */
   pageSizeMax: 1000,
-  query: 200,
+  /** The search goes in the address of a request. */
+  query: 500,
 } as const;
 
 export interface ContactEmail {
@@ -180,8 +179,6 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 const CONTROL_EXCEPT_NEWLINE = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 /** C1 controls, zero-width characters and direction controls: they can make a name or an address look like another. */
 const DECEPTIVE = /[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
-/** Rows looked at in one list before the limits apply (a longer list is refused before any work). */
-const ROWS_MAX = 20;
 
 export type ContactField = keyof ContactInput | `emails.${number}` | `phones.${number}` | `tags.${number}`;
 
@@ -200,19 +197,19 @@ const fail = (field: ContactField | null, message: string): never => {
 
 function text(value: unknown, field: ContactField, max: number, label: string, multiline = false): string {
   if (typeof value !== 'string') return fail(field, `${label}の形式が正しくありません。`);
-  if (value.length > max * 4) return fail(field, `${label}は ${max} 文字までです。`);
+  const tooLong = (length: number) => fail(field, `${label}は ${max.toLocaleString('ja-JP')} 文字までです（いま ${length.toLocaleString('ja-JP')} 文字）。`);
+  // Much too long: refused before any work on it.
+  if (value.length > max * 4) return tooLong(value.length);
   const v = multiline ? value.replace(/\r\n?/g, '\n').trim() : value.normalize('NFC').replace(/\s+/g, ' ').trim();
   if ((multiline ? CONTROL_EXCEPT_NEWLINE : CONTROL).test(v) || DECEPTIVE.test(v)) return fail(field, `${label}に使えない文字があります。`);
-  if (v.length > max) return fail(field, `${label}は ${max} 文字までです。`);
+  if (v.length > max) return tooLong(v.length);
   return v;
 }
 
-/** A list field: an array of at most ROWS_MAX rows (empty rows included), checked before any row is read. */
-function rows(value: unknown, field: 'emails' | 'phones' | 'tags', label: string, limit: number, unit: string): unknown[] {
+/** A list field: an array (its size is bounded by the request's). */
+function rows(value: unknown, field: 'emails' | 'phones' | 'tags', label: string): unknown[] {
   const list = value ?? [];
-  if (!Array.isArray(list)) return fail(field, `${label}の形式が正しくありません。`);
-  if (list.length > ROWS_MAX) return fail(field, `${label}は ${limit} ${unit}までです。`);
-  return list;
+  return Array.isArray(list) ? list : fail(field, `${label}の形式が正しくありません。`);
 }
 
 /** A phone number as written: digits, +, -, (, ), spaces and an extension; full-width forms are made half-width. */
@@ -251,7 +248,7 @@ export function validateContact(input: unknown): ContactInput {
 
   const emails: ContactEmail[] = [];
   const seenAddresses = new Set<string>();
-  rows(o.emails, 'emails', 'メール', CONTACT_LIMITS.emails, '件').forEach((e: unknown, i) => {
+  rows(o.emails, 'emails', 'メール').forEach((e: unknown, i) => {
     const row = (typeof e === 'object' && e !== null ? e : {}) as Record<string, unknown>;
     const address = text(row.address ?? '', `emails.${i}`, 254, 'メールアドレス').normalize('NFKC');
     const label = text(row.label ?? '', `emails.${i}`, CONTACT_LIMITS.label, 'メールの種類');
@@ -262,11 +259,10 @@ export function validateContact(input: unknown): ContactInput {
     seenAddresses.add(key);
     emails.push({ label, address });
   });
-  if (emails.length > CONTACT_LIMITS.emails) return fail('emails', `メールは ${CONTACT_LIMITS.emails} 件までです。`);
 
   const phones: ContactPhone[] = [];
   const seenNumbers = new Set<string>();
-  rows(o.phones, 'phones', '電話', CONTACT_LIMITS.phones, '件').forEach((p: unknown, i) => {
+  rows(o.phones, 'phones', '電話').forEach((p: unknown, i) => {
     const row = (typeof p === 'object' && p !== null ? p : {}) as Record<string, unknown>;
     const typed = text(row.number ?? '', `phones.${i}`, 40, '電話番号');
     const label = text(row.label ?? '', `phones.${i}`, CONTACT_LIMITS.label, '電話の種類');
@@ -278,19 +274,18 @@ export function validateContact(input: unknown): ContactInput {
     seenNumbers.add(key);
     phones.push({ label, number });
   });
-  if (phones.length > CONTACT_LIMITS.phones) return fail('phones', `電話は ${CONTACT_LIMITS.phones} 件までです。`);
 
   const postalTyped = text(o.postalCode ?? '', 'postalCode', 20, '郵便番号');
   const postalCode = normalizePostalCode(postalTyped);
   if (postalCode === null) return fail('postalCode', '郵便番号は 7 桁の数字で入力してください（例: 123-4567）。');
   const address = text(o.address ?? '', 'address', CONTACT_LIMITS.address, '住所');
 
-  const tags: string[] = [];
-  rows(o.tags, 'tags', 'タグ', CONTACT_LIMITS.tags, '個').forEach((t: unknown, i) => {
+  const seenTags = new Set<string>();
+  rows(o.tags, 'tags', 'タグ').forEach((t: unknown, i) => {
     const tag = text(t, `tags.${i}`, CONTACT_LIMITS.tag, 'タグ').replace(/[,、，]/g, ' ').trim();
-    if (tag && !tags.includes(tag)) tags.push(tag);
+    if (tag) seenTags.add(tag);
   });
-  if (tags.length > CONTACT_LIMITS.tags) return fail('tags', `タグは ${CONTACT_LIMITS.tags} 個までです。`);
+  const tags = [...seenTags];
   const notes = text(o.notes ?? '', 'notes', CONTACT_LIMITS.notes, 'メモ', true);
   return { category: category as ContactCategory, organization, section, name, nameKana, emails, phones, postalCode, address, tags, notes };
 }
@@ -303,7 +298,7 @@ export function splitTags(value: string): string[] {
 /** "名前 <address>" for a recipient field: the name is quoted when it holds a separator, and loses <, > and ". */
 export function recipientText(name: string, address: string): string {
   // eslint-disable-next-line no-control-regex
-  const clean = name.replace(/[<>"\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const clean = name.replace(/[<>"\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
   if (!clean) return address;
   return /[,;、，；]/.test(clean) ? `"${clean}" <${address}>` : `${clean} <${address}>`;
 }

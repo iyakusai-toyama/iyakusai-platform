@@ -23,7 +23,7 @@ export type MinutesVisibility = (typeof MINUTES_VISIBILITIES)[number];
 export const MINUTES_LIMITS = {
   title: 100,
   body: 100_000,
-  viewers: 100,
+  viewers: 1000,
   /**
    * One upload: about 3 hours of an uncompressed recording (16-bit stereo WAV at 48 kHz, as IC recorders write).
    * Raised from 300 MB on 2026-11-05; the worker transcribes in 10-minute pieces, so the length does not raise its memory.
@@ -35,13 +35,11 @@ export const MINUTES_LIMITS = {
   items: 100,
   quote: 200,
   /** A comment sent back to the AI with the draft (2026-11-06). */
-  comment: 2_000,
+  comment: 10_000,
   /** The AI's answer to a comment. */
-  reply: 2_000,
-  /** What a correction after confirmation changed, written into the history of versions. */
-  note: 500,
-  /** Comments sent back per meeting (each one runs the AI again). */
-  reviews: 10,
+  reply: 10_000,
+  /** What a correction after confirmation changed (optional), written into the history of versions. */
+  note: 10_000,
 } as const;
 
 /** A size limit as people read it: "2 GB", "300 MB". */

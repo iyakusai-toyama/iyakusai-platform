@@ -2,12 +2,13 @@ import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, PREAPPROVAL_ABOVE_YEN, yen, type AccountView, type ClaimView } from '../../../../shared/books';
 import type { ClaimantChoice } from '../../../../shared/books-claims';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
-import { api, apiForm } from '../../../api';
+import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, newClientToken, parseYen, todayInJapan } from '../common';
 import { FileboxPick } from '../filebox/FileboxPick';
 import { bundleFields, numbersOf } from '../filebox/parts';
+import { sendReceipts } from '../receiptFiles';
 import { claimDepartmentOptions, defaultDepartment } from './claimDepartment';
 import { ClaimReceiptPicker } from './ClaimReceiptPicker';
 import { YenInput } from '../YenInput';
@@ -21,6 +22,8 @@ import './claim-form.css';
 // まとめて (2026-12-19): several files chosen in 証憑 go on one claim (a shopping run's receipts), the fields their sum.
 // 部局 (2026-12-20, 記帳テスト K8): the committee's departments, as in the claim form; the member's own first chosen.
 // その場で返金した may come chosen (2026-12-20, B-4: opened from 現金（金庫）, where such a receipt was put in first).
+// One's own may be chosen too (2026-12-31: a receipt of one's own put in 証憑 had to be filed again on another screen):
+// it is an ordinary claim of one's own, approved and paid back by another member, so not その場で返金した.
 
 type Load = { claimants: ClaimantChoice[]; accounts: AccountView[] };
 
@@ -98,6 +101,8 @@ function Form({
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [token] = useState(newClientToken);
   const claimant = data.claimants.find((c) => c.id === claimantId) ?? null;
+  const own = claimant?.self === true;
+  const onSpot = spot && !own;
   const amountYen = parseYen(amount);
   const needsPreapproval = amountYen !== null && amountYen > PREAPPROVAL_ABOVE_YEN;
   const choices = useMemo(() => data.accounts.filter((a) => a.active && a.kind === 'expense').sort((a, b) => a.title.localeCompare(b.title, 'ja')), [data.accounts]);
@@ -144,7 +149,7 @@ function Form({
       setError({ message: yenProblem(amount, '1980'), field: 'amountYen' });
       return;
     }
-    if (spot && !accountId) {
+    if (onSpot && !accountId) {
       setError({ message: 'その場で返金した立替は、科目を選んでください（承認と返金を一度にするため）。', field: 'accountId' });
       return;
     }
@@ -159,7 +164,7 @@ function Form({
           claimantId: claimant.id,
           claim,
           ...(attached.length > 0 ? { fileboxItems: attached.map((f) => ({ id: f.id, expectedVersion: f.version })) } : {}),
-          ...(spot ? { paidOnTheSpot: { paidOn, moneyAccountId: moneyId, accountId } } : {}),
+          ...(onSpot ? { paidOnTheSpot: { paidOn, moneyAccountId: moneyId, accountId } } : {}),
         })
       ).claim;
     } catch (err) {
@@ -168,19 +173,9 @@ function Form({
       setBusy(false);
       return;
     }
-    let problem: string | null = null;
-    for (const photo of photos) {
-      try {
-        const form = new FormData();
-        form.append('file', photo, photo.name);
-        await apiForm(`/api/books/claims/${encodeURIComponent(saved.id)}/receipts`, form);
-      } catch (err) {
-        problem = failureOf(err).message;
-        break;
-      }
-    }
+    const upload = await sendReceipts(`/api/books/claims/${encodeURIComponent(saved.id)}/receipts`, photos);
     setBusy(false);
-    onSaved(saved, problem);
+    onSaved(saved, upload.error);
   };
 
   const fieldError = (field: string) =>
@@ -213,11 +208,16 @@ function Form({
           {data.claimants.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
+              {c.self ? '（自分）' : ''}
               {c.departments.length > 0 ? `（${c.departments.join('・')}）` : ''}
             </option>
           ))}
         </select>
-        <span className="hint">ご自身の立替は、ここではなく「立替精算を申請する」から申請してください。</span>
+        {own && (
+          <span className="hint" data-testid="claim-onbehalf-own">
+            ご自身の立替は、ご自身の申請として登録します。承認と返金は、ほかの「会計の確定」の人がします。
+          </span>
+        )}
       </label>
       {fieldError('claimantId')}
       {files.length > 0 ? (
@@ -249,12 +249,12 @@ function Form({
       {fieldError('spentOn')}
       <label>
         払った先（店・サービス）
-        <input type="text" value={payee} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setPayee(e.target.value)} aria-invalid={error?.field === 'payee'} data-testid="claim-onbehalf-payee" />
+        <input type="text" value={payee} onChange={(e) => setPayee(e.target.value)} aria-invalid={error?.field === 'payee'} data-testid="claim-onbehalf-payee" />
       </label>
       {fieldError('payee')}
       <label>
         何を、何のために
-        <input type="text" value={purpose} maxLength={BOOKS_LIMITS.purpose} onChange={(e) => setPurpose(e.target.value)} required aria-invalid={error?.field === 'purpose'} data-testid="claim-onbehalf-purpose" />
+        <input type="text" value={purpose} onChange={(e) => setPurpose(e.target.value)} required aria-invalid={error?.field === 'purpose'} data-testid="claim-onbehalf-purpose" />
       </label>
       {fieldError('purpose')}
       <label>
@@ -270,9 +270,9 @@ function Form({
         <span className="hint">何のために使ったお金か（ほかの部局のための買い物なら、その部局）。</span>
       </label>
       <label>
-        {spot ? '科目' : '科目（分かれば）'}
+        {onSpot ? '科目' : '科目（分かれば）'}
         <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-invalid={error?.field === 'accountId'} aria-describedby={accountNote ? 'claim-onbehalf-account-note' : undefined} data-testid="claim-onbehalf-account">
-          <option value="">{spot ? '選んでください' : '決めない（承認する人が決めます）'}</option>
+          <option value="">{onSpot ? '選んでください' : '決めない（承認する人が決めます）'}</option>
           {choices.map((a) => (
             <option key={a.id} value={a.id}>
               {a.title}
@@ -289,10 +289,10 @@ function Form({
       <fieldset className="claim-refund claim-spot" data-testid="claim-onbehalf-spot">
         <legend>返金</legend>
         <label className="claim-spot-toggle">
-          <input type="checkbox" checked={spot} onChange={(e) => setSpot(e.target.checked)} data-testid="claim-onbehalf-spot-check" />
+          <input type="checkbox" checked={onSpot} disabled={own} onChange={(e) => setSpot(e.target.checked)} data-testid="claim-onbehalf-spot-check" />
           レシートを受け取ったその場で返金した
         </label>
-        {spot ? (
+        {onSpot ? (
           <>
             <label>
               返した日
@@ -311,17 +311,17 @@ function Form({
             </label>
             {fieldError('moneyAccountId')}
             <p className="status warning" data-testid="claim-onbehalf-spot-note">
-              返金済みとして登録します。承認は、あとでほかの「会計の確定」の人が［承認する］で行います。承認されるまで、その月は締められません。
+              返金済みとして登録します。承認は、あとでほかの「会計の確定」の人が［承認する］で行います。承認されるまで、月次締めの「確認待ちの立替」に残りとして出ます。
             </p>
           </>
         ) : (
-          <p className="hint">返金がまだなら、このまま登録します（返金待ちを経て、ほかの申請とまとめて返金します）。</p>
+          <p className="hint">{own ? 'ご自身への返金は、ほかの人がするので選べません。' : '返金がまだなら、このまま登録します（返金待ちを経て、ほかの申請とまとめて返金します）。'}</p>
         )}
       </fieldset>
       {needsPreapproval && (
         <label>
           事前の承認（{yen(PREAPPROVAL_ABOVE_YEN)}を超える買い物）
-          <input type="text" value={preapproval} maxLength={BOOKS_LIMITS.note} onChange={(e) => setPreapproval(e.target.value)} />
+          <input type="text" value={preapproval} onChange={(e) => setPreapproval(e.target.value)} />
           <span className="hint">誰がいつ認めたか（例: 部長 10/1、役員会 10/3）。無ければ空のままで構いません。</span>
         </label>
       )}
@@ -332,7 +332,7 @@ function Form({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="claim-onbehalf-submit">
-          {busy ? '登録中…' : spot ? '登録して返金済みにする' : '立替として登録'}
+          {busy ? '登録中…' : onSpot ? '登録して返金済みにする' : '立替として登録'}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

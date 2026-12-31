@@ -5,7 +5,7 @@ import { DomainError } from '../../domain/types.js';
 import { LedgerStore } from '../ledger/index.js';
 import { conversionDecisions } from '../ledger/switch.js';
 import { newId, type AccountRow, type BooksStore } from '../store.js';
-import { encodeShiftJis, exportMemo, unencodable, yayoiCsv, type ExportJournal } from '../yayoi.js';
+import { encodeShiftJis, exportMemo, memoShortened, unencodable, yayoiCsv, type ExportJournal } from '../yayoi.js';
 import { listAccountIdOf } from './bridge-source.js';
 import { BRIDGE_SETTING, bridgeChoice, canBridge, resolveBridges, storedBridges, type ResolvedBridge, type StoredBridges } from './bridges.js';
 import { bridgeRoleOf, entryDigest, entryOf, exportJournalOf, needsBridge, pieceDigest, piecesToWrite, type YayoiEntry } from './halves.js';
@@ -40,6 +40,8 @@ export interface LedgerExportPlan {
   pieces: PlannedPiece[];
   missing: PlannedPiece[];
   unencodable: { number: string; field: string; chars: string }[];
+  /** The transactions whose 摘要 is longer than 弥生 takes: its end is left out of the file. */
+  shortened: string[];
   hash: string;
 }
 
@@ -112,12 +114,13 @@ export function planLedgerExport(books: BooksStore, q: { fiscalYear: number; to:
       if (chars.length > 0) bad.push({ number: p.journal.number, field, chars: chars.join('') });
     }
   }
+  const shortened = [...new Set(pieces.filter((p) => memoShortened(p.journal.memo, p.journal.number)).map((p) => p.state.tx.number))];
   const keys = pieces.map((p) => [p.state.tx.id, p.piece, p.digest, p.bridge?.id ?? null]);
   const hash = createHash('sha256')
     .update(JSON.stringify([q.fiscalYear, q.to, keys]))
     .update(yayoiCsv(pieces.map((p) => p.journal)))
     .digest('hex');
-  return { fiscalYear: q.fiscalYear, to: q.to, pieces, missing, unencodable: bad, hash };
+  return { fiscalYear: q.fiscalYear, to: q.to, pieces, missing, unencodable: bad, shortened, hash };
 }
 
 /**

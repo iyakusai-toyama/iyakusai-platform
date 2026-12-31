@@ -279,11 +279,20 @@ class CogTests(Case):
         self.today = "2026-10-15"               # 日が変われば数え直し
         self.assertTrue(cog.has_quota(ACTOR))
 
+    def test_no_daily_limit_unless_the_settings_have_one(self):
+        channel = FakeChannel()
+        maker = FakeMaker(FakeProvider(*[GOOD_SVG] * 30), self.settings())
+        cog = self.cog(maker, daily_limit_per_user=None)
+        for _ in range(30):
+            self.assertTrue(cog.has_quota(ACTOR))
+            asyncio.run(cog.image.callback(cog, self.itx(channel), "看板", None))
+        self.assertEqual(len([m for m in channel.sent if m.attachments]), 30)
+
     def test_refuses_quietly_when_not_ready_or_the_request_is_empty_or_long(self):
         channel = FakeChannel()
         maker = FakeMaker(FakeProvider(), self.settings())
         cog = self.cog(maker)
-        for text, expect in (("   ", "説明を入力"), ("あ" * 1001, "1000 字まで")):
+        for text, expect in (("   ", "説明を入力"), ("あ" * 10_001, "10,000 字まで")):
             itx = self.itx(channel)
             asyncio.run(cog.image.callback(cog, itx, text, None))
             self.assertIn(expect, itx.ephemeral_text())

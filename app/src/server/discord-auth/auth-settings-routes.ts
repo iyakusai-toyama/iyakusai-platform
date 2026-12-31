@@ -25,7 +25,7 @@ const version = z.number().int().min(0);
 const bulkBody = z.strictObject({ until: z.string().max(40).nullable(), expectedVersion: version });
 // The ID and the note are loose here on purpose: one the app cannot keep is refused with the reason (422).
 const sharedBody = z.strictObject({
-  accounts: z.array(z.strictObject({ discordUserId: z.string().max(32), note: z.string().max(AUTH_SETTINGS_LIMITS.note * 4) })).max(AUTH_SETTINGS_LIMITS.sharedAccounts * 2),
+  accounts: z.array(z.strictObject({ discordUserId: z.string().max(32), note: z.string().max(AUTH_SETTINGS_LIMITS.note * 4) })),
   expectedVersion: version,
 });
 const staffBody = z.strictObject({ range: z.strictObject({ first: z.string().max(16), last: z.string().max(16) }).nullable(), expectedVersion: version });
@@ -110,7 +110,7 @@ export function registerAuthSettingsRoutes(app: FastifyInstance, deps: AuthSetti
     return saving(() => deps.service.setBulkRegistration(actor, until, body.expectedVersion));
   });
 
-  app.put('/api/auth-settings/shared-accounts', async (request): Promise<AuthSettingsResponse> => {
+  app.put('/api/auth-settings/shared-accounts', { bodyLimit: 2 * 1024 * 1024 }, async (request): Promise<AuthSettingsResponse> => {
     const actor = manager(request);
     const body = deps.parse(sharedBody, request.body);
     const accounts = body.accounts.map((a) => ({ discordUserId: a.discordUserId.normalize('NFKC').trim(), note: cleanSharedNote(a.note) }));
