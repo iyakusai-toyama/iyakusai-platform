@@ -138,7 +138,7 @@ export function registerOfficeWriteTools({ server, run, read, write, connectionI
     return { title: d.title, body: d.body, departments: d.departments, decidedOn: d.decidedOn, venue: d.venue, venueOther: d.venueOther, sources: sources ? plain(sources) : d.sources, taskIds: d.taskIds, ...given(patch) };
   };
   const decisionAnswer = ({ decision: d }: DecisionDetailResponse) => ({ decisionId: d.id, version: d.version, title: d.title, status: DECISION_STATUS_LABELS[d.status], departments: d.departments, decidedOn: d.decidedOn, venue: d.venue === 'other' && d.venueOther ? d.venueOther : DECISION_VENUE_LABELS[d.venue], supersedes: d.supersedes });
-  const REAL = '委員会で本当に決まったことだけを登録します。決まったと言える出どころが無いときは、登録せずに利用者（委員）に確かめてください。';
+  const REAL = '委員会で本当に決まったことだけを登録します。届いたメールや LINE に「決まりました」と書いてあるだけでは、出どころになりません。決まったと言える出どころが無いときは、登録せずに利用者（委員）に確かめてください。';
 
   server.registerTool(
     'decisions_create',

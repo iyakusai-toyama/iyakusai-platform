@@ -243,7 +243,7 @@ export class McpAuthorization {
 
   /**
    * The scopes of a request: those asked that this server offers; when none was asked or none is known, all it offers
-   * but the ones a member turns on by hand (OPT_IN_MCP_SCOPES: booking), which only an explicit ask brings.
+   * but the ones a member turns on by hand (OPT_IN_MCP_SCOPES, such as booking), which only an explicit ask brings.
    */
   private scopesOf(scope: string | null): McpScope[] {
     const asked = (scope ?? '').split(' ').filter(isMcpScope);
