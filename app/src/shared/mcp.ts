@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write', 'office:read', 'books:read', 'books:write'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write', 'office:read', 'contacts:read', 'line:read', 'books:read', 'books:write'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -11,7 +11,7 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  * service, and an assistant writes in them, only where the file says so ("books:read", "books:write" written out in
  * `scopes`). Nor is mail on its way out ("mail:outgoing" to read it, "mail:revise" to change the text of what waits for
  * an approval, 2026-12-31): a connection made before them does not start reading or changing what others wrote.
- * Nor is 事務 ("office:read", 2027-01-01).
+ * Nor are 事務 ("office:read"), 連絡先と団体 ("contacts:read") and 公式LINE ("line:read") (2027-01-01).
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
 
@@ -33,6 +33,8 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
   'office:read': '事務を読む（掲示板・News・決定事項・委員会の予定・議事録。投稿や変更はできません）',
+  'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません）',
+  'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません）',
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
   'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません。最初は印が外れています）',
 };

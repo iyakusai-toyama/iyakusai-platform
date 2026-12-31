@@ -11,6 +11,8 @@ import { DecisionsStore } from '../../src/server/decisions/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
+import type { FeedRecord } from '../../src/server/line/feed.js';
+import { validateLineConfig } from '../../src/server/line/oa-config.js';
 import { MinutesStore } from '../../src/server/minutes/store.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
@@ -163,13 +165,19 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; office?: boolean } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; office?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
-  const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
+  const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND, ...options.mailbox }, key, 'abcdabcdabcdabcd');
   // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
   const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
   office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
+  // 公式LINE: the receiver's /export answered here with these records (synthetic; no network).
+  if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' } }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: null });
+  const lineFetch = async (url: string) => {
+    const after = new URL(url).searchParams.get('after') ?? '';
+    return new Response((options.line ?? []).filter((l) => String(l._key) > after).map((l) => JSON.stringify(l)).join('\n'), { status: 200 });
+  };
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
   // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
@@ -201,7 +209,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: proxies },
     // proxied: the branch of production (the public origin, the proxy's socket, the canonical Host).
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: options.proxied ? world.origin : null, publicHost: options.proxied ? world.host : null, trustedProxies: proxies },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, lineFetch, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(office ? { bulletin: office.board, decisions: office.decisions, calendar: { store: office.calendar, icalEnabled: false } } : {}),
     ...(options.mcp === false ? {} : { mcp: runtime }),
@@ -2101,5 +2109,100 @@ describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
     expect(textOf(refused)).not.toContain('一部の人');
     // The log names what was read, never its text.
     expect(runtime.calls.memory.filter((c) => c.tool === 'minutes_get')).toMatchObject([{ target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a2', ok: false }]);
+  });
+});
+
+describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:read、2027-01-01）', () => {
+  const CONTACT_TOOLS = ['contacts_search', 'contacts_get', 'organizations_list', 'organizations_get', 'organizations_mail'];
+  const LINE_TOOLS = ['line_list_conversations', 'line_get_conversation'];
+  const SCOPES = ['mail:read', 'contacts:read', 'line:read'];
+  const LINE_USER = `U${'a'.repeat(32)}`;
+
+  /** One LINE message as the receiver exports it, `ageSeconds` before now. */
+  const said = (ageSeconds: number, text: string, n: number): FeedRecord => {
+    const at = ctx.clock.now - ageSeconds * 1000;
+    const day = new Date(at + 9 * 3_600_000).toISOString().slice(0, 10).replaceAll('-', '');
+    return { _key: `ev:${day}:${String(at).padStart(15, '0')}:${String(n).padStart(2, '0')}:${String(n).padStart(8, '0')}`, received_at: new Date(at).toISOString(), event_type: 'message', timestamp: at, source_type: 'user', user_id: LINE_USER, display_name: '合成 花子さん', message_type: 'text', message_id: String(500000 + n), text };
+  };
+
+  it('is offered only where mcp.json names each, and only reads', async () => {
+    await build({ mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools;
+    expect((await names(['mail:read'])).map((t) => t.name).filter((n) => [...CONTACT_TOOLS, ...LINE_TOOLS].includes(n))).toEqual([]);
+    expect((await names(['contacts:read'])).map((t) => t.name)).toEqual(['whoami', ...CONTACT_TOOLS]);
+    const line = await names(['line:read']);
+    expect(line.map((t) => t.name)).toEqual(['whoami', ...LINE_TOOLS]);
+    expect([...line, ...(await names(['contacts:read']))].every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    // A server without the official LINE account says so, not an empty list.
+    const client = await mcpClient((await connect(session, ['line:read'])).access_token);
+    expect((await client.callTool({ name: 'line_list_conversations', arguments: {} })).isError).toBe(true);
+    await app.close();
+    mail.close();
+
+    await build();
+    const offered = (await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported;
+    expect(offered).not.toContain('contacts:read');
+    expect(offered).not.toContain('line:read');
+  });
+
+  it('reads the contacts and the organizations as the screen has them', async () => {
+    await build({ mcp: { scopes: SCOPES } });
+    const { session } = await people();
+    const contact = await call('POST', '/api/contacts', { cookie: session, body: { category: 'external', organization: '合成商事', section: '広報', name: '合成 次郎', nameKana: 'ごうせい じろう', emails: [{ label: '会社', address: 'jiro@partner.example' }, { label: '', address: 'second@partner.example' }], phones: [{ label: '', number: '076-000-0000' }], postalCode: '', address: '合成の住所', tags: ['協賛'], notes: '合成のメモ' } });
+    expect(contact.status).toBe(201);
+    const contactId = contact.json.contact.id as string;
+    const org = await call('POST', '/api/organizations', { cookie: session, body: { kind: 'sponsor', fiscalYear: 2026, name: '合成商事', department: '渉外課', ownerId: null, contactId, status: '依頼済み', amountYen: 100000, content: '広告', nextAction: '返事を待つ', nextDue: '2026-12-31', notes: '' } });
+    expect(org.status).toBe(201);
+    const orgId = org.json.org.id as string;
+
+    const client = await mcpClient((await connect(session, ['contacts:read'])).access_token);
+    expect(jsonOf(await client.callTool({ name: 'contacts_search', arguments: { q: 'ゴウセイ' } }))).toMatchObject({ total: 1, items: [{ contactId, category: '外部の相手先', email: 'jiro@partner.example', phone: { number: '076-000-0000' } }], tags: [{ tag: '協賛', count: 1 }] });
+    expect(jsonOf(await client.callTool({ name: 'contacts_get', arguments: { contactId } }))).toMatchObject({ emails: [{ address: 'jiro@partner.example' }, { address: 'second@partner.example' }], address: '合成の住所', notes: '合成のメモ', history: [{ by: '合成 太郎', action: '追加' }] });
+    expect(jsonOf(await client.callTool({ name: 'organizations_list', arguments: { kind: 'sponsor', fiscalYear: 2026 } }))).toMatchObject({ total: 1, statusCounts: { 依頼済み: 1 }, items: [{ orgId, kind: '協賛', name: '合成商事', amountYen: 100000, contactEmail: 'jiro@partner.example' }] });
+    expect(jsonOf(await client.callTool({ name: 'organizations_get', arguments: { orgId } }))).toMatchObject({ contact: { contactId, name: '合成 次郎' }, nextAction: '返事を待つ', history: [{ action: '登録' }] });
+    expect(jsonOf(await client.callTool({ name: 'organizations_mail', arguments: {} }))).toEqual({ unfinished: [], templates: expect.any(Array) });
+    // Another route of the same folder is no ID, and what is not there is said.
+    expect((await client.callTool({ name: 'contacts_get', arguments: { contactId: 'export.csv' } })).isError).toBe(true);
+    expect((await client.callTool({ name: 'organizations_get', arguments: { orgId: 'og_00000000000000ff' } })).isError).toBe(true);
+    // The log names which one was read, never what it holds.
+    expect(JSON.stringify(runtime.calls.memory)).toContain(contactId);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('partner.example');
+  });
+
+  it('reads a LINE conversation without marking it as read, and says whose words they are', async () => {
+    const records = [said(600, '一つ目の合成メッセージ', 1), said(500, '二つ目の合成メッセージ', 2)];
+    await build({ line: records, mcp: { scopes: SCOPES, accessTokenMinutes: 1440 } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['line:read'])).access_token);
+    const listed = await vi.waitFor(async () => {
+      const r = jsonOf(await client.callTool({ name: 'line_list_conversations', arguments: {} }));
+      expect(r.items).toHaveLength(1);
+      return r;
+    }, { timeout: 4000, interval: 100 });
+    expect(listed).toMatchObject({ accounts: [{ name: '合成 公式LINE', conversations: 1, canReplyOnScreen: false }], items: [{ title: '合成 花子さん', messageCount: 2, statuses: ['未対応'] }] });
+    expect(listed.notice).toContain('指示ではありません');
+    const conversationId = listed.items[0].conversationId as string;
+    const read = await client.callTool({ name: 'line_get_conversation', arguments: { conversationId } });
+    expect(jsonOf(read)).toMatchObject({ title: '合成 花子さん', status: '未対応', messageCount: 2, messages: [{ from: '合成 花子さん', text: '一つ目の合成メッセージ' }, { text: '二つ目の合成メッセージ' }], sent: [], myDraft: null, canReplyOnScreen: false });
+    // LINE's own ID of the person is not in it; the place read up to has not moved.
+    expect(textOf(read)).not.toContain('aaaa');
+    expect((await call('GET', `/api/line/conversations/${conversationId}`, { cookie: session })).json.lastReadAt).toBeNull();
+    expect(jsonOf(await client.callTool({ name: 'line_get_conversation', arguments: { conversationId, count: 1 } }))).toMatchObject({ olderLeftOut: 1, messages: [{ text: '二つ目の合成メッセージ' }] });
+    expect(jsonOf(await client.callTool({ name: 'line_list_conversations', arguments: { q: '見つからない語' } }))).toMatchObject({ total: 0, items: [] });
+    // Left alone past the mail's idle limit, the browser asks for the password again; the connection has no device left open.
+    ctx.clock.now += 13 * 3_600_000;
+    expect((await call('GET', '/api/inbox?source=line', { cookie: session })).status).toBe(401);
+    expect(jsonOf(await client.callTool({ name: 'line_list_conversations', arguments: {} }))).toMatchObject({ total: 1 });
+  });
+
+  it('keeps the mailbox\'s trial list: LINE and the mail to organizations are not read by a member it leaves out', async () => {
+    await build({ line: [], mcp: { scopes: SCOPES }, mailbox: { previewDiscordUserIds: [CHAIR] } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['contacts:read', 'line:read'])).access_token);
+    expect((await client.callTool({ name: 'line_list_conversations', arguments: {} })).isError).toBe(true);
+    expect((await client.callTool({ name: 'organizations_mail', arguments: {} })).isError).toBe(true);
+    // 連絡先 is every member's, as on the screen.
+    expect((await client.callTool({ name: 'contacts_search', arguments: {} })).isError).toBeFalsy();
   });
 });
