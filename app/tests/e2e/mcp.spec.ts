@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { MCP_SCOPES } from '../../src/shared/mcp.js';
 import { expect, test } from './fixtures.js';
 
 // Connections from AI assistants (MCP, 2026-12-18, docs/mcp.md): the consent page (which assistant, where it goes back,
@@ -64,6 +65,28 @@ test('sends only the scopes left ticked, and none disables the button', async ({
   await consent.getByTestId('mcp-approve').click();
   await expect(page.getByText('AI に戻りました')).toBeVisible();
   expect(approved).toEqual([{ requestId: REQUEST, scopes: ['mail:read', 'tasks:read'] }]);
+});
+
+test('starts every scope ticked, on a phone too, and says what goes to the assistant', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const approved: Record<string, unknown>[] = [];
+  await serve(page, {
+    view: () => ({ ...baseView, scopes: MCP_SCOPES }),
+    posts: (path, body, route) => {
+      if (path !== '/api/mcp/request/approve') return route.fulfill({ status: 404, json: { error: 'not_found' } });
+      approved.push(body);
+      return route.fulfill({ json: { redirect: `${baseURL}/landed?code=c&state=s` } });
+    },
+  });
+  await page.goto(`/mcp-auth/consent#${REQUEST}`);
+  const consent = page.getByTestId('mcp-consent');
+  for (const scope of MCP_SCOPES) await expect(consent.getByTestId(`mcp-scope-${scope}`)).toBeChecked();
+  await expect(consent).toContainText('渡したくない範囲は、印を外してください。');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await consent.getByTestId('mcp-scope-line:read').uncheck();
+  await consent.getByTestId('mcp-approve').click();
+  await expect(page.getByText('AI に戻りました')).toBeVisible();
+  expect(approved).toEqual([{ requestId: REQUEST, scopes: MCP_SCOPES.filter((s) => s !== 'line:read') }]);
 });
 
 test('asks for the password and the second factor when they are old, keeping the scopes chosen', async ({ page, baseURL }) => {

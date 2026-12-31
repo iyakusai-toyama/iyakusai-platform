@@ -884,8 +884,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
     );
 
     // The reading that bookkeeping needs (2026-12-21, review): bank lines (the payers' names), the files of 証憑 and
-    // 未収・未払 go only to a connection the member also allowed to book (books:write, ticked by hand on the consent
-    // page), so a connection made under books:read before this does not start sending them without being asked again.
+    // 未収・未払 go only to a connection the member also allowed to book (books:write, on the consent page), so a
+    // connection made under books:read before this does not start sending them without being asked again.
     if (has('books:write')) {
     server.registerTool(
       'books_list_statement_lines',
