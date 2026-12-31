@@ -2,12 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { shownChange, shownClaim, shownClose, shownMail, shownNotice, shownPayback, shownReopen, shownVoid } from '../../src/client/components/mcpProposals.js';
+import { shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts } from '../../src/client/components/mcpProposals.js';
 import { McpProposals } from '../../src/server/mcp/proposals.js';
 import type { ClaimView } from '../../src/shared/books.js';
 import type { TxDetailResponse } from '../../src/shared/books-ledger-tx.js';
 import type { MonthCloseView } from '../../src/shared/books-month-close.js';
 import type { MailApprovalDetail } from '../../src/shared/mailbox.js';
+import type { StatementCandidate, StatementLineView } from '../../src/shared/books-statements.js';
+import type { InvoiceView } from '../../src/shared/payments.js';
 import { PROPOSALS_MAX, proposalRequest, type McpProposalBody, type McpProposalView } from '../../src/shared/mcpProposals.js';
 
 // AI からの確認待ち (2027-01-01): the file, the request of a press, and what the member reads before they press.
@@ -35,9 +37,12 @@ describe('the proposals of a member', () => {
     expect(later.settle('100', second.id, 'done')).toBe(false);
     expect(later.states('100').map((p) => p.state)).toEqual(['expired', 'done']);
     at += 60_000;
-    for (let i = 0; i < PROPOSALS_MAX; i++) later.add('100', notice(`件 ${i}`), 'A');
+    later.add('100', notice('三つ目'), 'A');
     expect(readFileSync(file, 'utf8')).not.toContain('二つ目');
-    expect(() => later.add('100', notice('あふれる'), 'A')).toThrow('たまっています');
+    // The limit is counted in memory: a file written (and flushed) for each would take seconds.
+    const full = McpProposals.memory({ now });
+    for (let i = 0; i < PROPOSALS_MAX; i++) full.add('100', notice(`件 ${i}`), 'A');
+    expect(() => full.add('100', notice('あふれる'), 'A')).toThrow('たまっています');
     writeFileSync(file, '{"version":1,"proposals":[{"id":"x"}]}');
     const broken = new McpProposals(file, { now });
     expect(broken.unreadable).not.toBeNull();
@@ -71,6 +76,30 @@ describe('the press about money that was booked', () => {
     const tx = { kind: 'expense', date: '2026-11-02', accrualDate: '2026-11-01', amountYen: 3000, accountId: 'ac_m', toAccountId: null, categoryId: 'ac_1', toCategoryId: null, counterparty: '', memo: '', department: '' } as const;
     expect(proposalRequest(proposal({ kind: 'tx_update', txId: 'tx_0123456789abcdef', expectedVersion: 4, tx, reason: '理由' }))).toEqual({ method: 'PUT', url: '/api/books/ledger/tx/tx_0123456789abcdef', body: { expectedVersion: 4, tx, reason: '理由' } });
     expect(proposalRequest(proposal({ kind: 'month_reopen', month: '2026-11', expected: '2026-11-30', reason: '理由' }))).toEqual({ method: 'POST', url: '/api/books/ledger/month-close/reopen', body: { month: '2026-11', expected: '2026-11-30', reason: '理由' } });
+    const invoice = { orgId: 'og_0123456789abcdef', number: '', amountYen: 50000, issuedOn: null, dueOn: '2027-01-31', payerKana: '', memo: '' };
+    const invoiceId = 'iv_0123456789abcdef';
+    const clientToken = `mcp-confirm-${'a'.repeat(32)}`;
+    expect(proposalRequest(proposal({ kind: 'invoice_create', invoice, another: false }))).toEqual({ method: 'POST', url: '/api/payments/invoices', body: { clientToken, invoice } });
+    expect(proposalRequest(proposal({ kind: 'invoice_create', invoice, another: true })).body).toEqual({ clientToken, invoice, allowAnother: true });
+    expect(proposalRequest(proposal({ kind: 'invoice_update', invoiceId, expectedVersion: 2, invoice }))).toEqual({ method: 'PUT', url: `/api/payments/invoices/${invoiceId}`, body: { expectedVersion: 2, invoice } });
+    expect(proposalRequest(proposal({ kind: 'invoice_void', invoiceId, expectedVersion: 2, note: '理由' }))).toEqual({ method: 'POST', url: `/api/payments/invoices/${invoiceId}/void`, body: { expectedVersion: 2, note: '理由' } });
+    expect(proposalRequest(proposal({ kind: 'invoice_restore', invoiceId, expectedVersion: 3 }))).toEqual({ method: 'POST', url: `/api/payments/invoices/${invoiceId}/restore`, body: { expectedVersion: 3 } });
+    const depositId = 'dp_0123456789abcdef';
+    expect(proposalRequest(proposal({ kind: 'invoice_unreceive', invoiceId, expectedVersion: 3, depositId, voidBooked: true, reason: '理由' }))).toEqual({ method: 'POST', url: '/api/books/ledger/invoices/unconfirm', body: { invoiceId, expectedVersion: 3, depositIds: [depositId], voidBooked: true, reason: '理由' } });
+    // The account and the day of a line only find it again: the route takes neither.
+    const line = { lineId: 'sl_0123456789abcdef', expectedVersion: 5, accountId: 'ac_0123456789abcdef', date: '2026-12-20' };
+    const sent = { lineId: line.lineId, expectedVersion: 5 };
+    const categoryId = 'ac_1123456789abcdef';
+    const url = (name: string) => ({ method: 'POST', url: `/api/books/ledger/statements/${name}` });
+    const byInvoice = { kind: 'line_invoice', line, invoiceId, invoiceVersion: 2, categoryId } as const;
+    expect(proposalRequest(proposal({ ...byInvoice, short: null }))).toEqual({ ...url('match-invoice'), body: { ...sent, invoiceId, invoiceVersion: 2, categoryId } });
+    expect(proposalRequest(proposal({ ...byInvoice, short: { as: 'partial' } })).body).toEqual({ ...sent, invoiceId, invoiceVersion: 2, categoryId, allowPartial: true });
+    expect(proposalRequest(proposal({ ...byInvoice, short: { as: 'accepted', note: '手数料', fee: true } })).body).toEqual({ ...sent, invoiceId, invoiceVersion: 2, categoryId, acceptShortNote: '手数料', feeAsExpense: true });
+    expect(proposalRequest(proposal({ kind: 'line_claims', line, claims }))).toEqual({ ...url('match-claims'), body: { ...sent, claims } });
+    expect(proposalRequest(proposal({ kind: 'line_item', line, itemId: 'it_0123456789abcdef', itemVersion: 1 }))).toEqual({ ...url('match-item'), body: { ...sent, itemId: 'it_0123456789abcdef', itemVersion: 1 } });
+    expect(proposalRequest(proposal({ kind: 'line_planned', line, txId: 'tx_0123456789abcdef', txVersion: 1 }))).toEqual({ ...url('match-planned'), body: { ...sent, txId: 'tx_0123456789abcdef', txVersion: 1 } });
+    expect(proposalRequest(proposal({ kind: 'line_deposit', line, depositId, categoryId, fee: false }))).toEqual({ ...url('match-deposit'), body: { ...sent, depositId, categoryId } });
+    expect(proposalRequest(proposal({ kind: 'line_unlink', line, reason: '理由' }))).toEqual({ ...url('unlink'), body: { ...sent, reason: '理由' } });
   });
 });
 
@@ -265,5 +294,142 @@ describe('what is read before a press about money', () => {
     expect(shownReopen(b, view({ closedThrough: '2026-12-31' })).blocked).toContain('変わったか');
     expect(shownReopen(b, view({ last: null })).blocked).toContain('変わったか');
     expect(shownReopen(b, view({ canEdit: false })).blocked).toContain('会計の確定');
+  });
+});
+
+describe('what is read before a press about an invoice', () => {
+  const row = (shown: { rows: { label: string; value: string; strong?: true }[] }, label: string) => shown.rows.find((r) => r.label === label);
+  const org = { name: '合成商事', kind: 'sponsor', fiscalYear: 2026, status: '依頼済み', amountYen: 50000 } as const;
+  const draft = { orgId: 'og_0123456789abcdef', number: '', amountYen: 50000, issuedOn: null, dueOn: '2027-01-31', payerKana: 'ゴウセイシヨウジ', memo: '' };
+  const invoice = (over: Partial<InvoiceView> = {}) => ({ ...draft, id: 'iv_0123456789abcdef', orgName: '合成商事', number: '2026-001', state: 'open', paidYen: 0, shortAccepted: false, voidNote: '', version: 2, ...over }) as InvoiceView;
+  const ref = { invoiceId: 'iv_0123456789abcdef', expectedVersion: 2 };
+
+  it('shows a new one with whom it is to and how much, and points out another amount or another invoice', () => {
+    const shown = shownNewInvoice({ kind: 'invoice_create', invoice: draft, another: false }, org, []);
+    expect(row(shown, '請求先')).toMatchObject({ value: '合成商事（協賛・2026年度・依頼済み）', strong: true });
+    expect(row(shown, '請求額')).toMatchObject({ value: '50,000円', strong: true });
+    expect(row(shown, '請求番号')?.value).toBe('（自動で付けます）');
+    expect(shown).toMatchObject({ warnings: [], blocked: null, press: '請求を作成' });
+    expect(shown.says).toContain('請求書は送られません');
+    const live = [{ number: '2026-001', amountYen: 50000 }];
+    expect(shownNewInvoice({ kind: 'invoice_create', invoice: { ...draft, amountYen: 40000 }, another: true }, org, live).warnings).toHaveLength(2);
+    expect(shownNewInvoice({ kind: 'invoice_create', invoice: draft, another: false }, org, live).blocked).toContain('2026-001');
+  });
+
+  it('shows each field a change touches, and what a new amount does to an invoice with a deposit', () => {
+    const b = { kind: 'invoice_update', ...ref, invoice: { ...draft, number: '2026-001', amountYen: 60000, dueOn: null } } as const;
+    const shown = shownInvoice(b, invoice(), []);
+    expect(row(shown, '変える：請求額')).toMatchObject({ value: '50,000円 → 60,000円', strong: true });
+    expect(row(shown, '変える：支払の期限')?.value).toBe('2027-01-31 → （空）');
+    expect(shown.rows.filter((r) => r.label.startsWith('変える'))).toHaveLength(2);
+    expect(shown).toMatchObject({ warnings: [], blocked: null, press: '変更する' });
+    expect(shownInvoice(b, invoice({ paidYen: 49560, shortAccepted: true, state: 'paid' }), []).warnings[0]).toContain('不足の承認は外れます');
+    expect(shownInvoice(b, invoice({ version: 3 }), []).blocked).toContain('変わったか');
+    expect(shownInvoice(b, invoice({ state: 'void' }), []).blocked).toContain('変わったか');
+  });
+
+  it('withdraws only one without a deposit, and says what else the organization has before one comes back', () => {
+    const b = { kind: 'invoice_void', ...ref, note: '二重に作成' } as const;
+    expect(shownInvoice(b, invoice(), [])).toMatchObject({ blocked: null, press: '請求を取り消す' });
+    expect(row(shownInvoice(b, invoice(), []), '理由')).toMatchObject({ value: '二重に作成', strong: true });
+    expect(shownInvoice(b, invoice({ paidYen: 100 }), []).blocked).toContain('入金の確定を解除');
+    const back = { kind: 'invoice_restore', ...ref } as const;
+    const shown = shownInvoice(back, invoice({ state: 'void', voidNote: '二重に作成' }), [{ number: '2026-002', amountYen: 50000 }]);
+    expect(row(shown, '取り消した理由')?.value).toBe('二重に作成');
+    expect(shown).toMatchObject({ blocked: null, press: '取り消しを戻す' });
+    expect(shown.warnings[0]).toContain('2026-002');
+    expect(shownInvoice(back, invoice(), []).blocked).toContain('変わったか');
+  });
+});
+
+describe('what is read before a press about a line of the bank', () => {
+  const row = (shown: { rows: { label: string; value: string; strong?: true }[] }, label: string) => shown.rows.find((r) => r.label === label);
+  const ref = { lineId: 'sl_0123456789abcdef', expectedVersion: 5, accountId: 'ac_bank', date: '2026-12-20' };
+  const bank = (over: Partial<StatementLineView> = {}) => ({ id: ref.lineId, accountId: 'ac_bank', date: '2026-12-20', direction: 'in', description: 'ｺﾞｳｾｲｼﾖｳｼﾞ', amountYen: 50000, state: 'open', version: 5, excluded: null, booked: null, conflict: null, ...over }) as StatementLineView;
+  const accounts = [{ id: 'ac_bank', title: '普通預金', active: true }, { id: 'ac_in', title: '協賛金', active: true }, { id: 'ac_off', title: '旧協賛金', active: false }];
+  const facts = (over: Partial<LineFacts> = {}): LineFacts => ({ line: bank(), accounts, candidates: [], ...over });
+  const invoice = (over: Partial<InvoiceView> = {}) => ({ id: 'iv_0123456789abcdef', orgName: '合成商事', number: '2026-001', amountYen: 50000, paidYen: 0, state: 'open', version: 2, ...over }) as InvoiceView;
+  const byInvoice = { kind: 'line_invoice', line: ref, invoiceId: 'iv_0123456789abcdef', invoiceVersion: 2, categoryId: 'ac_in', short: null } as const;
+
+  it('shows the money of the bank beside the invoice it pays, and says how a shortfall is taken', () => {
+    const shown = shownLine(byInvoice, facts({ invoice: invoice() }));
+    expect(row(shown, '銀行の行')).toMatchObject({ value: '2026-12-20 の入金 50,000円', strong: true });
+    expect(row(shown, '請求')).toMatchObject({ value: '2026-001（合成商事・残り 50,000円）', strong: true });
+    expect(row(shown, '差額')).toBeUndefined();
+    expect(shown).toMatchObject({ text: 'ｺﾞｳｾｲｼﾖｳｼﾞ', blocked: null, press: '入金を確定して記帳する' });
+    const less = facts({ line: bank({ amountYen: 49560 }), invoice: invoice() });
+    expect(shownLine(byInvoice, less).blocked).toContain('合いません');
+    const accepted = shownLine({ ...byInvoice, short: { as: 'accepted', note: '振込手数料差し引き', fee: true } }, less);
+    expect(row(accepted, '差額')).toMatchObject({ value: '440円：不足を認めて、入金済みにする（振込手数料差し引き）', strong: true });
+    expect(row(accepted, '収入の科目')?.value).toBe('協賛金（差額は支払手数料に記帳）');
+    expect(accepted.blocked).toBeNull();
+    expect(row(shownLine({ ...byInvoice, short: { as: 'partial' } }, less), '差額')?.value).toContain('一部の入金');
+  });
+
+  it('cannot be pressed once the line or the invoice changed, or the 科目 is not in use', () => {
+    const has = { invoice: invoice() };
+    for (const line of [null, bank({ version: 6 }), bank({ state: 'booked' })]) expect(shownLine(byInvoice, facts({ ...has, line })).blocked).toContain('変わったか');
+    expect(shownLine(byInvoice, facts({ invoice: invoice({ version: 3 }) })).blocked).toContain('変わったか');
+    expect(shownLine(byInvoice, facts({ invoice: invoice({ state: 'paid' }) })).blocked).toContain('変わったか');
+    expect(shownLine({ ...byInvoice, categoryId: 'ac_off' }, facts(has)).blocked).toContain('使われていません');
+  });
+
+  it('shows whose claims a line pays back, and blocks a total that is not the line’s or one’s own', () => {
+    const c = (over: Partial<ClaimView> = {}) => ({ id: 'cl_0123456789abcdef', number: '立替-2026-001', claimantId: 'u1', claimantName: '合成 花子', amountYen: 1200, purpose: '合成の用途', mine: false, version: 3, ...over }) as ClaimView;
+    const b = { kind: 'line_claims', line: ref, claims: [{ id: 'cl_0123456789abcdef', expectedVersion: 3 }] } as const;
+    const ask = (claim: ClaimView, amountYen = 1200) => shownLine({ ...b, claims: [...b.claims] }, facts({ line: bank({ direction: 'out', amountYen }), approved: [claim] }));
+    expect(row(ask(c()), '合成 花子（立替-2026-001）')?.value).toBe('1,200円（合成の用途）');
+    expect(ask(c())).toMatchObject({ blocked: null, press: '返金済みにする' });
+    expect(ask(c(), 1300).blocked).toContain('合いません');
+    expect(ask(c({ mine: true })).blocked).toContain('自分の立替');
+    expect(ask(c({ version: 4 })).blocked).toMatch(/^1 件の申請は、/);
+  });
+
+  it('shows the item, the planned payment and the deposit the screen offers now, and blocks one it no longer offers', () => {
+    const out = bank({ direction: 'out', amountYen: 3000 });
+    const item = { kind: 'item', source: 'match', itemId: 'it_1', itemVersion: 1, itemKind: 'payable', counterparty: '合成音響', memo: '機材', categoryTitle: '賃借料', accrualDate: '2026-11-01', openYen: 3000 } as unknown as StatementCandidate;
+    const byItem = { kind: 'line_item', line: ref, itemId: 'it_1', itemVersion: 1 } as const;
+    expect(row(shownLine(byItem, facts({ line: out, candidates: [item] })), '未払')).toMatchObject({ value: '合成音響・機材（残り 3,000円）', strong: true });
+    expect(shownLine(byItem, facts({ line: out })).blocked).toContain('変わったか');
+    const planned = { kind: 'planned', source: 'match', txVersion: 2, accrualDate: '2026-11-01', reasons: [], tx: { id: 'tx_1', number: 'T-2026-000001', date: '2026-12-25', title: '会議費', counterparty: '合成商店', memo: '' } } as unknown as StatementCandidate;
+    const byPlan = { kind: 'line_planned', line: ref, txId: 'tx_1', txVersion: 2 } as const;
+    expect(row(shownLine(byPlan, facts({ line: out, candidates: [planned] })), '日付')).toMatchObject({ value: '2026-12-25 → 2026-12-20', strong: true });
+    expect(shownLine({ ...byPlan, txVersion: 1 }, facts({ line: out, candidates: [planned] })).blocked).toContain('変わったか');
+    const deposit = { kind: 'deposit', source: 'match', depositId: 'dp_1', orgName: '合成商事', invoiceNumber: '2026-001', categoryId: 'ac_in', reasons: [], apart: { bookedOn: '2026-12-18', description: 'ｺﾞｳｾｲ', dayDiff: 2 }, feeYen: 440 } as unknown as StatementCandidate;
+    const byDeposit = { kind: 'line_deposit', line: ref, depositId: 'dp_1', categoryId: 'ac_in', fee: true } as const;
+    const shown = shownLine(byDeposit, facts({ candidates: [deposit] }));
+    expect(row(shown, '支払手数料')).toMatchObject({ value: '440円', strong: true });
+    expect(shown.warnings[0]).toContain('2026-12-18');
+    expect(shown).toMatchObject({ blocked: null, press: '記帳する' });
+  });
+
+  it('says which transactions an untying withdraws and which stay, and blocks one in a closed period', () => {
+    const b = { kind: 'line_unlink', line: ref, reason: '行の選び違い' } as const;
+    const tx = (over: Record<string, unknown>, closedThrough: string | null = null) => ({ tx: { number: 'T-2026-000001', kindLabel: '支出', amountYen: 3000, counterparty: '合成商店', date: '2026-12-20', source: 'statement', sourceRef: ref.lineId, voided: null, ...over }, closedThrough }) as unknown as TxDetailResponse;
+    const booked = bank({ state: 'booked' });
+    const shown = shownLine(b, facts({ line: booked, txs: [tx({}), tx({ number: 'T-2026-000002', source: 'claim', sourceRef: 'cl_1' })] }));
+    expect(row(shown, '取り消す取引')).toMatchObject({ value: 'T-2026-000001（支出 3,000円・合成商店）', strong: true });
+    expect(row(shown, '残る取引')?.value).toContain('T-2026-000002');
+    expect(shown.warnings[0]).toContain('立替の返金済みは、そのまま残ります');
+    expect(shown).toMatchObject({ blocked: null, press: '結び付けを解除する' });
+    expect(shownLine(b, facts({ line: booked, txs: [tx({}, '2026-12-31')] })).blocked).toContain('締めた期間');
+    expect(shownLine(b, facts({ txs: [] })).blocked).toContain('変わったか');
+  });
+
+  it('shows the deposit taken off an invoice, with what the books made of it', () => {
+    const b = { kind: 'invoice_unreceive', invoiceId: 'iv_0123456789abcdef', expectedVersion: 2, depositId: 'dp_1', voidBooked: true, reason: '別の団体の入金' } as const;
+    const paid = invoice({ state: 'paid', paidYen: 50000 });
+    const deposit = { transactionId: 'dp_1', bookedOn: '2026-12-20', description: 'ｺﾞｳｾｲ', amountYen: 50000, confirmedAt: '', confirmedByName: '' };
+    const txs = [{ id: 'tx_1', number: 'T-2026-000001', date: '2026-12-20', amountYen: 50000, kind: 'income' as const, closed: false, onLine: true }];
+    const shown = shownUnreceive(b, paid, deposit, txs);
+    expect(row(shown, '入金')).toMatchObject({ value: '50,000円（2026-12-20）', strong: true });
+    expect(row(shown, '取り消す取引')?.value).toContain('T-2026-000001');
+    expect(shown).toMatchObject({ warnings: [], blocked: null, press: '確定を解除する' });
+    expect(shown.says).toContain('受け取ったお金は動きません');
+    const kept = shownUnreceive({ ...b, voidBooked: false }, paid, deposit, txs);
+    expect(row(kept, '残す取引')?.value).toContain('T-2026-000001');
+    expect(kept.warnings).toHaveLength(1);
+    expect(shownUnreceive(b, paid, deposit, [{ ...txs[0]!, closed: true }]).blocked).toContain('締めた期間');
+    expect(shownUnreceive(b, paid, null, []).blocked).toContain('変わったか');
   });
 });

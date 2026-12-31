@@ -18,7 +18,8 @@ import { listedKeys } from '../config-names.js';
 //   mail on its way out (mail:outgoing to read it, mail:revise to change the text of what waits for an approval) and
 //   事務 (office:read), 物品と当日 (items:read), 連絡先と団体 (contacts:read), 公式LINE (line:read), 会計の帳簿
 //   (books:records) and 組織と設定 (admin:read), and the writing ones メールの整理 (mail:triage),
-//   予定・決定事項 (office:write) and 確認待ち (confirm:prepare) are offered only when written here.
+//   予定・決定事項 (office:write), 連絡先と団体 (contacts:write), 公式LINE の整理 (line:write),
+//   議事録・証憑・物品の直し (minutes:write, books:filebox, items:write) and 確認待ち (confirm:prepare) are offered only when written here.
 // - connectionDays (optional, 1-365, default 90): how long a connection lasts before the member signs it in again.
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
 // - registration (optional): the registration endpoint (RFC 7591) for assistants that do not name themselves with a

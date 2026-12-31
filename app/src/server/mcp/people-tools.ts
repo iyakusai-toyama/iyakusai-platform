@@ -10,7 +10,7 @@ import { READ_ONLY, clip, refusalOf, urlOf, type RunTool } from './tool-kit.js';
 // ../../../docs/mcp.md §5.4). As 事務's tools: each reads the screen's own route as the member (§5.1), so who sees what,
 // and a part this server does not have, are the routes' to say.
 //
-// Nothing here changes anything. A LINE conversation read here stays unread for the member (the place is another route,
+// Nothing here changes anything (people-write-tools.ts does). A LINE conversation read here stays unread for the member (the place is another route,
 // which no tool calls), and nothing is sent: a reply's draft and 一斉配信 are the screen's.
 //
 // Left out of the answers on purpose: LINE's own IDs (but for the last 4 characters the screen puts in the name of a
@@ -94,6 +94,7 @@ export function registerContactTools({ server, run, read }: PeopleToolDeps): voi
         const { contact: c, history } = await get<ContactDetailResponse>('連絡先', `/api/contacts/${args.contactId}`);
         return {
           contactId: c.id,
+          version: c.version,
           category: CATEGORY_LABELS[c.category],
           organization: c.organization,
           section: c.section,
@@ -156,6 +157,7 @@ export function registerContactTools({ server, run, read }: PeopleToolDeps): voi
         const { org: o, history } = await get<OrgDetailResponse>('団体', `/api/organizations/${args.orgId}`);
         return {
           orgId: o.id,
+          version: o.version,
           kind: ORG_KIND_LABELS[o.kind],
           fiscalYear: o.fiscalYear,
           name: o.name,
@@ -285,6 +287,7 @@ export function registerLineTools({ server, run, read }: PeopleToolDeps): void {
         return {
           notice: LINE_NOTICE,
           conversationId: c.conversationId,
+          version: c.triage.version,
           account: c.account.name,
           title: c.title,
           ...(c.lineName ? { lineName: c.lineName } : {}),
@@ -298,7 +301,7 @@ export function registerLineTools({ server, run, read }: PeopleToolDeps): void {
           ...(sent.length < c.outbox.length ? { olderSentLeftOut: c.outbox.length - sent.length } : {}),
           sent: sent.map((o) => ({ at: o.createdAt, by: o.actorName, status: o.statusLabel, text: withoutFileLinks(o.body), images: o.images?.length ?? (o.image ? 1 : 0), files: (o.files ?? []).map((f) => f.name), ...(o.broadcastId ? { broadcast: true } : {}) })),
           notes: c.notes.map((n) => ({ at: n.createdAt, by: n.authorName, body: n.body })),
-          myDraft: c.reply.draft ? { body: c.reply.draft.body, updatedAt: c.reply.draft.updatedAt } : null,
+          myDraft: c.reply.draft ? { version: c.reply.draft.version, body: c.reply.draft.body, updatedAt: c.reply.draft.updatedAt } : null,
           canReplyOnScreen: c.reply.available,
           ...(c.reply.reason ? { cannotReplyBecause: c.reply.reason } : {}),
         };

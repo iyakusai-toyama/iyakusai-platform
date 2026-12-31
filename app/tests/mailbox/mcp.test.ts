@@ -33,7 +33,7 @@ import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
 import { claimsStore } from '../../src/server/books/claims/store.js';
-import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
+import { LedgerStore, openItem, setClosedThrough } from '../../src/server/books/ledger/index.js';
 import { StatementsStore } from '../../src/server/books/statements/store.js';
 import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
@@ -185,7 +185,7 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; items?: boolean; admin?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; items?: boolean; admin?: boolean; line?: FeedRecord[]; lineSend?: boolean; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
   const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND, ...options.mailbox }, key, 'abcdabcdabcdabcd');
@@ -201,7 +201,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   admin = options.admin ? { assignments: new AssignmentsStore(path.join(dir, 'assignments')), rollover: new RolloverStore(path.join(dir, 'rollover')), updates: path.join(dir, 'updates'), log: path.join(dir, 'log') } : null;
   if (admin) for (const d of [admin.updates, admin.log]) mkdirSync(d);
   // 公式LINE: the receiver's /export answered here with these records (synthetic; no network).
-  if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' } }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: null });
+  if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' }, ...(options.lineSend ? { send: { apiBase: 'https://api.example.invalid' } } : {}) }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: options.lineSend ? 'access-token-synthetic-0001' : null });
   const lineFetch = async (url: string) => {
     const after = new URL(url).searchParams.get('after') ?? '';
     return new Response((options.line ?? []).filter((l) => String(l._key) > after).map((l) => JSON.stringify(l)).join('\n'), { status: 200 });
@@ -1626,8 +1626,8 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
    * 会計 with its writing part offered (mcp.json), the member with 会計の確定 unless `confirm` is false, 口座の明細 and
    * 証憑 switched on, and the demo's own statement taken back (its days follow the clock): each test brings its lines.
    */
-  async function bookkeeping(o: { proxied?: boolean; confirm?: boolean; scopes?: string[] } = {}) {
-    await build({ books: true, ...(o.proxied ? { proxied: true } : {}), mcp: { scopes: WRITE_SCOPES } });
+  async function bookkeeping(o: { proxied?: boolean; confirm?: boolean; scopes?: string[]; offered?: string[] } = {}) {
+    await build({ books: true, ...(o.proxied ? { proxied: true } : {}), mcp: { scopes: [...WRITE_SCOPES, ...(o.offered ?? [])] } });
     const { session, memberId } = await people();
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
     const books = demoBooks!.ledger;
@@ -1655,6 +1655,25 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     const expense = (date: string, amountYen: number, more: Record<string, unknown> = {}) => client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date, amountYen, accountId: id('普通預金'), categoryId: id('消耗品費'), counterparty: '合成ホームセンター', memo: '養生テープ', department: '当日運営課', ...more } });
     return { session, chair, memberId, books, client, id, importLines, screenLine, txCount, expense, ledger: LedgerStore.of(books) };
   }
+
+  it('puts right what is written on a 証憑, and sets one aside and back (books:filebox)', async () => {
+    const { session, client } = await bookkeeping({ offered: ['books:filebox'], scopes: ['books:read', 'books:write', 'books:filebox'] });
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['books:read', 'books:filebox'])).not.toContain('books_update_filebox');
+    expect(await names(['books:read', 'books:write'])).not.toContain('books_update_filebox');
+    expect(DEFAULT_MCP_SCOPES).not.toContain('books:filebox');
+    const tool = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const file = jsonOf(await tool('books_list_filebox')).files.find((f: { fileName: string }) => f.fileName === 'IMG_0104.png');
+    const ref = { fileboxId: file.fileboxId, version: file.version };
+    expect(textOf(await tool('books_update_filebox', ref))).toContain('変える項目がありません');
+    const fixed = jsonOf(await tool('books_update_filebox', { ...ref, amountYen: 1_234, partner: '合成文具店' }));
+    expect(fixed).toMatchObject({ version: file.version + 1, state: '未処理', amountYen: 1_234, partner: '合成文具店', docDate: file.docDate, memo: file.memo, before: { amountYen: file.amountYen, partner: file.partner } });
+    expect((await tool('books_update_filebox', { ...ref, memo: '上書き' })).isError).toBe(true);
+    const aside = jsonOf(await tool('books_set_filebox_aside', { fileboxId: ref.fileboxId, version: fixed.version, aside: true }));
+    expect(aside).toMatchObject({ state: '帳簿に付けない', amountYen: 1_234 });
+    expect(jsonOf(await tool('books_set_filebox_aside', { fileboxId: ref.fileboxId, version: aside.version, aside: false }))).toMatchObject({ state: '未処理' });
+    expect((await call('GET', `/api/books/filebox/${ref.fileboxId}?state=all`, { cookie: session })).json.history.length).toBeGreaterThanOrEqual(3);
+  });
 
   it('offers the writing tools only with books:write, and refuses them to a member without 会計の確定', async () => {
     const { session, client, books, txCount, expense } = await bookkeeping({ confirm: false });
@@ -2125,8 +2144,8 @@ describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
   const SCOPES = ['mail:read', 'office:read', 'tasks:read'];
 
   /** The board, the register, the calendar and two meetings, written by another member; a connection of the first one's. */
-  async function written() {
-    await build({ office: true, mcp: { scopes: SCOPES } });
+  async function written(scopes: string[] = SCOPES) {
+    await build({ office: true, mcp: { scopes } });
     const { session } = await people();
     const other = (await register(ctx, OTHER, '21110003')).initialLoginId;
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
@@ -2212,6 +2231,41 @@ describe('MCP: 事務を読む（office:read、2027-01-01）', () => {
     expect(textOf(refused)).not.toContain('一部の人');
     // The log names what was read, never its text.
     expect(runtime.calls.memory.filter((c) => c.tool === 'minutes_get')).toMatchObject([{ target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a1', ok: true }, { target: 'mt_00000000000000a2', ok: false }]);
+  });
+
+  it('puts the draft of minutes right and starts a correction, and leaves confirming to the screen (minutes:write)', async () => {
+    const { session } = await written([...SCOPES, 'minutes:write']);
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['office:read'])).not.toContain('minutes_fix_body');
+    expect(await names(['minutes:write'])).toEqual(['whoami']);
+    expect(DEFAULT_MCP_SCOPES).not.toContain('minutes:write');
+    expect(mcpWriteRoutes(['minutes:write']).map((w) => `${w.method} ${w.route}`)).toEqual(['PUT /api/minutes/:meetingId/body', 'POST /api/minutes/:meetingId/reopen']);
+
+    const client = await mcpClient((await connect(session, ['office:read', 'minutes:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const meetingId = 'mt_00000000000000a1';
+    const { version, body } = jsonOf(await tool('minutes_get', { meetingId }));
+    const fix = (edits: Record<string, unknown>[], v = version) => tool('minutes_fix_body', { meetingId, version: v, edits });
+    expect(textOf(await fix([{ find: '本文', replace: '田仲が話した' }, { find: '書いていない語', replace: 'x' }]))).toContain('本文に「書いていない語」がありません');
+    expect(textOf(await fix([{ find: '本文', replace: '本文' }]))).toContain('変える項目がありません');
+    expect((await call('GET', `/api/minutes/${meetingId}`, { cookie: session })).json).toMatchObject({ version, body });
+
+    const saved = jsonOf(await fix([{ find: '本文', replace: '田仲が話した。田仲が決めた。' }]));
+    expect(saved).toMatchObject({ version: version + 1, confirmed: false });
+    expect(textOf(await fix([{ find: '田仲', replace: '田中' }], saved.version))).toContain('2 か所あります');
+    expect(jsonOf(await fix([{ find: '田仲', replace: '田中', all: true }], saved.version))).toMatchObject({ version: version + 2 });
+    expect(textOf(await fix([{ find: '田中', replace: 'x', all: true }], version))).toContain('先にこの議事録を修正しました');
+    expect(jsonOf(await tool('minutes_get', { meetingId })).body).toBe(body.replace('本文', '田中が話した。田中が決めた。'));
+
+    // Minutes the member may not open are not there; confirmed ones are first taken back to a draft.
+    expect((await tool('minutes_fix_body', { meetingId: 'mt_00000000000000a2', version: 1, edits: [{ find: '本文', replace: 'x' }] })).isError).toBe(true);
+    const confirmed = await call('POST', `/api/minutes/${meetingId}/confirm`, { cookie: session, body: { expectedVersion: version + 2 } });
+    expect(confirmed.status).toBe(200);
+    expect(textOf(await fix([{ find: '話した', replace: '言った' }], confirmed.json.version))).toContain('確定した議事録は修正できません');
+    const open = jsonOf(await tool('minutes_reopen', { meetingId, version: confirmed.json.version }));
+    expect(open).toMatchObject({ beingCorrected: true, confirmedVersions: 1 });
+    expect((await fix([{ find: '話した', replace: '言った' }], open.version)).isError).toBeFalsy();
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('田中');
   });
 });
 
@@ -2302,6 +2356,98 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     ctx.clock.now += 13 * 3_600_000;
     expect((await call('GET', '/api/inbox?source=line', { cookie: session })).status).toBe(401);
     expect(jsonOf(await client.callTool({ name: 'line_list_conversations', arguments: {} }))).toMatchObject({ total: 1 });
+  });
+
+  const WRITE_SCOPES = [...SCOPES, 'contacts:write', 'line:write'];
+
+  it('offers the writing of each only with its own scope, and opens no other write route', async () => {
+    await build({ mcp: { scopes: WRITE_SCOPES } });
+    const { session } = await people();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    const writing = (tools: string[]) => tools.filter((t) => /_(create|update|save|add)/.test(t));
+    expect(writing(await names(['contacts:read', 'contacts:write', 'line:read']))).toEqual(['contacts_create', 'contacts_update', 'organizations_create', 'organizations_update']);
+    expect(writing(await names(['line:read', 'line:write', 'contacts:read']))).toEqual(['line_update_handling', 'line_add_note', 'line_save_draft']);
+    // Their answers show what is there, so the reading scope is needed too.
+    expect(await names(['contacts:write', 'line:write'])).toEqual(['whoami']);
+    for (const s of ['contacts:write', 'line:write'] as const) expect(DEFAULT_MCP_SCOPES).not.toContain(s);
+    expect(mcpWriteRoutes(['contacts:read', 'line:read'])).toEqual([]);
+    expect(mcpWriteRoutes(['contacts:write', 'line:write']).map((w) => `${w.method} ${w.route}`)).toEqual([
+      'POST /api/contacts',
+      'PUT /api/contacts/:contactId',
+      'POST /api/organizations',
+      'PUT /api/organizations/:orgId',
+      'PATCH /api/line/conversations/:conversationId/triage',
+      'POST /api/line/conversations/:conversationId/notes',
+      'PUT /api/line/conversations/:conversationId/reply/draft',
+    ]);
+  });
+
+  it('adds and changes contacts and organizations as the member: only the fields given, and not over another\'s change', async () => {
+    await build({ mcp: { scopes: WRITE_SCOPES } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['contacts:read', 'contacts:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
+
+    const made = jsonOf(await tool('contacts_create', { category: 'external', organization: '合成商事', name: '合成 次郎', emails: [{ address: 'jiro@partner.example' }], notes: '合成のメモ' }));
+    expect(made).toMatchObject({ category: '外部の相手先', name: '合成 次郎', version: 1 });
+    expect(textOf(await tool('contacts_create', { category: 'external', name: '別の名前', emails: [{ address: 'JIRO@partner.example' }] }))).toContain(made.contactId);
+    expect(textOf(await tool('contacts_create', { category: 'external', organization: '合成商事', name: '合成 次郎' }))).toContain('もう同じ連絡先');
+    expect(textOf(await tool('contacts_create', { category: 'external', name: '合成 三郎', emails: [{ address: 'まちがい' }] }))).toContain('形が正しくありません');
+    expect((await screen('/api/contacts')).total).toBe(1);
+
+    const ref = { contactId: made.contactId };
+    expect(textOf(await tool('contacts_update', { ...ref, version: 1 }))).toContain('変える項目がありません');
+    expect(jsonOf(await tool('contacts_update', { ...ref, version: 1, phones: [{ label: '携帯', number: '090-0000-0000' }] }))).toMatchObject({ version: 2, phones: [{ label: '携帯', number: '090-0000-0000' }], emails: [{ address: 'jiro@partner.example' }], notes: '合成のメモ', before: { phones: [] } });
+    expect(textOf(await tool('contacts_update', { ...ref, version: 1, notes: '上書き' }))).toContain('先にこの連絡先を変更しました');
+    expect(jsonOf(await tool('contacts_get', ref))).toMatchObject({ version: 2, notes: '合成のメモ', history: expect.arrayContaining([expect.objectContaining({ by: '合成 太郎', action: '変更' })]) });
+
+    const org = jsonOf(await tool('organizations_create', { kind: 'sponsor', fiscalYear: 2026, name: '合成商事', status: '依頼済み', contactId: made.contactId, owner: '合成 太郎', amountYen: 100000 }));
+    expect(org).toMatchObject({ kind: '協賛', owner: '合成 太郎', contactId: made.contactId, version: 1 });
+    expect((await tool('organizations_create', { kind: 'sponsor', fiscalYear: 2026, name: '合成商事', status: '依頼済み' })).isError).toBe(true);
+    expect(textOf(await tool('organizations_update', { orgId: org.orgId, version: 1, owner: 'いない 人' }))).toContain('という委員がいません');
+    expect(jsonOf(await tool('organizations_update', { orgId: org.orgId, version: 1, nextAction: '返事を待つ', nextDue: '2027-01-31', owner: null }))).toMatchObject({ version: 2, owner: null, amountYen: 100000, nextAction: '返事を待つ', status: '依頼済み', before: { owner: '合成 太郎', nextAction: '', nextDue: null } });
+    expect((await screen(`/api/organizations/${org.orgId}`)).org).toMatchObject({ version: 2, ownerId: null, contactId: made.contactId, nextDue: '2027-01-31' });
+    // The log names which one was written, never what it holds.
+    expect(JSON.stringify(runtime.calls.memory)).toContain(made.contactId);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('partner.example');
+  });
+
+  it('sorts a LINE conversation as the member and writes their draft, sending nothing', async () => {
+    await build({ line: [said(600, '合成のメッセージ', 1)], lineSend: true, mcp: { scopes: WRITE_SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const grant = async (what: Record<string, boolean>) => expect((await call('PUT', '/api/line/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'oa', ...what } })).status).toBe(200);
+    const client = await mcpClient((await connect(session, ['line:read', 'line:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const conversationId = await vi.waitFor(async () => {
+      const r = jsonOf(await tool('line_list_conversations', {}));
+      expect(r.items).toHaveLength(1);
+      return r.items[0].conversationId as string;
+    }, { timeout: 4000, interval: 100 });
+    const read = async () => jsonOf(await tool('line_get_conversation', { conversationId }));
+    expect(await read()).toMatchObject({ version: 1, status: '未対応', myDraft: null });
+
+    expect(textOf(await tool('line_update_handling', { conversationId, version: 1 }))).toContain('変える項目がありません');
+    expect(textOf(await tool('line_update_handling', { conversationId, version: 1, assignee: 'いない 人' }))).toContain('という委員がいません');
+    expect(jsonOf(await tool('line_update_handling', { conversationId, version: 1, status: 'in_progress', assignee: '合成 太郎', labels: ['協賛'] }))).toEqual({ conversationId, version: 2, status: '対応中', assignee: '合成 太郎', labels: ['協賛'] });
+    expect((await tool('line_update_handling', { conversationId, version: 1, status: 'done' })).isError).toBe(true);
+    expect(jsonOf(await tool('line_update_handling', { conversationId, version: 2, assignee: null }))).toMatchObject({ version: 3, status: '対応中', assignee: null, labels: ['協賛'] });
+
+    // A note and a reply are for a member who may write them on the screen.
+    expect((await tool('line_add_note', { conversationId, body: '合成のメモ' })).isError).toBe(true);
+    expect(textOf(await tool('line_save_draft', { conversationId, body: '合成の返信' }))).toContain('送る権限がありません');
+    await grant({ edit: true });
+    await grant({ send: true });
+    expect(jsonOf(await tool('line_add_note', { conversationId, body: '合成のメモ' }))).toMatchObject({ by: '合成 太郎', body: '合成のメモ' });
+
+    expect(jsonOf(await tool('line_save_draft', { conversationId, body: '合成の返信' }))).toMatchObject({ version: 1, sent: false });
+    expect(textOf(await tool('line_save_draft', { conversationId, body: '書き直し' }))).toContain('書きかけの返信があります');
+    expect((await read()).myDraft).toMatchObject({ version: 1, body: '合成の返信' });
+    expect(jsonOf(await tool('line_save_draft', { conversationId, body: '書き直し', replaceVersion: 1 }))).toMatchObject({ version: 2, body: '書き直し' });
+    expect(await read()).toMatchObject({ myDraft: { version: 2, body: '書き直し' }, notes: [{ body: '合成のメモ' }], sent: [] });
+    // The log keeps the conversation it was about, never the words.
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成の返信');
   });
 
   it('keeps the mailbox\'s trial list: LINE and the mail to organizations are not read by a member it leaves out', async () => {
@@ -2612,6 +2758,48 @@ describe('MCP: 物品と当日の連絡板を読む（items:read、2027-01-01）
     expect(JSON.stringify(runtime.calls.memory)).not.toContain(group);
   });
 
+  it('puts the catalogue and the stock right with items:write, for a member who registers items', async () => {
+    await build({ items: true, mcp: { scopes: [...SCOPES, 'items:write'] } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const permit = async (permissions: string[]) => {
+      const access = (await call('GET', '/api/rental/admin/access', { cookie: chair })).json;
+      expect((await call('PUT', '/api/rental/admin/access', { cookie: chair, body: { kind: 'account', userId: memberId, permissions, expectedRevision: access.revision } })).status).toBe(200);
+    };
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['items:read'])).toEqual(['whoami', ...ITEMS_TOOLS]);
+    expect(await names(['items:write'])).toEqual(['whoami']);
+    expect((await names(['items:read', 'items:write'])).filter((n) => !ITEMS_TOOLS.includes(n))).toEqual(['whoami', 'items_update', 'supplies_create', 'supplies_update', 'supplies_adjust_stock']);
+    expect(DEFAULT_MCP_SCOPES).not.toContain('items:write');
+
+    await permit(['rental.loan']);
+    const client = await mcpClient((await connect(session, ['items:read', 'items:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const { code } = jsonOf(await tool('items_list')).items[0];
+    const item = jsonOf(await tool('items_get', { code }));
+    expect(textOf(await tool('items_update', { code, version: item.version }))).toContain('変える項目がありません');
+    const renamed = jsonOf(await tool('items_update', { code, version: item.version, name: '合成の長机（白）' }));
+    expect(renamed).toMatchObject({ code, name: '合成の長机（白）', version: item.version + 1, before: { name: item.name } });
+    expect(textOf(await tool('items_update', { code, version: item.version, name: '上書き' }))).toContain('物品が先に更新されました');
+    expect(textOf(await tool('items_update', { code, version: renamed.version, scope: '学外', owner: '' }))).toContain('借用元を入力してください');
+
+    // Registering an item and changing its stock is another permission of 物品貸出; the route's words reach the assistant.
+    const made = { name: '合成の養生テープ', unit: '本', kind: 'consumable', onHand: 10 };
+    const refused = await tool('supplies_create', made);
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('権限');
+    await permit(['rental.loan', 'rental.issue']);
+    const supply = jsonOf(await tool('supplies_create', made));
+    expect(supply).toMatchObject({ name: '合成の養生テープ', kind: '使い切る', onHand: 10 });
+    expect(textOf(await tool('supplies_create', made))).toContain('同じ名前の物品');
+    const more = jsonOf(await tool('supplies_adjust_stock', { supplyId: supply.supplyId, version: supply.version, change: -3, note: '数え直した' }));
+    expect(more).toMatchObject({ onHand: 7 });
+    // The same one sent again does not count twice.
+    expect((await tool('supplies_adjust_stock', { supplyId: supply.supplyId, version: supply.version, change: -3, note: '数え直した' })).isError).toBe(true);
+    expect(jsonOf(await tool('supplies_update', { supplyId: supply.supplyId, version: more.version, lowBelow: 8 }))).toMatchObject({ onHand: 7, lowBelow: 8, unit: '本' });
+    expect(jsonOf(await tool('supplies_movements', { supplyId: supply.supplyId, limit: 1 })).movements).toMatchObject([{ what: '在庫の増減', onHandChange: -3, note: '数え直した', by: '合成 太郎' }]);
+  });
+
   it('reads the festival-day board: only the period outside it, the notices within', async () => {
     await build({ items: true, mcp: { scopes: SCOPES } });
     const { session } = await people();
@@ -2843,18 +3031,21 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
   });
 
   /** 会計 on the single-entry book with the member as 会計の確定 (or `accounting.view`), and 月の締め switched on. */
-  async function keeping(permission = 'accounting.confirm') {
-    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'confirm:prepare'] } });
+  async function keeping(permission = 'accounting.confirm', scopes: string[] = ['books:read', 'confirm:prepare']) {
+    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'books:records', 'books:write', 'confirm:prepare'] } });
     const { session, memberId } = await people();
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
-    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
-    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission, on: true } })).status).toBe(200);
+    const allow = async (which: string, on: boolean) => {
+      const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+      expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission: which, on } })).status).toBe(200);
+    };
+    await allow(permission, true);
     const books = demoBooks!.ledger;
     books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), 'month-close': true });
-    const client = await mcpClient((await connect(session, ['books:read', 'confirm:prepare'])).access_token);
+    const client = await mcpClient((await connect(session, scopes)).access_token);
     const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
     const prepare = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
-    return { session, chair, client, screen, prepare };
+    return { session, chair, allow, client, screen, prepare };
   }
 
   it('offers the decisions about money only with books:read, and prepares none for a member without 会計の確定', async () => {
@@ -3015,6 +3206,182 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     const [reopen] = await mine(session);
     expect((await press(session, reopen!)).status).toBe(200);
     expect((await screen('/api/books/ledger/month-close')).closedThrough).toBe(view.closedThrough);
+  });
+
+  it('makes, changes, withdraws and restores an invoice only when the member presses, with books:records', async () => {
+    const { session, chair, client, prepare, screen } = await keeping('accounting.confirm', ['books:records', 'confirm:prepare']);
+    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.includes('prepare'));
+    expect(names).toEqual(['board_prepare_post', 'invoices_prepare_create', 'invoices_prepare_change', 'invoices_prepare_withdraw', 'invoices_prepare_undo_receipt']);
+    const { fiscalYear } = await screen('/api/payments/overview');
+    const { org } = (await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+    const live = async () => (await screen(`/api/payments/organizations/${org.id}`)).detail.invoices as { id: string; number: string; version: number; state: string; amountYen: number; dueOn: string | null; memo: string }[];
+
+    expect(textOf(await prepare('invoices_prepare_create', { orgId: org.id, issuedOn: '2026-12-10', dueOn: '2026-12-01' }))).toContain('支払の期限は請求日より後');
+    const made = jsonOf(await prepare('invoices_prepare_create', { orgId: org.id, dueOn: '2027-01-31', memo: '合成のメモ' }));
+    expect(made).toMatchObject({ what: '請求の作成', to: { org: '合成商事', kind: '協賛' }, invoice: { amountYen: 50000, dueOn: '2027-01-31' } });
+    expect(await live()).toEqual([]);
+    const [create] = await mine(session);
+    const res = await press(session, create!);
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+    // The same press again is the same invoice.
+    const again = proposalRequest(create!);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).status).toBe(200);
+    const [first, ...rest] = await live();
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ amountYen: 50000, dueOn: '2027-01-31', memo: '合成のメモ', state: 'open' });
+
+    expect(textOf(await prepare('invoices_prepare_create', { orgId: org.id }))).toContain(`もう請求 ${first!.number}`);
+    const ref = { invoiceId: first!.id, expectedVersion: first!.version };
+    expect(textOf(await prepare('invoices_prepare_change', { ...ref, expectedVersion: 99, amountYen: 1 }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 50000 }))).toContain('変わる項目がありません');
+    expect(jsonOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 60000, dueOn: null })).changes).toEqual([{ field: '請求額', before: '50,000円', after: '60,000円' }, { field: '支払の期限', before: '2027-01-31', after: '' }]);
+    const [change] = await mine(session);
+    expect((await press(session, change!)).status).toBe(200);
+    expect((await live())[0]).toMatchObject({ number: first!.number, amountYen: 60000, dueOn: null, memo: '合成のメモ' });
+
+    const now = async () => ({ invoiceId: first!.id, expectedVersion: (await screen(`/api/payments/invoices/${first!.id}`)).invoice.version as number });
+    expect(textOf(await prepare('invoices_prepare_withdraw', { ...(await now()), what: 'withdraw' }))).toContain('理由');
+    expect(textOf(await prepare('invoices_prepare_withdraw', { ...(await now()), what: 'restore' }))).toContain('取り消されていません');
+    for (const [args, state] of [[{ what: 'withdraw', reason: '二重に作成' }, 'void'], [{ what: 'restore' }, 'open']] as const) {
+      jsonOf(await prepare('invoices_prepare_withdraw', { ...(await now()), ...args }));
+      const [p] = await mine(session);
+      expect((await press(session, p!)).status).toBe(200);
+      expect((await live())[0]!.state).toBe(state);
+    }
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成商事');
+  });
+
+  it('prepares no invoice for a member who only sees the books', async () => {
+    const { session, chair, allow, prepare, screen } = await keeping('accounting.confirm', ['books:records', 'confirm:prepare']);
+    const { fiscalYear } = await screen('/api/payments/overview');
+    const { org } = (await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+    const some = (await call('POST', '/api/payments/invoices', { cookie: session, body: { clientToken: 'synthetic-invoice-0002', invoice: { orgId: org.id, number: '', amountYen: 50000, issuedOn: null, dueOn: null, payerKana: '', memo: '' } } })).json.invoice;
+    await allow('accounting.confirm', false);
+    await allow('accounting.view', true);
+    for (const [name, args] of [
+      ['invoices_prepare_create', { orgId: some.orgId }],
+      ['invoices_prepare_change', { invoiceId: some.id, expectedVersion: some.version, memo: '合成' }],
+      ['invoices_prepare_withdraw', { invoiceId: some.id, expectedVersion: some.version, what: 'withdraw', reason: '合成の理由' }],
+    ] as const) {
+      expect(textOf(await prepare(name, args)), name).toContain('請求と入金の確定');
+    }
+    expect(await mine(session)).toEqual([]);
+  });
+
+  /** … with 銀行明細 on, and the bank's lines of today: [摘要, signed yen]. */
+  async function banking() {
+    const k = await keeping('accounting.confirm', ['books:read', 'books:write', 'books:records', 'confirm:prepare']);
+    const books = demoBooks!.ledger;
+    const at = () => new Date(ctx.clock.now).toISOString();
+    books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), statements: true });
+    const statements = new StatementsStore(books);
+    for (const i of statements.imports()) statements.removeImport(i.id, 'test', at());
+    const { accounts } = await k.screen('/api/books/settings');
+    const id = (title: string): string => accounts.find((a: { title: string }) => a.title === title).id;
+    const bank = id('普通預金');
+    const today = new Date(ctx.clock.now).toISOString().slice(0, 10);
+    const lines = async () => (await k.screen(`/api/books/ledger/statements/lines?accountId=${bank}&state=all`)).lines as { id: string; version: number; amountYen: number; state: string; booked: { txs: { number: string }[] } | null }[];
+    const importLines = async (cells: [string, number][]) => {
+      const rows = cells.map(([description, yen], i) => ({ line: i + 2, date: today, description, deposit: yen > 0 ? String(yen) : '', withdrawal: yen < 0 ? String(-yen) : '', balance: '' }));
+      const body = { accountId: bank, rows };
+      const preview = await call('POST', '/api/books/ledger/statements/import', { cookie: k.session, body: { ...body, dryRun: true } });
+      expect((await call('POST', '/api/books/ledger/statements/import', { cookie: k.session, body: { ...body, dryRun: false, planToken: preview.json.planToken } })).status).toBe(200);
+    };
+    /** The line of the amount as it is now, for a tool. */
+    const line = async (amountYen: number) => {
+      const l = (await lines()).find((x) => x.amountYen === amountYen)!;
+      return { accountId: bank, lineId: l.id, expectedVersion: l.version };
+    };
+    const candidates = async (amountYen: number) => {
+      const { accountId, lineId } = await line(amountYen);
+      return jsonOf(await k.client.callTool({ name: 'books_statement_candidates', arguments: { accountId, lineId } }));
+    };
+    const pressed = async () => {
+      const [p] = await mine(k.session);
+      const res = await press(k.session, p!);
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+    };
+    const { fiscalYear } = await k.screen('/api/payments/overview');
+    const invoice = async (name: string, amountYen: number) => {
+      const { org } = (await call('POST', '/api/organizations', { cookie: k.chair, body: { kind: 'sponsor', fiscalYear, name, department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+      return (await call('POST', '/api/payments/invoices', { cookie: k.session, body: { clientToken: `synthetic-line-${amountYen}`, invoice: { orgId: org.id, number: '', amountYen, issuedOn: null, dueOn: null, payerKana: '', memo: '' } } })).json.invoice as { id: string; number: string };
+    };
+    return { ...k, books, id, bank, today, lines, importLines, line, candidates, pressed, invoice };
+  }
+
+  it('confirms the payment of an invoice from its line of the bank only when the member presses, and takes it back', async () => {
+    const { prepare, screen, session, id, lines, importLines, line, candidates, pressed, invoice } = await banking();
+    const whole = await invoice('合成商事', 51_230);
+    const less = await invoice('合成工業', 61_230);
+    await importLines([['ｺﾞｳｾｲｼﾖｳｼﾞ', 51_230], ['ｺﾞｳｾｲｺｳｷﾞﾖｳ', 60_790]]);
+    const stateOf = async (i: { id: string }) => (await screen(`/api/payments/invoices/${i.id}`)).invoice;
+    const categoryId = id('協賛金');
+
+    const offered = (await candidates(51_230)).candidates.find((c: { kind: string }) => c.kind === 'invoice');
+    expect(offered).toMatchObject({ ref: `invoice:${whole.id}`, how: expect.stringContaining('books_prepare_line_match') });
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), expectedVersion: 99, candidate: offered.ref }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), candidate: 'invoice:iv_0000000000000000', categoryId }))).toContain('この請求がありません');
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), candidate: offered.ref, categoryId }))).toMatchObject({ what: '銀行の入金を、請求と結び付ける', line: { amountYen: 51_230, direction: '入金' }, invoice: { number: whole.number, org: '合成商事' }, category: '協賛金' });
+    expect(await stateOf(whole)).toMatchObject({ state: 'open' });
+    await pressed();
+    expect(await stateOf(whole)).toMatchObject({ state: 'paid', paidYen: 51_230 });
+    expect((await lines()).find((l) => l.amountYen === 51_230)).toMatchObject({ state: 'booked' });
+
+    // The bank's fee taken off: how the shortfall is taken is asked, never assumed.
+    const open = (await candidates(60_790)).openInvoices.find((i: { number: string }) => i.number === less.number);
+    expect(open).toMatchObject({ ref: `invoice:${less.id}`, remainingYen: 61_230 });
+    const ask_ = { candidate: open.ref, categoryId };
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(60_790)), ...ask_ }))).toContain('440円 少ない');
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(60_790)), ...ask_, short: 'accepted' }))).toMatchObject({ shortYen: 440, short: expect.stringContaining('支払手数料に記帳') });
+    await pressed();
+    expect(await stateOf(less)).toMatchObject({ state: 'paid', paidYen: 60_790, shortAccepted: true, shortNote: '振込手数料差し引き' });
+    expect((await lines()).find((l) => l.amountYen === 60_790)!.booked!.txs).toHaveLength(2);
+
+    // The way back: the deposit off the invoice, with what the books made of it.
+    const read = async () => screen(`/api/payments/invoices/${less.id}`);
+    const { invoice: now, allocations } = await read();
+    const undo = { invoiceId: less.id, expectedVersion: now.version, depositId: allocations[0].transactionId, reason: '別の団体の入金' };
+    expect(textOf(await prepare('invoices_prepare_undo_receipt', { ...undo, depositId: 'dp_0000000000000000' }))).toContain('充てられていません');
+    expect(jsonOf(await prepare('invoices_prepare_undo_receipt', undo)).withdraws).toHaveLength(2);
+    await pressed();
+    expect((await read()).invoice).toMatchObject({ state: 'open', paidYen: 0 });
+    expect((await lines()).find((l) => l.amountYen === 60_790)).toMatchObject({ state: 'open' });
+    expect(await mine(session)).toEqual([]);
+  });
+
+  it('settles claims and an item from their lines of the bank, and unties a line, only when the member presses', async () => {
+    const { session, prepare, screen, books, id, today, lines, importLines, line, candidates, pressed } = await banking();
+    const { submitted, accounts } = await screen('/api/books/claims');
+    const one = submitted.find((c: { mine: boolean; recordedByMe?: boolean }) => !c.mine && !c.recordedByMe);
+    expect((await call('POST', `/api/books/claims/${one.id}/approve`, { cookie: session, body: { expectedVersion: one.version, accountId: accounts[0].id } })).status).toBe(200);
+    const ledger = LedgerStore.of(books);
+    const payable = openItem(ledger, { kind: 'payable', owner: 'migration', ownerRef: 'synthetic-line-item', accrualDate: today, dueDate: null, amountYen: 55_551, categoryId: id('賃借料'), counterparty: '合成音響サービス（例）', memo: '音響機材', department: '' }, { actor: 'test', now: new Date(ctx.clock.now).toISOString() });
+    await importLines([['ｺﾞｳｾｲ ﾊﾅｺ', -one.amountYen], ['ｺﾞｳｾｲｵﾝｷﾖｳ', -55_551]]);
+
+    const claims = (await candidates(one.amountYen)).candidates.find((c: { kind: string }) => c.kind === 'claims');
+    expect(claims.ref).toBe(`claims:${one.id}`);
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(one.amountYen)), candidate: claims.ref }))).toMatchObject({ totalYen: one.amountYen, line: { direction: '出金' } });
+    const claimNow = async () => (await screen(`/api/books/claims/${one.id}`)).claim;
+    expect(await claimNow()).toMatchObject({ state: 'approved' });
+    await pressed();
+    expect(await claimNow()).toMatchObject({ state: 'paid', paidOn: today });
+
+    const item = (await candidates(55_551)).candidates.find((c: { kind: string }) => c.kind === 'item');
+    expect(item.ref).toBe(`item:${payable.id}`);
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(55_551)), candidate: item.ref }))).toMatchObject({ item: { kind: '未払', openYen: 55_551 } });
+    await pressed();
+    expect(ledger.item(payable.id)).toMatchObject({ state: 'settled' });
+
+    const [made] = (await lines()).find((l) => l.amountYen === 55_551)!.booked!.txs;
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(55_551)), candidate: item.ref }))).toContain('未処理の行に');
+    expect(jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(55_551)), reason: '行の選び違い' }))).toMatchObject({ withdraws: [made!.number], keeps: [] });
+    await pressed();
+    expect(ledger.item(payable.id)).toMatchObject({ state: 'open', openYen: 55_551 });
+    expect((await lines()).find((l) => l.amountYen === 55_551)).toMatchObject({ state: 'open' });
+    // The claim's own payment is not the line's: untied, it stays paid.
+    expect(jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(one.amountYen)), reason: '行の選び違い' }))).toMatchObject({ withdraws: [], keeps: [expect.any(String)] });
+    await pressed();
+    expect(await claimNow()).toMatchObject({ state: 'paid' });
   });
 
   it('prepares nothing for a mail in 個人情報送信モード: the assistant was not given its text', async () => {

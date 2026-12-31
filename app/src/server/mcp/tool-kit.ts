@@ -1,4 +1,5 @@
 import type { MailDraftView } from '../../shared/mailDrafts.js';
+import type { InternalWriteRoute } from '../discord-auth/http.js';
 import { DomainError } from '../domain/types.js';
 
 // What the files of an assistant's tools share (tools.ts and one file a part, 2026-12-31).
@@ -42,3 +43,29 @@ export function refusalOf(res: { status: number; body: unknown }, fallback: stri
   const code = res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : res.status === 409 ? 'conflict' : 'validation';
   return new DomainError(code, `${message}${field}${res.status === 403 ? hint : ''}`);
 }
+
+type RouteAnswer = { status: number; body: unknown };
+
+/** 物品貸出's routes write what they say in `error`, where the others have `message`. */
+export function rentalWords(res: RouteAnswer): RouteAnswer {
+  const said = res.body as { message?: unknown; error?: unknown } | null;
+  return typeof said?.message !== 'string' && typeof said?.error === 'string' ? { status: res.status, body: { message: said.error } } : res;
+}
+
+/** The two ways a writing tool uses the screens' routes: the answer's body, or the route's refusal in its own words. */
+export function routeKit({ read, write }: { read: (url: string) => Promise<RouteAnswer>; write: (method: InternalWriteRoute['method'], url: string, body: unknown) => Promise<RouteAnswer> }) {
+  const answer = <T>(url: string, res: RouteAnswer, words: string): T => {
+    if (res.status === 200 || res.status === 201) return res.body as T;
+    throw refusalOf(url.startsWith('/api/rental') ? rentalWords(res) : res, words);
+  };
+  return {
+    get: async <T>(what: string, url: string): Promise<T> => answer(url, await read(url), `${what}を読めませんでした（このサーバーで使っていないか、読む権限がありません）。`),
+    put: async <T>(what: string, { method }: InternalWriteRoute, url: string, body: unknown): Promise<T> => answer(url, await write(method, url, body), `${what}に書けませんでした。`),
+  };
+}
+
+/** The parts of a change that were given. */
+export const given = <T extends object>(patch: T): Partial<T> => Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
+
+/** What `keys` were before a change: the screen's history often names the changed fields only. */
+export const pick = (from: object, keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(from).filter(([k]) => keys.includes(k)));
