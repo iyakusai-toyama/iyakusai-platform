@@ -8,6 +8,7 @@ import { LoadStatus } from '../LoadStatus';
 import { BATCH_ACTION_LABELS, batchProgress, unitOf } from './batchText';
 import { BatchStateChip } from './BatchList';
 import { n } from './count';
+import { intoView } from './intoView';
 import { MergeChecks } from './MergeParts';
 
 // One 差し込み送信 (2026-12-31): how far it is, what can be done with it now, and every row with what it got. It goes out
@@ -326,7 +327,8 @@ export function BatchDetailView({
       </header>
 
       {message && (
-        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} data-testid="batch-message">
+        // The steps are at the end of a long page, what they did is said here above the progress.
+        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} ref={intoView} data-testid="batch-message">
           {message.text}
         </p>
       )}
@@ -509,7 +511,7 @@ export function BatchDetailView({
             >
               <label htmlFor="batch-return-comment">差し戻す理由（書いた人に見えます）</label>
               <textarea id="batch-return-comment" rows={3} value={comment} maxLength={MAIL_APPROVAL_COMMENT_MAX} onChange={(e) => setComment(e.target.value)} data-testid="batch-return-text" />
-              <p className="field-hint">どこをどう修正してほしいかを書きます。行を外してほしいときは、行の名前を書いてください。</p>
+              <p className="field-hint">どこをどう修正してほしいかを書きます。送信しないでほしい行があるときは、その行の名前も書いてください。</p>
               <div className="actions">
                 <button type="submit" disabled={busy || !comment.trim()} data-testid="batch-return-send">
                   {busy ? '差し戻し中…' : '差し戻す'}

@@ -44,7 +44,9 @@ const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 /** What the picker holds, kept by the form around it. */
 export function useSheetPick(sheetAccount: string | null) {
   const [open, setOpen] = useState(false);
-  const [how, setHow] = useState<'url' | 'paste'>(sheetAccount ? 'url' : 'paste');
+  // Until the person picks one: the URL where a sheet can be read (the LINE form learns that only after it opened).
+  const [chosenHow, setHow] = useState<'url' | 'paste' | null>(null);
+  const how = chosenHow ?? (sheetAccount ? 'url' : 'paste');
   const [url, setUrl] = useState('');
   const [pasted, setPasted] = useState('');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -191,7 +193,7 @@ export function SheetPicker({
 
   return (
     <details className="line-to-list label-pick sheet-pick" data-testid={testId} open={pick.open} onToggle={(e) => pick.setOpen((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary>シートから選ぶ</summary>
+      <summary id={`${testId}-open`}>シートから選ぶ</summary>
       {view.sheetAccount && (
         <fieldset className="label-pick-source" disabled={locked}>
           <legend>読み込み方</legend>

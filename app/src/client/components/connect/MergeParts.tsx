@@ -44,7 +44,14 @@ export function MergePreview({ rows, onSend, at, onAt, unit, busy }: { rows: Mer
     <section className="merge-preview" aria-label="行ごとのプレビュー" data-testid="merge-preview">
       <p className={`status ${left > 0 ? 'warning' : 'info'}`} role="status" data-testid="merge-count">
         <span>
-          {n(rows.length)} 行のうち <strong>{n(sent)} 行</strong>に、1 {unit === '人' ? '人' : '通'}ずつ送信します。
+          {left === 0 ? (
+            <strong>{n(rows.length)} 行すべて</strong>
+          ) : (
+            <>
+              {n(rows.length)} 行のうち <strong>{n(sent)} 行</strong>
+            </>
+          )}
+          に、1 {unit === '人' ? '人' : '通'}ずつ送信します。
           {left > 0 && `送信しない行が ${n(left)} 行あります。理由は下の一覧に出ています。`}
         </span>
       </p>

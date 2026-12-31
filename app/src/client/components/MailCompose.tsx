@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { mergedColumns, mergeText, type BatchDetail, type MailBatchRequest } from '../../shared/connect';
 import { rowsFindings } from '../../shared/mergeChecks';
 import { MAIL_LIMITS } from '../../shared/mailDraft';
@@ -32,6 +33,7 @@ import { currentSignature, signature, signatureChoices, signatureTexts, switchSi
 import { MailLabelPicker } from './MailLabelPicker';
 import { n } from './connect/count';
 import { insertAt } from './connect/insertAt';
+import { intoView } from './connect/intoView';
 import { MailSheetPicker } from './connect/MailSheetPicker';
 import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
 import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
@@ -359,8 +361,14 @@ export function MailCompose({
     setPreview(null);
     setConfirmed(false);
     setErrors((e) => ({ ...e, to: undefined, sendAt: undefined }));
-    // What the mail goes to now is said where the 宛先 was, above the sheet.
+    // The sheet folds: what the mail goes to now is said where the 宛先 was, and 件名 comes right under it.
+    sheetPick.setOpen(false);
     requestAnimationFrame(() => tableLine.current?.focus());
+  }
+
+  function changeRows() {
+    sheetPick.setOpen(true);
+    requestAnimationFrame(() => document.getElementById('compose-sheet-open')?.focus());
   }
 
   function stopMerging() {
@@ -378,11 +386,10 @@ export function MailCompose({
     if (!el) return;
     const { text, caret } = insertAt(el, `{${name}}`, usedFields.current.has(key));
     usedFields.current.add(key);
-    edit(key, text);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(caret, caret);
-    });
+    // Written to the field at once: a letter typed right after this goes behind the column, not to the end of the text.
+    flushSync(() => edit(key, text));
+    el.focus();
+    el.setSelectionRange(caret, caret);
   }
 
   /** A Bot draft into 本文 (with the signature in the form, and the quote of a reply) and, for new mail, 件名. */
@@ -684,12 +691,19 @@ export function MailCompose({
                   </strong>
                   （差し込み送信）
                 </p>
-                {draft.to.trim() !== '' && <p className="field-hint">入力してあった宛先には{verb}しません。差し込み送信をやめると元に戻ります。</p>}
-                {!resubmit && (
-                  <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
-                    差し込み送信をやめる
-                  </button>
-                )}
+                {draft.to.trim() !== '' && <p className="field-hint">入力してあった宛先には{verb}しません。差し込み送信を解除すると元に戻ります。</p>}
+                <div className="merge-to-actions">
+                  {sheetPick.loaded && (
+                    <button type="button" className="quiet" onClick={changeRows} disabled={busy} data-testid="merge-rows-change">
+                      行を変更
+                    </button>
+                  )}
+                  {!resubmit && (
+                    <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
+                      差し込み送信を解除
+                    </button>
+                  )}
+                </div>
               </div>
             </>
           ) : (
@@ -966,7 +980,7 @@ export function MailCompose({
         </form>
       ) : (
         <div className="compose-preview" data-testid="compose-preview">
-          <h4>{needsApproval ? '依頼内容の確認' : '送信内容の確認'}</h4>
+          <h4 ref={intoView}>{needsApproval ? '依頼内容の確認' : '送信内容の確認'}</h4>
           <dl>
             <dt>差出人</dt>
             <dd>

@@ -15,7 +15,7 @@ export interface LineTableRow {
   conversationId: string;
 }
 
-/** The rows as the form holds them: one identified conversation per selected row. */
+/** The rows as the form holds them: one entry for each conversation (a row can be sent to several people). */
 export interface LineTable {
   source: string;
   columns: string[];
@@ -27,6 +27,8 @@ export interface LineTable {
 
 const rowKey = (p: Pick<TablePerson, 'line' | 'title'>) => `${p.line}\u0000${p.title}`;
 const noChoices: ReadonlyMap<string, string> = new Map();
+/** Chosen for a row in place of one conversation: everyone its name or label means (代表 and 副代表 of one group). */
+const EVERYONE = '*';
 
 /** What the picker holds, kept by the form around it (as useSheetPick). */
 export function useLineSheetPick(sheetAccount: string | null) {
@@ -50,7 +52,7 @@ export type LineSheetPick = { pick: SheetPick; chosen: ReadonlyMap<string, strin
 const NEAR_SHOWN = 3;
 
 /** Under a row: who it is, when the names do not say it (or say several). */
-function RowPerson({ person, near, current, several, recipients, byId, onChoose, disabled }: { person: TablePerson; near: string[]; current: string | null; several: boolean; recipients: BroadcastRecipientView[]; byId: ReadonlyMap<string, BroadcastRecipientView>; onChoose: (conversationId: string | null) => void; disabled: boolean }) {
+function RowPerson({ person, near, current, several, recipients, byId, onChoose, disabled }: { person: TablePerson; near: string[]; /** A conversation, or EVERYONE. */ current: string | null; several: boolean; recipients: BroadcastRecipientView[]; byId: ReadonlyMap<string, BroadcastRecipientView>; onChoose: (conversationId: string | null) => void; disabled: boolean }) {
   // The whole list is put into the page only for the rows it is asked for.
   const [listing, setListing] = useState(false);
   const id = useId();
@@ -71,6 +73,11 @@ function RowPerson({ person, near, current, several, recipients, byId, onChoose,
               {name(c)}
             </button>
           ))}
+          {several && (
+            <button type="button" className="secondary" onClick={() => onChoose(EVERYONE)} disabled={disabled} aria-label={`「${person.title}」の相手を、合う ${near.length} 人全員にする`} data-testid="sheet-everyone">
+              {n(near.length)} 人全員
+            </button>
+          )}
         </>
       )}
       {listing ? (
@@ -80,6 +87,7 @@ function RowPerson({ person, near, current, several, recipients, byId, onChoose,
           </label>
           <select id={id} value={current ?? ''} onChange={(e) => onChoose(e.target.value || null)} disabled={disabled} data-testid="sheet-who">
             <option value="">（会話を選んでください）</option>
+            {several && <option value={EVERYONE}>同じ名前・ラベルの {n(near.length)} 人全員</option>}
             {near.length > 0 && <optgroup label={several ? '同じ名前・ラベル' : '似た名前'}>{near.map((c) => option(byId.get(c)!))}</optgroup>}
             <optgroup label="ほかの送信できる相手">{recipients.filter((r) => !near.includes(r.conversationId)).map(option)}</optgroup>
           </select>
@@ -127,8 +135,11 @@ export function LineSheetPicker({
     (p: TablePerson): { ids: string[]; near: string[]; own: boolean; several: boolean } => {
       const { exact, near } = nameColumn === null ? { exact: [], near: [] } : match(p.cells[nameColumn] ?? '');
       const several = exact.length > 1;
-      const own = chosen.get(rowKey(p));
-      return { ids: own && byId.has(own) ? [own] : several ? [] : exact, near: several ? exact : near, own: Boolean(own && byId.has(own)), several };
+      const choice = chosen.get(rowKey(p));
+      const own = choice === EVERYONE ? several : !!choice && byId.has(choice);
+      // Several people are never sent to unasked: the row waits until one of them, or all, is chosen.
+      const ids = !own ? (several ? [] : exact) : choice === EVERYONE ? exact : [choice!];
+      return { ids, near: several ? exact : near, own, several };
     },
     [chosen, byId, match, nameColumn],
   );
@@ -137,7 +148,7 @@ export function LineSheetPicker({
       const { ids, own, several } = found(p);
       if (ids.length === 0) return { ok: false, detail: nameColumn === null ? '相手の名前の列を選んでください' : several ? '同じ名前・ラベルの会話が複数あります' : '名前の合う会話がありません', who: [] };
       const names = ids.map((c) => `「${byId.get(c)!.title}」${byId.get(c)!.friend ? '' : '（友だち未確認）'}`).join('');
-      return { ok: true, detail: `会話${names}${own ? '（選んだ相手）' : ''}`, who: ids };
+      return { ok: true, detail: `会話${names}${own ? (ids.length > 1 ? `の ${n(ids.length)} 人` : '（選んだ相手）') : ''}`, who: ids };
     },
     [found, byId, nameColumn],
   );
@@ -231,7 +242,7 @@ export function LineSheetPicker({
         const { ids, near, own, several } = found(p);
         // A row whose name is one conversation needs nothing.
         if (ids.length === 1 && !own) return null;
-        return <RowPerson person={p} near={near} current={own ? ids[0]! : null} several={several} recipients={recipients} byId={byId} onChoose={(c) => choose(p, c)} disabled={disabled || pick.busy} />;
+        return <RowPerson person={p} near={near} current={own ? chosen.get(rowKey(p))! : null} several={several} recipients={recipients} byId={byId} onChoose={(c) => choose(p, c)} disabled={disabled || pick.busy} />;
       }}
       renderUse={use}
       disabled={disabled}

@@ -1981,6 +1981,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .compose-form .sheet-pick-who select { width: auto; max-width: 100%; }
 .merge-to { padding: 8px 12px; border: 1px solid var(--blue); border-radius: 6px; background: var(--info-bg); display: grid; justify-items: start; gap: 2px; }
 .merge-to p { margin: 0; overflow-wrap: anywhere; }
+.merge-to-actions { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .merge-columns { display: grid; gap: 4px; margin: 6px 0 2px; }
 .merge-columns .filter-chips { max-height: 132px; overflow-y: auto; padding: 2px 0; }
 .merge-preview { display: grid; gap: 8px; min-width: 0; }

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { mergedColumns, mergeText, type BatchDetail, type LineBatchRequest, type LineUsageResponse } from '../../shared/connect';
 import { LINE_ATTACH_LIMITS, LINE_LIMITS, type BroadcastOptionsResponse, type BroadcastPreviewResponse, type BroadcastSendResponse, type LinePublicDays } from '../../shared/line';
 import { composeLineReviewRequest } from '../../shared/lineReview';
@@ -11,6 +12,7 @@ import { BotReview } from './BotReview';
 import { BatchRow, useBatches } from './connect/BatchList';
 import { n } from './connect/count';
 import { insertAt } from './connect/insertAt';
+import { intoView } from './connect/intoView';
 import { LineSheetPicker, useLineSheetPick, type LineTable } from './connect/LineSheetPicker';
 import { MergeChecks, MergeColumns, MergePreview } from './connect/MergeParts';
 import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows';
@@ -99,7 +101,13 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     setRowAt(0);
     changed();
     setErrors((e) => ({ ...e, to: undefined }));
+    held.pick.setOpen(false);
     requestAnimationFrame(() => tableLine.current?.focus());
+  }
+
+  function changeRows() {
+    held.pick.setOpen(true);
+    requestAnimationFrame(() => document.getElementById('line-sheet-open')?.focus());
   }
 
   function stopMerging() {
@@ -115,12 +123,13 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     if (!el) return;
     const { text, caret } = insertAt(el, `{${name}}`, bodyUsed.current);
     bodyUsed.current = true;
-    setBody(text);
-    changed();
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(caret, caret);
+    // As in the mail form: in the field before the next letter is typed.
+    flushSync(() => {
+      setBody(text);
+      changed();
     });
+    el.focus();
+    el.setSelectionRange(caret, caret);
   }
 
   function changed() {
@@ -305,10 +314,17 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
                     </strong>
                     （差し込み送信{table.rows.length !== table.count ? `・${n(table.rows.length)} 人` : ''}）
                   </p>
-                  {count > 0 && <p className="field-hint">選んであった宛先には送信しません。差し込み送信をやめると元に戻ります。</p>}
-                  <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
-                    差し込み送信をやめる
-                  </button>
+                  {count > 0 && <p className="field-hint">選んであった宛先には送信しません。差し込み送信を解除すると元に戻ります。</p>}
+                  <div className="merge-to-actions">
+                    {held.pick.loaded && (
+                      <button type="button" className="quiet" onClick={changeRows} disabled={busy} data-testid="merge-rows-change">
+                        行を変更
+                      </button>
+                    )}
+                    <button type="button" className="quiet" onClick={stopMerging} disabled={busy} data-testid="merge-stop">
+                      差し込み送信を解除
+                    </button>
+                  </div>
                 </div>
               </>
             ) : (
@@ -415,7 +431,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
           </form>
         ) : table && mergeCheck ? (
           <div className="compose-preview" data-testid="line-merge-preview">
-            <h4>送信内容の確認</h4>
+            <h4 ref={intoView}>送信内容の確認</h4>
             <dl>
               <dt>送信元</dt>
               <dd>{o.account.name}</dd>
@@ -467,7 +483,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
           </div>
         ) : preview ? (
           <div className="compose-preview" data-testid="broadcast-preview">
-            <h4>送信内容の確認</h4>
+            <h4 ref={intoView}>送信内容の確認</h4>
             <dl>
               <dt>送信元</dt>
               <dd>{preview.account.name}</dd>
