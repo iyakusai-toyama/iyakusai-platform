@@ -2,14 +2,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts } from '../../src/client/components/mcpProposals.js';
+import { shownAssignment, shownPermission, shownSetting, shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts } from '../../src/client/components/mcpProposals.js';
 import { McpProposals } from '../../src/server/mcp/proposals.js';
+import type { AssignmentsResponse } from '../../src/shared/assignments.js';
 import type { ClaimView } from '../../src/shared/books.js';
+import type { FeatureSettingsResponse } from '../../src/shared/feature-settings.js';
 import type { TxDetailResponse } from '../../src/shared/books-ledger-tx.js';
 import type { MonthCloseView } from '../../src/shared/books-month-close.js';
-import type { MailApprovalDetail } from '../../src/shared/mailbox.js';
+import type { MailAccessResponse, MailApprovalDetail } from '../../src/shared/mailbox.js';
 import type { StatementCandidate, StatementLineView } from '../../src/shared/books-statements.js';
-import type { InvoiceView } from '../../src/shared/payments.js';
+import type { AccountingAccessResponse, InvoiceView } from '../../src/shared/payments.js';
+import type { RentalAccessResponse } from '../../src/shared/rental-access.js';
 import { PROPOSALS_MAX, proposalRequest, type McpProposalBody, type McpProposalView } from '../../src/shared/mcpProposals.js';
 
 // AI からの確認待ち (2027-01-01): the file, the request of a press, and what the member reads before they press.
@@ -431,5 +434,78 @@ describe('what is read before a press about a line of the bank', () => {
     expect(kept.warnings).toHaveLength(1);
     expect(shownUnreceive(b, paid, deposit, [{ ...txs[0]!, closed: true }]).blocked).toContain('締めた期間');
     expect(shownUnreceive(b, paid, null, []).blocked).toContain('変わったか');
+  });
+});
+
+describe('what is read before a press about the organization, the settings and the permissions', () => {
+  const row = (s: { rows: { label: string; value: string; strong?: true }[] }, label: string) => s.rows.find((r) => r.label === label);
+
+  it('sends each to the route of its own settings screen', () => {
+    const request = (body: McpProposalBody) => proposalRequest(proposal(body));
+    expect(request({ kind: 'org_assignment', userId: 'u-1', unitIds: ['a'], positionIds: [], expectedVersion: 3 })).toEqual({ method: 'PUT', url: '/api/assignments/people/u-1', body: { unitIds: ['a'], positionIds: [], expectedVersion: 3 } });
+    const setting = (change: Extract<McpProposalBody, { kind: 'feature_setting' }>['change']) => request({ kind: 'feature_setting', change, expectedVersion: 2 });
+    expect(setting({ item: 'minutesAudioRetentionDays', value: null })).toEqual({ method: 'PUT', url: '/api/feature-settings/minutes-retention', body: { value: null, expectedVersion: 2 } });
+    expect(setting({ item: 'restrictedSenderDomains', domain: 'a.example', add: true }).url).toBe('/api/feature-settings/restricted-senders');
+    expect(setting({ item: 'restrictedSenderDomains', domain: 'a.example', add: false }).url).toBe('/api/feature-settings/restricted-senders/remove');
+    const permission = (change: Extract<McpProposalBody, { kind: 'permission_change' }>['change']) => request({ kind: 'permission_change', change });
+    expect(permission({ part: 'mail', holder: { department: '合成部' }, mailboxId: 'contact', permission: 'review', on: true })).toEqual({ method: 'PUT', url: '/api/mail/admin/access', body: { department: '合成部', mailboxId: 'contact', review: true } });
+    expect(permission({ part: 'line', holder: { userId: 'u-1' }, mailboxId: 'oa', permission: 'send', on: false })).toEqual({ method: 'PUT', url: '/api/line/admin/access', body: { userId: 'u-1', mailboxId: 'oa', send: false } });
+    expect(permission({ part: 'books', holder: { userId: 'u-1' }, permission: 'accounting.view', on: true, expectedRevision: 4 }).body).toEqual({ expectedRevision: 4, userId: 'u-1', permission: 'accounting.view', on: true });
+    expect(permission({ part: 'items', userId: 'u-1', permissions: ['rental.loan'], expectedRevision: 1 }).body).toEqual({ kind: 'account', userId: 'u-1', permissions: ['rental.loan'], expectedRevision: 1 });
+  });
+
+  it('shows a member’s departments and posts before and after, by name', () => {
+    const now = { version: 3, units: [{ id: 'a', name: '合成課' }, { id: 'b', name: '別の課' }], positions: [{ id: 'p', name: '合成課長' }], people: [{ id: 'u-1', name: '合成 花子', unitIds: ['b'], positionIds: [] }] } as unknown as AssignmentsResponse;
+    const b = { kind: 'org_assignment', userId: 'u-1', unitIds: ['a'], positionIds: [], expectedVersion: 3 } as const;
+    const ask = (over: Partial<{ userId: string; expectedVersion: number }> = {}) => shownAssignment({ ...b, unitIds: ['a'], positionIds: [], ...over }, now);
+    expect(row(ask(), '所属')).toMatchObject({ value: '別の課 → 合成課', strong: true });
+    expect(row(ask(), '役職')).toEqual({ label: '役職', value: 'なし（変わりません）' });
+    expect(ask()).toMatchObject({ blocked: null, press: '変更する' });
+    expect(ask({ expectedVersion: 2 }).blocked).toContain('ほかの変更がありました');
+    expect(ask({ userId: 'u-9' }).blocked).toContain('見つかりません');
+  });
+
+  it('warns about what a setting costs, deletes or hides', () => {
+    const now = { version: 1, canEdit: true, line: { monthlyLimit: { value: 200, file: 200 }, groups: { allowed: false } }, minutes: { retention: { value: 30, file: 30 } }, restrictedSenders: { file: [], added: ['old.example'], own: [] } } as unknown as FeatureSettingsResponse;
+    const ask = (change: Extract<McpProposalBody, { kind: 'feature_setting' }>['change'], more = {}, expectedVersion = 1) => shownSetting({ kind: 'feature_setting', change, expectedVersion }, now, more);
+    const more = ask({ item: 'lineMonthlyLimit', value: 5000 });
+    expect(row(more, '変更')).toMatchObject({ value: '200 通 → 5,000 通', strong: true });
+    expect(more.warnings[0]).toContain('追加の料金');
+    expect(ask({ item: 'lineMonthlyLimit', value: 100 })).toMatchObject({ warnings: [], blocked: null });
+    expect(ask({ item: 'lineMonthlyLimit', value: null }).blocked).toContain('もう、その状態です');
+    expect(ask({ item: 'minutesAudioRetentionDays', value: 7 }, { deleted: 2 }).warnings[0]).toMatch(/いま 2 件.*戻せません/);
+    expect(ask({ item: 'restrictedSenderDomains', domain: 'new.example', add: true }, { sender: { domain: 'new.example', problem: null, messages: 12 } }).warnings[0]).toMatch(/12 通.*見えなくなります/);
+    expect(ask({ item: 'restrictedSenderDomains', domain: 'old.example', add: false }).warnings[0]).toContain('委員全員に見える');
+    expect(ask({ item: 'lineGroupSending', stopped: true }).blocked).toContain('もう、その状態です');
+    expect(ask({ item: 'lineGroupSending', stopped: false }, {}, 0).blocked).toContain('ほかの変更がありました');
+  });
+
+  it('shows whose permission changes and what it lets them do, and warns when it is more', () => {
+    const mail = { people: [{ id: 'u-1', displayName: '合成 花子', roleLabel: '委員' }], mailboxes: [{ id: 'contact', name: 'お問い合わせ', address: 'contact@committee.example' }], grants: [], sendGrants: [{ userId: 'u-1', mailboxId: 'contact' }], departmentGrants: [] } as unknown as MailAccessResponse;
+    const ask = (change: Extract<McpProposalBody, { kind: 'permission_change' }>['change'], access: MailAccessResponse = mail) => shownPermission({ kind: 'permission_change', change }, { part: 'mail', access }, '意味');
+    const one = { part: 'mail', holder: { userId: 'u-1' }, mailboxId: 'contact' } as const;
+    const send = ask({ ...one, permission: 'send', on: false });
+    expect(row(send, '対象')).toMatchObject({ value: '合成 花子（委員）', strong: true });
+    expect(row(send, '変更')).toMatchObject({ value: 'あり → なし', strong: true });
+    expect(send).toMatchObject({ text: '意味', warnings: [], blocked: null, press: '権限を外す' });
+    expect(ask({ ...one, permission: 'send', on: true }).blocked).toContain('もう、その状態です');
+    expect(ask({ ...one, permission: 'review', on: true })).toMatchObject({ warnings: [expect.stringContaining('できることが増える')], press: '権限を付ける' });
+    // The mark that holds mail back: taking it off is what lets more through.
+    expect(ask({ ...one, permission: 'approval', on: true }).warnings).toEqual([]);
+    expect(ask({ ...one, permission: 'approval', on: false }, { ...mail, approvalRequired: [{ userId: 'u-1', mailboxId: 'contact' }] }).warnings).toHaveLength(1);
+    const all = ask({ part: 'mail', holder: { department: '合成部' }, mailboxId: 'contact', permission: 'edit', on: true });
+    expect(row(all, '対象')?.value).toBe('合成部（部局）');
+    expect(all.warnings[0]).toContain('あとから入った人も');
+    expect(ask({ ...one, holder: { userId: 'u-9' }, permission: 'edit', on: true }).blocked).toContain('見つかりません');
+    expect(ask({ ...one, mailboxId: 'gone', permission: 'edit', on: true }).blocked).toContain('受信箱が見つかりません');
+
+    const books = { revision: 4, people: [{ id: 'u-1', displayName: '合成 花子', roleLabel: '委員', stored: [], effective: [] }], departments: [], departmentGrants: [], history: [] } as AccountingAccessResponse;
+    const book = (expectedRevision: number) => shownPermission({ kind: 'permission_change', change: { part: 'books', holder: { userId: 'u-1' }, permission: 'accounting.confirm', on: true, expectedRevision } }, { part: 'books', access: books }, '');
+    expect(book(4)).toMatchObject({ blocked: null, says: '合成 花子 さんの「請求と入金の確定」を付けます' });
+    expect(book(3).blocked).toContain('ほかの変更がありました');
+    const items = { revision: 1, allMembersAdmin: true, people: [{ id: 'u-1', displayName: '合成 花子', roleLabel: '委員', storedPermissions: ['rental.loan'] }], history: [] } as unknown as RentalAccessResponse;
+    const item = shownPermission({ kind: 'permission_change', change: { part: 'items', userId: 'u-1', permissions: ['rental.admin', 'rental.issue', 'rental.loan'], expectedRevision: 1 } }, { part: 'items', access: items }, '');
+    expect(row(item, '権限')?.value).toBe('貸出・返却 → 物品管理者');
+    expect(item.warnings[0]).toContain('全員設定');
   });
 });
