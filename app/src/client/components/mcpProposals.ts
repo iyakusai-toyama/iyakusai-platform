@@ -1,12 +1,14 @@
 import { bulletinAudienceLabel, bulletinPeriodLabel, type BulletinInput } from '../../shared/bulletin.js';
 import { yen, type AccountView, type ClaimView } from '../../shared/books.js';
 import type { ClaimRules, RefundSummary } from '../../shared/books-claims.js';
+import { ORG_KIND_LABELS, type OrgView } from '../../shared/organizations.js';
+import { INVOICE_STATE_LABELS, type InvoiceInput, type InvoiceView } from '../../shared/payments.js';
 import type { TxDetailResponse } from '../../shared/books-ledger-tx.js';
 import { CLOSE_STATE_LABELS, type MonthCloseView } from '../../shared/books-month-close.js';
 import { parseRecipient, type MailApprovalDetail } from '../../shared/mailbox.js';
 import { sendAtLabel } from '../../shared/mailSchedule.js';
 import { screenMail } from '../../shared/mailScreen.js';
-import { TX_FIELDS, txDraftOf, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpPaybackProposal, type McpTxDraft, type McpTxProposal } from '../../shared/mcpProposals.js';
+import { INVOICE_FIELDS, invoiceDraftOf, TX_FIELDS, txDraftOf, type McpClaimProposal, type McpInvoiceProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpTxDraft, type McpTxProposal } from '../../shared/mcpProposals.js';
 import { daysToClaim, lateClaim, noReceiptText } from './books/claims/claimRule.js';
 
 // What the member reads before they press an AI からの確認待ち (2027-01-01, McpProposalsPanel.tsx): whom it reaches first,
@@ -238,5 +240,73 @@ export function shownReopen(b: Extract<McpMonthProposal, { kind: 'month_reopen' 
     blocked: stale ? `締めの日は、${CHANGED_BOOKS}` : !v.canEdit ? '会計の「会計の確定」の権限が要ります。' : null,
     says: `${l?.rangeLabel ?? ''}の締めを解除します`,
     press: '締めを解除する',
+  };
+}
+
+const CHANGED_INVOICE = '用意されたあとに変わったか、もう済んでいます。中身は請求管理の画面で確かめてください。';
+
+/** `live`: the organization's invoices that are not withdrawn. */
+export function shownNewInvoice(b: McpNewInvoiceProposal, org: Pick<OrgView, 'name' | 'kind' | 'fiscalYear' | 'status' | 'amountYen'>, live: Pick<InvoiceView, 'number' | 'amountYen'>[]): ShownProposal {
+  const v = b.invoice;
+  const differs = org.amountYen !== null && org.amountYen !== v.amountYen;
+  const has = live.map((i) => `${i.number}（${yen(i.amountYen)}）`).join('、');
+  return {
+    rows: [
+      { label: '請求先', value: `${org.name}（${ORG_KIND_LABELS[org.kind]}・${org.fiscalYear}年度・${org.status}）`, strong: true },
+      { label: '請求額', value: yen(v.amountYen), strong: true },
+      { label: '請求日', value: v.issuedOn ?? '（まだ出していない）' },
+      { label: '支払の期限', value: v.dueOn ?? '（なし）' },
+      { label: '振込名義', value: v.payerKana || '（なし）' },
+      { label: '請求番号', value: v.number || '（自動で付けます）' },
+    ],
+    text: v.memo || '（メモなし）',
+    warnings: [...(differs ? [`団体の台帳の金額は ${yen(org.amountYen!)} です。`] : []), ...(has && b.another ? [`この団体には、もう請求 ${has} があります。2 つ目の請求になります。`] : [])],
+    blocked: has && !b.another ? `この団体には、用意されたあとに請求 ${has} が作られました。` : null,
+    says: `${org.name} への ${yen(v.amountYen)} の請求を、請求管理に作成します（請求書は送られません）`,
+    press: '請求を作成',
+  };
+}
+
+/** `others`: the organization's other invoices that are not withdrawn. */
+export function shownInvoice(b: McpInvoiceProposal, i: InvoiceView, others: Pick<InvoiceView, 'number' | 'amountYen'>[]): ShownProposal {
+  const stale = i.version !== b.expectedVersion || (b.kind === 'invoice_restore') !== (i.state === 'void');
+  const head = [
+    { label: '請求', value: `${i.number}（${INVOICE_STATE_LABELS[i.state]}）`, strong: true as const },
+    { label: '請求先', value: i.orgName, strong: true as const },
+  ];
+  const money = { label: '請求額', value: yen(i.amountYen), strong: true as const };
+  const blocked = stale ? `この請求は、${CHANGED_INVOICE}` : null;
+  const text = i.memo || '（メモなし）';
+  if (b.kind === 'invoice_void') {
+    return {
+      rows: [...head, money, { label: '理由', value: b.note, strong: true }],
+      text,
+      warnings: [],
+      blocked: blocked ?? (i.paidYen > 0 ? `入金 ${yen(i.paidYen)} が充ててあります。先に請求管理の画面で、入金の確定を解除してください。` : null),
+      says: `${i.orgName} への請求 ${i.number} を取り消します。あとで戻せます`,
+      press: '請求を取り消す',
+    };
+  }
+  if (b.kind === 'invoice_restore') {
+    return {
+      rows: [...head, money, { label: '取り消した理由', value: i.voidNote || '（なし）' }],
+      text,
+      warnings: others.length > 0 ? [`この団体には、ほかに請求 ${others.map((o) => `${o.number}（${yen(o.amountYen)}）`).join('、')} があります。`] : [],
+      blocked,
+      says: `${i.orgName} への請求 ${i.number} を、もう一度有効にします`,
+      press: '取り消しを戻す',
+    };
+  }
+  const before = invoiceDraftOf(i);
+  const changed = INVOICE_FIELDS.filter((f) => before[f.key] !== b.invoice[f.key]);
+  const say = (v: InvoiceInput, key: (typeof INVOICE_FIELDS)[number]['key']): string => (key === 'amountYen' ? yen(v.amountYen) : v[key] || '（空）');
+  const amount = changed.some((f) => f.key === 'amountYen');
+  return {
+    rows: [...head, ...(amount ? [] : [{ label: '請求額', value: yen(i.amountYen) }]), ...changed.map((f) => ({ label: `変える：${f.label}`, value: `${say(before, f.key)} → ${say(b.invoice, f.key)}`, strong: true as const }))],
+    text,
+    warnings: amount && i.paidYen > 0 ? [`この請求には、入金 ${yen(i.paidYen)} が充ててあります。請求額を変えると、入金済みかどうかも変わることがあります。${i.shortAccepted ? '認めた不足の承認は外れます。' : ''}`] : [],
+    blocked,
+    says: `請求 ${i.number} の ${changed.map((f) => f.label).join('・')} を変えます。前の値は履歴に残ります`,
+    press: '変更する',
   };
 }

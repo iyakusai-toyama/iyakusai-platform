@@ -24,6 +24,8 @@ const date = day.nullable();
 const accountRef = z.string().regex(ACCOUNT_ID).nullable();
 const approval = { approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1), comment: z.string().max(10_000) };
 const claim = { claimId: z.string().regex(CLAIM_ID), expectedVersion: z.number().int().min(1) };
+const invoiceRef = { invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1) };
+const invoice = z.strictObject({ orgId: z.string().regex(/^og_[0-9a-f]{16}$/), number: z.string(), amountYen: z.number().int().min(1), issuedOn: date, dueOn: date, payerKana: z.string(), memo: z.string() });
 const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('board_post'), notice: z.strictObject({ title: z.string().min(1), body: z.string(), important: z.boolean(), departments: z.array(z.string()), startsOn: date, endsOn: date }) }),
   z.strictObject({ kind: z.literal('mail_approve'), ...approval, sendAt: z.string().nullable() }),
@@ -43,6 +45,10 @@ const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('tx_void'), txId: z.string().regex(TX_ID), expectedVersion: z.number().int().min(1), reason: z.string().min(1) }),
   z.strictObject({ kind: z.literal('month_close'), month: z.string().regex(MONTH), expected: date }),
   z.strictObject({ kind: z.literal('month_reopen'), month: z.string().regex(MONTH), expected: day, reason: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('invoice_create'), invoice, another: z.boolean() }),
+  z.strictObject({ kind: z.literal('invoice_update'), ...invoiceRef, invoice }),
+  z.strictObject({ kind: z.literal('invoice_void'), ...invoiceRef, note: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('invoice_restore'), ...invoiceRef }),
 ]);
 const storedSchema = z.object({
   id: z.string().regex(PROPOSAL_ID),

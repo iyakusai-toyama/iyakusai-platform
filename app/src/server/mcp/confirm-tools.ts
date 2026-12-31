@@ -8,12 +8,13 @@ import { normalizeBulletinInput } from '../bulletin/routes.js';
 import { DomainError, type User } from '../domain/types.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
 import { registerConfirmBooksTools } from './confirm-books-tools.js';
+import { registerConfirmInvoiceTools } from './confirm-invoice-tools.js';
 import type { McpProposals, McpProposalState } from './proposals.js';
 import { READ_ONLY, WRITES, refusalOf, type RunTool } from './tool-kit.js';
 
 // 確認待ちを作る (confirm:prepare, 2027-01-01, ../../../docs/mcp.md §5.9): a notice for the board, and the decision on a mail
 // that waits for an approval, prepared for the member to press on the screen (shared/mcpProposals.ts); the decisions about
-// money are in confirm-books-tools.ts. A tool here checks
+// money are in confirm-books-tools.ts and confirm-invoice-tools.ts. A tool here checks
 // what it can (the member may post, the mail still waits in the version that was read) and puts one proposal before the
 // member. It posts, approves, returns and sends nothing, and no tool presses.
 
@@ -31,11 +32,13 @@ export interface ConfirmToolDeps {
   approvals: { of: NonNullable<MailForAssistants['approvals']>; reader: User } | null;
   /** The books are here and the connection reads them (books:read): the decisions about money too. */
   books: boolean;
+  /** … and the invoices, with the payers' names (books:records). */
+  invoices: boolean;
   clock: () => string;
   origin: string;
 }
 
-export function registerConfirmTools({ server, run, read, proposals, discordUserId, clientName, approvals, books, clock, origin }: ConfirmToolDeps): void {
+export function registerConfirmTools({ server, run, read, proposals, discordUserId, clientName, approvals, books, invoices, clock, origin }: ConfirmToolDeps): void {
   const prepared = (p: McpProposalView, shown: Record<string, unknown>) => ({ confirmId: p.id, what: PROPOSAL_KIND_LABELS[p.body.kind], state: STATE_LABELS.waiting, ...shown, expiresAt: p.expiresAt, openOnScreen: `${origin}/#/home`, next: PRESS });
 
   server.registerTool(
@@ -77,7 +80,9 @@ export function registerConfirmTools({ server, run, read, proposals, discordUser
       }),
   );
 
-  if (books) registerConfirmBooksTools({ server, run, read, press: PRESS, propose: (body: McpProposalBody, shown) => prepared(proposals.add(discordUserId, body, clientName), shown) });
+  const money = { server, run, read, press: PRESS, propose: (body: McpProposalBody, shown: Record<string, unknown>) => prepared(proposals.add(discordUserId, body, clientName), shown) };
+  if (books) registerConfirmBooksTools(money);
+  if (invoices) registerConfirmInvoiceTools(money);
 
   if (!approvals) return;
   server.registerTool(

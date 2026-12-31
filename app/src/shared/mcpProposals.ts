@@ -1,5 +1,6 @@
 import type { TxInput } from './books-ledger.js';
 import type { BulletinInput } from './bulletin.js';
+import type { InvoiceInput } from './payments.js';
 
 // AI からの確認待ち (2027-01-01, ../../docs/mcp.md §5.9): what an assistant prepared and only a person may finish. The
 // chair's decision (2026-12-31): the last press stays on the screen. A proposal is a note of what would be done; making
@@ -7,7 +8,7 @@ import type { BulletinInput } from './bulletin.js';
 // press is their own browser's ordinary request to the route the screen always uses (proposalRequest), so the
 // permissions, the confirmations and the versions are that route's, and the server never acts on a proposal by itself.
 
-export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen'] as const;
+export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen', 'invoice_create', 'invoice_update', 'invoice_void', 'invoice_restore'] as const;
 export type McpProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
@@ -23,6 +24,10 @@ export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
   tx_void: '取引の取り消し',
   month_close: '月の締め',
   month_reopen: '月の締めの解除',
+  invoice_create: '請求の作成',
+  invoice_update: '請求の変更',
+  invoice_void: '請求の取り消し',
+  invoice_restore: '取り消した請求を戻す',
 };
 
 export type McpProposalBody =
@@ -41,7 +46,13 @@ export type McpProposalBody =
   | { kind: 'tx_void'; txId: string; expectedVersion: number; reason: string }
   /** `expected`: the 締めの日 it was prepared on (the route refuses another). */
   | { kind: 'month_close'; month: string; expected: string | null }
-  | { kind: 'month_reopen'; month: string; expected: string; reason: string };
+  | { kind: 'month_reopen'; month: string; expected: string; reason: string }
+  /** `another`: the organization had an invoice when it was prepared (the route wants that said). */
+  | { kind: 'invoice_create'; invoice: InvoiceInput; another: boolean }
+  /** `invoice`: the whole invoice as it would be. */
+  | { kind: 'invoice_update'; invoiceId: string; expectedVersion: number; invoice: InvoiceInput }
+  | { kind: 'invoice_void'; invoiceId: string; expectedVersion: number; note: string }
+  | { kind: 'invoice_restore'; invoiceId: string; expectedVersion: number };
 
 /** What a person may change of a transaction. */
 export type McpTxDraft = Omit<TxInput, 'source' | 'sourceRef'>;
@@ -74,11 +85,25 @@ export const txDraftOf = (t: McpTxDraft): McpTxDraft => ({
   department: t.department,
 });
 
+/** What a person may change of an invoice, in the form's order. */
+export const INVOICE_FIELDS: readonly { key: Exclude<keyof InvoiceInput, 'orgId'>; label: string }[] = [
+  { key: 'amountYen', label: '請求額' },
+  { key: 'issuedOn', label: '請求日' },
+  { key: 'dueOn', label: '支払の期限' },
+  { key: 'payerKana', label: '振込名義' },
+  { key: 'number', label: '請求番号' },
+  { key: 'memo', label: 'メモ' },
+];
+
+export const invoiceDraftOf = (i: InvoiceInput): InvoiceInput => ({ orgId: i.orgId, number: i.number, amountYen: i.amountYen, issuedOn: i.issuedOn, dueOn: i.dueOn, payerKana: i.payerKana, memo: i.memo });
+
 export type McpMailProposal = Extract<McpProposalBody, { kind: 'mail_approve' | 'mail_return' }>;
 export type McpClaimProposal = Extract<McpProposalBody, { kind: 'claim_approve' | 'claim_reject' | 'claim_unapprove' | 'claim_unpay' }>;
 export type McpPaybackProposal = Extract<McpProposalBody, { kind: 'claims_pay' }>;
 export type McpTxProposal = Extract<McpProposalBody, { kind: 'tx_update' | 'tx_void' }>;
 export type McpMonthProposal = Extract<McpProposalBody, { kind: 'month_close' | 'month_reopen' }>;
+export type McpInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_update' | 'invoice_void' | 'invoice_restore' }>;
+export type McpNewInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_create' }>;
 
 /** How long one waits. After that it is as if it had never been made. */
 export const PROPOSAL_HOURS = 24;
@@ -110,10 +135,11 @@ export type McpProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number];
 /** The request the press sends: the screen's own route, with what was shown and nothing else. */
 export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { method: 'POST' | 'PUT'; url: string; body: Record<string, unknown> } {
   const b = p.body;
+  // The proposal's own: pressed twice, it is one notice, one invoice.
+  const clientToken = `mcp-confirm-${p.id.slice(3)}`;
   switch (b.kind) {
     case 'board_post':
-      // The token is the proposal's own: pressed twice, it is one notice.
-      return { method: 'POST', url: '/api/bulletin', body: { ...b.notice, clientToken: `mcp-confirm-${p.id.slice(3)}` } };
+      return { method: 'POST', url: '/api/bulletin', body: { ...b.notice, clientToken } };
     case 'mail_approve':
       return { method: 'POST', url: `/api/mail/approvals/${encodeURIComponent(b.approvalId)}/approve`, body: { expectedVersion: b.expectedVersion, sendAt: b.sendAt, comment: b.comment } };
     case 'mail_return':
@@ -136,5 +162,13 @@ export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { meth
       return { method: 'POST', url: '/api/books/ledger/month-close', body: { month: b.month, expected: b.expected } };
     case 'month_reopen':
       return { method: 'POST', url: '/api/books/ledger/month-close/reopen', body: { month: b.month, expected: b.expected, reason: b.reason } };
+    case 'invoice_create':
+      return { method: 'POST', url: '/api/payments/invoices', body: { clientToken, invoice: b.invoice, ...(b.another ? { allowAnother: true } : {}) } };
+    case 'invoice_update':
+      return { method: 'PUT', url: `/api/payments/invoices/${encodeURIComponent(b.invoiceId)}`, body: { expectedVersion: b.expectedVersion, invoice: b.invoice } };
+    case 'invoice_void':
+      return { method: 'POST', url: `/api/payments/invoices/${encodeURIComponent(b.invoiceId)}/void`, body: { expectedVersion: b.expectedVersion, note: b.note } };
+    case 'invoice_restore':
+      return { method: 'POST', url: `/api/payments/invoices/${encodeURIComponent(b.invoiceId)}/restore`, body: { expectedVersion: b.expectedVersion } };
   }
 }

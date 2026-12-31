@@ -4,11 +4,13 @@ import type { ClaimsRefundExtra, ClaimsRulesExtra } from '../../shared/books-cla
 import type { TxDetailResponse } from '../../shared/books-ledger-tx';
 import type { MonthCloseView } from '../../shared/books-month-close';
 import type { MailApprovalDetail } from '../../shared/mailbox';
-import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpInvoiceProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import type { OrgDetailResponse } from '../../shared/organizations';
+import type { InvoiceDetailResponse, OrgPaymentStatus } from '../../shared/payments';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
-import { shownChange, shownClaim, shownClose, shownMail, shownNotice, shownPayback, shownReopen, shownVoid, type ShownProposal } from './mcpProposals';
+import { shownChange, shownClaim, shownClose, shownInvoice, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownVoid, type ShownProposal } from './mcpProposals';
 
 /**
  * AI からの確認待ち (2027-01-01, ../../../docs/mcp.md §5.9): what the member's own AI prepared and only they may finish.
@@ -80,6 +82,10 @@ const DONE: Record<McpProposalView['body']['kind'], string> = {
   tx_void: '取引を取り消しました。',
   month_close: '月を締めました。',
   month_reopen: '月の締めを解除しました。',
+  invoice_create: '請求を作成しました。',
+  invoice_update: '請求を変更しました。',
+  invoice_void: '請求を取り消しました。',
+  invoice_restore: '請求の取り消しを戻しました。',
 };
 
 function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettled: (text: string) => void }) {
@@ -228,6 +234,12 @@ function Body({ body, busy, onPress }: BodyProps<McpProposalView['body']>) {
     case 'month_close':
     case 'month_reopen':
       return <MonthProposal body={body} busy={busy} onPress={onPress} />;
+    case 'invoice_create':
+      return <NewInvoiceProposal body={body} busy={busy} onPress={onPress} />;
+    case 'invoice_update':
+    case 'invoice_void':
+    case 'invoice_restore':
+      return <InvoiceProposal body={body} busy={busy} onPress={onPress} />;
   }
 }
 
@@ -297,6 +309,53 @@ function MonthProposal({ body, busy, onPress }: BodyProps<McpMonthProposal>) {
     <>
       <LoadStatus loader={loader} what="月の締め" compact />
       {loader.data && <Shown shown={body.kind === 'month_close' ? shownClose(body, loader.data) : shownReopen(body, loader.data)} busy={busy} onPress={onPress} />}
+    </>
+  );
+}
+
+const invoicesOf = async (orgId: string, signal: AbortSignal) =>
+  ((await api<OrgPaymentStatus>('GET', `/api/payments/organizations/${encodeURIComponent(orgId)}`, undefined, signal)).detail?.invoices ?? []).filter((i) => i.state !== 'void');
+
+const INVOICES_LINK = (
+  <p className="hint">
+    <a href="#/books/payments">請求管理の画面で開く</a>
+  </p>
+);
+
+function NewInvoiceProposal({ body, busy, onPress }: BodyProps<McpNewInvoiceProposal>) {
+  const orgId = body.invoice.orgId;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [one, live] = await Promise.all([api<OrgDetailResponse>('GET', `/api/organizations/${encodeURIComponent(orgId)}`, undefined, signal), invoicesOf(orgId, signal)]);
+      return { org: one.org, live };
+    },
+    [orgId],
+  );
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="請求先の団体" compact />
+      {loader.data && <Shown shown={shownNewInvoice(body, loader.data.org, loader.data.live)} busy={busy} onPress={onPress} />}
+      {INVOICES_LINK}
+    </>
+  );
+}
+
+function InvoiceProposal({ body, busy, onPress }: BodyProps<McpInvoiceProposal>) {
+  const id = body.invoiceId;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const { invoice } = await api<InvoiceDetailResponse>('GET', `/api/payments/invoices/${encodeURIComponent(id)}`, undefined, signal);
+      return { invoice, others: (await invoicesOf(invoice.orgId, signal)).filter((i) => i.id !== invoice.id) };
+    },
+    [id],
+  );
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="請求" compact />
+      {loader.data && <Shown shown={shownInvoice(body, loader.data.invoice, loader.data.others)} busy={busy} onPress={onPress} />}
+      {INVOICES_LINK}
     </>
   );
 }

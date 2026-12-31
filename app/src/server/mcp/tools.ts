@@ -337,7 +337,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   if (mail && has('mail:read') && has('mail:triage')) registerTriageTools({ server, run, mail, reader: mailReader, clock: deps.clock });
 
   // What only a person may finish, prepared for their press on the screen.
-  if (has('confirm:prepare')) registerConfirmTools({ server, run, read: member.read, proposals: deps.proposals, discordUserId: member.discordUserId, clientName: member.clientName, approvals: mail?.approvals && has('mail:outgoing') ? { of: mail.approvals, reader: mailReader } : null, books: Boolean(deps.books) && has('books:read'), clock: deps.clock, origin: deps.origin });
+  if (has('confirm:prepare')) registerConfirmTools({ server, run, read: member.read, proposals: deps.proposals, discordUserId: member.discordUserId, clientName: member.clientName, approvals: mail?.approvals && has('mail:outgoing') ? { of: mail.approvals, reader: mailReader } : null, books: Boolean(deps.books) && has('books:read'), invoices: Boolean(deps.books) && has('books:records'), clock: deps.clock, origin: deps.origin });
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });

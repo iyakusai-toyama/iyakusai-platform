@@ -2843,18 +2843,21 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
   });
 
   /** 会計 on the single-entry book with the member as 会計の確定 (or `accounting.view`), and 月の締め switched on. */
-  async function keeping(permission = 'accounting.confirm') {
-    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'confirm:prepare'] } });
+  async function keeping(permission = 'accounting.confirm', scopes: string[] = ['books:read', 'confirm:prepare']) {
+    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'books:records', 'confirm:prepare'] } });
     const { session, memberId } = await people();
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
-    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
-    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission, on: true } })).status).toBe(200);
+    const allow = async (which: string, on: boolean) => {
+      const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+      expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission: which, on } })).status).toBe(200);
+    };
+    await allow(permission, true);
     const books = demoBooks!.ledger;
     books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), 'month-close': true });
-    const client = await mcpClient((await connect(session, ['books:read', 'confirm:prepare'])).access_token);
+    const client = await mcpClient((await connect(session, scopes)).access_token);
     const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
     const prepare = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
-    return { session, chair, client, screen, prepare };
+    return { session, chair, allow, client, screen, prepare };
   }
 
   it('offers the decisions about money only with books:read, and prepares none for a member without 会計の確定', async () => {
@@ -3015,6 +3018,66 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     const [reopen] = await mine(session);
     expect((await press(session, reopen!)).status).toBe(200);
     expect((await screen('/api/books/ledger/month-close')).closedThrough).toBe(view.closedThrough);
+  });
+
+  it('makes, changes, withdraws and restores an invoice only when the member presses, with books:records', async () => {
+    const { session, chair, client, prepare, screen } = await keeping('accounting.confirm', ['books:records', 'confirm:prepare']);
+    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.includes('prepare'));
+    expect(names).toEqual(['board_prepare_post', 'invoices_prepare_create', 'invoices_prepare_change', 'invoices_prepare_withdraw']);
+    const { fiscalYear } = await screen('/api/payments/overview');
+    const { org } = (await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+    const live = async () => (await screen(`/api/payments/organizations/${org.id}`)).detail.invoices as { id: string; number: string; version: number; state: string; amountYen: number; dueOn: string | null; memo: string }[];
+
+    expect(textOf(await prepare('invoices_prepare_create', { orgId: org.id, issuedOn: '2026-12-10', dueOn: '2026-12-01' }))).toContain('支払の期限は請求日より後');
+    const made = jsonOf(await prepare('invoices_prepare_create', { orgId: org.id, dueOn: '2027-01-31', memo: '合成のメモ' }));
+    expect(made).toMatchObject({ what: '請求の作成', to: { org: '合成商事', kind: '協賛' }, invoice: { amountYen: 50000, dueOn: '2027-01-31' } });
+    expect(await live()).toEqual([]);
+    const [create] = await mine(session);
+    const res = await press(session, create!);
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+    // The same press again is the same invoice.
+    const again = proposalRequest(create!);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).status).toBe(200);
+    const [first, ...rest] = await live();
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ amountYen: 50000, dueOn: '2027-01-31', memo: '合成のメモ', state: 'open' });
+
+    expect(textOf(await prepare('invoices_prepare_create', { orgId: org.id }))).toContain(`もう請求 ${first!.number}`);
+    const ref = { invoiceId: first!.id, expectedVersion: first!.version };
+    expect(textOf(await prepare('invoices_prepare_change', { ...ref, expectedVersion: 99, amountYen: 1 }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 50000 }))).toContain('変わる項目がありません');
+    expect(jsonOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 60000, dueOn: null })).changes).toEqual([{ field: '請求額', before: '50,000円', after: '60,000円' }, { field: '支払の期限', before: '2027-01-31', after: '' }]);
+    const [change] = await mine(session);
+    expect((await press(session, change!)).status).toBe(200);
+    expect((await live())[0]).toMatchObject({ number: first!.number, amountYen: 60000, dueOn: null, memo: '合成のメモ' });
+
+    const now = async () => ({ invoiceId: first!.id, expectedVersion: (await screen(`/api/payments/invoices/${first!.id}`)).invoice.version as number });
+    expect(textOf(await prepare('invoices_prepare_withdraw', { ...(await now()), what: 'withdraw' }))).toContain('理由');
+    expect(textOf(await prepare('invoices_prepare_withdraw', { ...(await now()), what: 'restore' }))).toContain('取り消されていません');
+    for (const [args, state] of [[{ what: 'withdraw', reason: '二重に作成' }, 'void'], [{ what: 'restore' }, 'open']] as const) {
+      jsonOf(await prepare('invoices_prepare_withdraw', { ...(await now()), ...args }));
+      const [p] = await mine(session);
+      expect((await press(session, p!)).status).toBe(200);
+      expect((await live())[0]!.state).toBe(state);
+    }
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成商事');
+  });
+
+  it('prepares no invoice for a member who only sees the books', async () => {
+    const { session, chair, allow, prepare, screen } = await keeping('accounting.confirm', ['books:records', 'confirm:prepare']);
+    const { fiscalYear } = await screen('/api/payments/overview');
+    const { org } = (await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+    const some = (await call('POST', '/api/payments/invoices', { cookie: session, body: { clientToken: 'synthetic-invoice-0002', invoice: { orgId: org.id, number: '', amountYen: 50000, issuedOn: null, dueOn: null, payerKana: '', memo: '' } } })).json.invoice;
+    await allow('accounting.confirm', false);
+    await allow('accounting.view', true);
+    for (const [name, args] of [
+      ['invoices_prepare_create', { orgId: some.orgId }],
+      ['invoices_prepare_change', { invoiceId: some.id, expectedVersion: some.version, memo: '合成' }],
+      ['invoices_prepare_withdraw', { invoiceId: some.id, expectedVersion: some.version, what: 'withdraw', reason: '合成の理由' }],
+    ] as const) {
+      expect(textOf(await prepare(name, args)), name).toContain('請求と入金の確定');
+    }
+    expect(await mine(session)).toEqual([]);
   });
 
   it('prepares nothing for a mail in 個人情報送信モード: the assistant was not given its text', async () => {
