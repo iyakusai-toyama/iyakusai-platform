@@ -231,7 +231,7 @@ export function insertRequest(
       .run(request.id, directAt ? 'scheduled' : 'pending', request.author_id, request.mailbox_id, request.message_json, request.message_json, request.note, request.submit_token, request.send_token, now, now);
     writeAttachments(store, request.id, attachments);
     if (directAt) writeSchedule(store, request.id, { send_at: directAt, direct: 1 });
-    addHistory(store, request.id, now, request.author_id, directAt ? 'scheduled' : 'submitted', directAt);
+    addHistory(store, request.id, now, request.author_id, directAt ? 'scheduled' : 'submitted', directAt ?? (request.note || null));
     audit(store, now, request.author_id, directAt ? 'approval_scheduled' : 'approval_submitted', `${request.id} / ${request.mailbox_id}`);
   });
 }

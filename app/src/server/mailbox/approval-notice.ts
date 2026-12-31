@@ -28,7 +28,7 @@ export interface ApprovalNotice {
   subject: string;
   /** The time it is sent at, or (requested) the author's wish; null: none (2026-12-31). */
   sendAt?: string | null;
-  /** The reviewer left words for the author with the approval (never the words themselves). */
+  /** The reviewer left words for the author with the approval, or the author for the reviewers with the request (never the words themselves). */
   hasComment?: boolean;
   /** Scheduled mail that needed no approval. */
   direct?: boolean;
@@ -51,7 +51,7 @@ export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string 
   const at = notice.sendAt ? sendAtLabel(notice.sendAt, now) : null;
   const comment = notice.hasComment ? `${by}からの申し送りがあります。` : '';
   const text: Record<ApprovalNoticeKind, () => string[]> = {
-    requested: () => [`📨 メールの承認依頼が届きました（書いた人：${notice.authorName}／${box}）。`, ...(at ? [`希望の送信日時：${at}`] : []), `内容を確かめて、承認か差し戻しをしてください。${where}`],
+    requested: () => [`📨 メールの承認依頼が届きました（書いた人：${notice.authorName}／${box}）。`, ...(at ? [`希望の送信日時：${at}`] : []), `${comment}内容を確かめて、承認か差し戻しをしてください。${where}`],
     approved: () => [`✅ 依頼したメール（${box}）が ${by}に承認され、送信されました。`, `${comment}${where}`],
     scheduled: () => [`✅ 依頼したメール（${box}）が ${by}に承認されました。${at} に送信します。`, `${comment}${where}`],
     returned: () => [`↩️ 依頼したメール（${box}）が ${by}から差し戻されました。`, `理由を確かめて、直して出し直すか取り下げてください。${where}`],

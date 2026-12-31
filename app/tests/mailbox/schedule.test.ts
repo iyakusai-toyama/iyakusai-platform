@@ -9,6 +9,7 @@ import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
+import { parseRawMail } from '../../src/server/mailbox/parse.js';
 import { SmtpError, type MailTransport } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../src/shared/mailSchedule.js';
@@ -193,7 +194,7 @@ describe('how many requests wait', () => {
     expect((await call('GET', '/api/mail/approvals', { cookie: member.cookie })).json.mine).toHaveLength(25);
   });
 
-  it('does not count approved mail against the 30 direct sends an hour, and still limits those', async () => {
+  it('refuses no mail for how many went out this hour, and tells the sender above 30 of their own', async () => {
     const { chair, member } = await people();
     for (let i = 0; i < 33; i += 1) {
       const asked = (await submit(member.cookie)).json;
@@ -201,9 +202,18 @@ describe('how many requests wait', () => {
     }
     expect(sent).toHaveLength(33);
     await grant(chair.cookie, { userId: member.id, mailboxId: 'sponsorship', send: true });
-    for (let i = 0; i < 30; i += 1) expect((await send(member.cookie)).status).toBe(200);
-    expect((await send(member.cookie)).json.error).toBe('too_many_sends');
-    expect(sent).toHaveLength(63);
+    // The approved ones were looked at one by one: they are not in the count.
+    for (let i = 0; i < 30; i += 1) {
+      const res = await send(member.cookie);
+      expect(res.status).toBe(200);
+      expect(res.json).not.toHaveProperty('recentSends');
+    }
+    for (const count of [31, 32]) {
+      const res = await send(member.cookie);
+      expect(res.status).toBe(200);
+      expect(res.json.recentSends).toBe(count);
+    }
+    expect(sent).toHaveLength(65);
   }, 60_000);
 });
 
@@ -233,6 +243,34 @@ describe('the words to the author with an approval', () => {
     expect((await act(chair.cookie, asked.id, 'approve', { expectedVersion: 1, sendAt: null, comment: '  ' })).json.approvalComment).toBeNull();
     await eventually(() => expect(notices).toHaveLength(2));
     expect(notices[1]!.body.text).not.toContain('申し送り');
+  });
+});
+
+describe('the words to the reviewers with a request', () => {
+  it('shows them to the reviewers, keeps them in the history, and the notice says they are there without them', async () => {
+    const { chair, member } = await people();
+    actors.set(chair.id, 'discord-1000000000000000001').set(member.id, 'discord-1000000000000000002');
+    const note = `昨年と同じ相手先です。${'あ'.repeat(900)}`;
+    const asked = await submit(member.cookie, { note: `  ${note}\n` });
+    expect(asked.status).toBe(201);
+    const seen = await read(chair.cookie, asked.json.id);
+    expect(seen.note).toBe(note);
+    expect(seen.history[0]).toMatchObject({ action: 'submitted', actorName: '合成 太郎', detail: note });
+    await eventually(() => expect(notices).toHaveLength(1));
+    expect(notices[0]!.body.text).toContain('合成 太郎 さんからの申し送りがあります。');
+    expect(JSON.stringify(notices)).not.toContain('昨年と同じ');
+    // The other side gets the mail only.
+    expect((await act(chair.cookie, asked.json.id, 'approve', { expectedVersion: 1, sendAt: null })).json.state).toBe('sent');
+    expect((await parseRawMail(Buffer.from(sent[0]!.raw))).text).not.toContain('昨年と同じ');
+  });
+
+  it('are left out of the notice and the history when the author writes none', async () => {
+    const { chair, member } = await people();
+    actors.set(chair.id, 'discord-1000000000000000001').set(member.id, 'discord-1000000000000000002');
+    const asked = (await submit(member.cookie, { note: '  ' })).json;
+    expect((await read(chair.cookie, asked.id)).history[0]).toMatchObject({ action: 'submitted', detail: null });
+    await eventually(() => expect(notices).toHaveLength(1));
+    expect(notices[0]!.body.text).not.toContain('申し送り');
   });
 });
 

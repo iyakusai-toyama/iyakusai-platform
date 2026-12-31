@@ -474,14 +474,14 @@ export function MailApprovalDetailView({
       {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
 
       {detail.approvalComment && (
-        <section className="approval-note-box" aria-label="申し送り" data-testid="approval-handover">
-          <h3 className="section-label">申し送り（{detail.decidedByName ?? '校閲者'}）</h3>
+        <section className="approval-note-box" aria-label="書いた人への申し送り" data-testid="approval-handover">
+          <h3 className="section-label">書いた人への申し送り（{detail.decidedByName ?? '校閲者'}）</h3>
           <p className="mail-text">{detail.approvalComment}</p>
         </section>
       )}
       {detail.note && (
-        <section className="approval-note-box" aria-label="校閲者へのひとこと">
-          <h3 className="section-label">校閲者へのひとこと（{detail.authorName}）</h3>
+        <section className="approval-note-box" aria-label="校閲者への申し送り" data-testid="approval-request-note">
+          <h3 className="section-label">校閲者への申し送り（{detail.authorName}）</h3>
           <p className="mail-text">{detail.note}</p>
         </section>
       )}
@@ -641,7 +641,7 @@ export function MailApprovalDetailView({
                 )}
               </fieldset>
               <div className="approval-handover">
-                <label htmlFor="approval-handover-text">申し送り（任意）</label>
+                <label htmlFor="approval-handover-text">書いた人への申し送り（任意）</label>
                 <textarea id="approval-handover-text" rows={2} value={handover} maxLength={MAIL_APPROVAL_COMMENT_MAX} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="approval-handover-hint" data-testid="approval-handover-text" />
                 <p className="field-hint" id="approval-handover-hint">
                   書いた人に伝えたいことがあれば書きます。書いた人とこの受信箱の校閲者に見えます。相手には送信されません。
@@ -795,7 +795,7 @@ export function MailApprovalDetailView({
                 {h.action === 'edited' && h.detail ? `（${h.detail}）` : ''}
                 {(h.action === 'scheduled' || h.action === 'rescheduled') && h.detail ? `（${sendAtLabel(h.detail)}）` : ''}
               </span>
-              {(h.action === 'returned' || h.action === 'approved' || h.action === 'send_failed') && h.detail && <span className="approval-comment">{h.detail}</span>}
+              {['submitted', 'resubmitted', 'returned', 'approved', 'send_failed'].includes(h.action) && h.detail && <span className="approval-comment">{h.detail}</span>}
               <span className="history-meta">
                 {h.actorName}・{fmtDate(h.at)}
               </span>

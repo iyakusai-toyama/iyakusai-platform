@@ -306,7 +306,7 @@ describe('organizations: batch mail', () => {
     ...extra,
   });
 
-  /** Sends until the screen would stop: nothing pending, or the hourly limit reached. */
+  /** Sends until the screen would stop: nothing pending, or a stop. */
   async function sendAll(cookie: string, batchId: string) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let last: { status: number; json: any } = { status: 0, json: null };
@@ -409,25 +409,21 @@ describe('organizations: batch mail', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('stops at the hourly limit of sending and keeps the rest pending for a later request', async () => {
+  it('sends to more than 30 organizations in one batch, and goes on in the next one within the hour', async () => {
     const { member } = await setup2();
     const ids: string[] = [];
-    for (let i = 0; i < 31; i += 1) {
+    for (let i = 0; i < 33; i += 1) {
       const contact = await contactId(member.cookie, `合成 担当${i}`, `person${i}@partner.example`);
       ids.push((await call('POST', '/api/organizations', { cookie: member.cookie, body: organization({ name: `合成団体${i}`, contactId: contact }) })).json.org.id as string);
     }
-    const first = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody(ids.slice(0, 30)) });
+    const first = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody(ids.slice(0, 32)) });
+    expect(first.status).toBe(201);
     const done = await sendAll(member.cookie, first.json.id);
-    expect(done.json).toMatchObject({ stopped: false, batch: { status: 'done', counts: { sent: 30 } } });
+    expect(done.json).toMatchObject({ stopped: false, batch: { status: 'done', counts: { sent: 32 } } });
 
-    const second = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody([ids[30]!]) });
-    const limited = await call('POST', `/api/organizations/mail/batches/${second.json.id}/send`, { cookie: member.cookie, body: { includeFailed: false } });
-    expect(limited.json).toMatchObject({ stopped: true, batch: { status: 'partial', counts: { pending: 1 } } });
-    expect(limited.json.batch.notice).toContain('上限');
-    expect(sent).toHaveLength(30);
-    // The same request again while the limit still holds: nothing more goes out.
-    await call('POST', `/api/organizations/mail/batches/${second.json.id}/send`, { cookie: member.cookie, body: { includeFailed: false } });
-    expect(sent).toHaveLength(30);
+    const second = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: batchBody([ids[32]!]) });
+    expect((await sendAll(member.cookie, second.json.id)).json).toMatchObject({ stopped: false, batch: { status: 'done', counts: { sent: 1 } } });
+    expect(sent).toHaveLength(33);
   });
 });
 
@@ -457,7 +453,7 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     ...extra,
   });
 
-  /** Sends until nothing is pending (or the hourly limit or a stop ends it). */
+  /** Sends until nothing is pending (or a stop ends it). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async function sendAllOf(cookie: string, batchId: string): Promise<{ status: number; json: any }> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -525,16 +521,6 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     const rename = await call('PUT', `/api/organizations/${other.json.org.id}`, { cookie: member.cookie, body: { expectedVersion: 1, organization: organization({ name: '合成 同じ団体' }) } });
     expect(rename.status).toBe(409);
     expect((await call('POST', '/api/organizations', { cookie: member.cookie, body: organization({ name: '合成 同じ団体', fiscalYear: 2025 }) })).status).toBe(201);
-  });
-
-  it('explains the limit of 30 organizations in one batch when 31 are chosen', async () => {
-    const { member } = await linkedOrgs(0);
-    const ids: string[] = [];
-    for (let i = 0; i < 31; i += 1) ids.push((await call('POST', '/api/organizations', { cookie: member.cookie, body: organization({ name: `合成団体${i}` }) })).json.org.id as string);
-    const res = await call('POST', '/api/organizations/mail/batches', { cookie: member.cookie, body: draftBody(ids) });
-    expect(res.status).toBe(422);
-    expect(res.json.message).toContain('30 団体まで');
-    expect(res.json.message).toContain('31');
   });
 
   it('keeps the row numbers of the sheet, and refuses a commit whose plan changed since the dry run', async () => {
@@ -637,7 +623,8 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     const meta = await call('GET', '/api/organizations/meta', { cookie: member.cookie });
     expect(meta.json.mail).toMatchObject({ enabled: true, readable: true });
     expect(meta.json.mail).not.toHaveProperty('bcc');
-    expect(meta.json.limits).toMatchObject({ batch: 30, attachments: 10 });
+    expect(meta.json.limits).toMatchObject({ attachments: 10 });
+    expect(meta.json.limits).not.toHaveProperty('batch');
     expect(JSON.stringify(meta.json)).not.toContain(ARCHIVE);
   });
 

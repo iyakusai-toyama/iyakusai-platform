@@ -5,6 +5,7 @@ import {
   MAIL_SUBJECT_MAX,
   parseRecipient,
   APPROVAL_NEEDED,
+  MANY_SENDS_AN_HOUR,
   SEND_DUPLICATE,
   SEND_UNKNOWN,
   splitRecipients,
@@ -32,7 +33,6 @@ import { messageIdFor, type MailboxStore } from './store.js';
 // Server logs never get addresses, subjects or text: the audit row has the send's ID, mailbox and count.
 
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
-const SENDS_PER_HOUR = 30;
 const MAX_REFERENCES = 20;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -140,10 +140,12 @@ export class MailSender {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
     if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
     // The same message again (an answer lost on the way): the earlier result first, before any check that
-    // could now refuse it (the hourly limit counts that very message).
+    // could now refuse it (the grant may be gone).
     const known = this.known(user, request.clientToken, now);
     if (known) return known;
-    return this.deliver(user, [user], this.directMailbox(user, request.mailboxId), request, attachments, now, true, dueFrom);
+    const result = await this.deliver(user, [user], this.directMailbox(user, request.mailboxId), request, attachments, now, dueFrom);
+    const recentSends = this.store.sendsSince(user.id, new Date(now.getTime() - 3_600_000).toISOString());
+    return recentSends > MANY_SENDS_AN_HOUR ? { ...result, recentSends } : result;
   }
 
   /** The earlier result of this message (its clientToken), or null when it was never sent (or the server refused it). */
@@ -165,9 +167,8 @@ export class MailSender {
 
   /**
    * The one send of an approved request (approval.ts): From a mailbox the server can send from, with the author as
-   * the sender of record (the send's row, the thread's status and the reply wait are theirs). The hourly limit is not
-   * for these (2026-12-31: a reviewer looked at each one). `request.clientToken` is the request's own token, so
-   * approving twice never sends twice. `approver`: null when their account is gone by the time a scheduled mail goes.
+   * the sender of record (the send's row, the thread's status and the reply wait are theirs). `request.clientToken` is
+   * the request's own token, so approving twice never sends twice. `approver`: null when their account is gone by the time a scheduled mail goes.
    * `dueFrom` as in sendMail.
    */
   async sendApproved(author: User, approver: User | null, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date = now): Promise<MailSendResponse> {
@@ -176,7 +177,7 @@ export class MailSender {
     if (known && known.status !== 'failed') return this.answerKnown(author, request.clientToken, now);
     const from = this.sendableMailbox(request.mailboxId);
     if (!from) throw new DomainError('forbidden', 'この受信箱のアドレスからは送信できない設定です。');
-    return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, false, dueFrom);
+    return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, dueFrom);
   }
 
   /**
@@ -237,16 +238,13 @@ export class MailSender {
     return { toOnce, ccOnce, bccOnce, count, subject, replyTo };
   }
 
-  /** Sends one checked mail with `user` as the sender of record. `limited`: the hourly limit applies (mail nobody approved). */
-  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, limited: boolean, dueFrom: Date): Promise<MailSendResponse> {
+  /** Sends one checked mail with `user` as the sender of record. */
+  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, dueFrom: Date): Promise<MailSendResponse> {
     const replyDue = request.replyDue ?? null;
     this.checkDue(dueHolders, from, replyDue, dueFrom);
     const { toOnce, ccOnce, bccOnce, count, subject, replyTo } = this.prepare(from, request, attachments);
 
     const reply = request.replyToReceiptId ? this.replyContext(request.replyToReceiptId) : null;
-    if (limited && this.store.sendsSince(user.id, new Date(now.getTime() - 3_600_000).toISOString()) >= SENDS_PER_HOUR) {
-      throw new HttpError(429, { error: 'too_many_sends', message: `送信は 1 時間に ${SENDS_PER_HOUR} 通までです。時間をおいてから送ってください。` });
-    }
 
     const messageId = newMessageId(from.address);
     let raw: Buffer;

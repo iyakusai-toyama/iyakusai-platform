@@ -339,7 +339,7 @@ describe('asking, approving and sending', () => {
     expect((await submit(member.cookie, { replyToReceiptId: 'rc_0000000000000000' })).status).toBe(404);
     // A reply deadline needs the mailbox's edit grant, as on a send.
     expect((await submit(member.cookie, { replyDue: '2099-01-01' })).status).toBe(403);
-    expect((await submit(member.cookie, { note: 'あ'.repeat(501) })).status).toBe(422);
+    expect((await submit(member.cookie, { note: 'あ'.repeat(1001) })).status).toBe(422);
     expect((await call('GET', '/api/mail/approvals', { cookie: member.cookie })).json.mine).toEqual([]);
   });
 
@@ -387,6 +387,8 @@ describe('returning, changing and withdrawing', () => {
     expect(p.text).toContain('直した本文です。');
     expect(p.attachments.map((a) => a.filename)).toEqual(['申込書.pdf', '新しい案内.txt']);
     expect(approved.json.history.map((h: { action: string }) => h.action)).toEqual(['submitted', 'returned', 'resubmitted', 'approved', 'sent']);
+    // The words of each round stay in the history: the request itself keeps the last ones only.
+    expect(approved.json.history.find((h: { action: string }) => h.action === 'resubmitted').detail).toBe('直しました。');
   });
 
   it('lets a reviewer change the mail before approving, and shows the author what was changed', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { OrgMailBatch, OrgMeta, OrgTemplateView } from '../../../shared/organizations';
+import { MANY_ORGANIZATIONS, type OrgMailBatch, type OrgMeta, type OrgTemplateView } from '../../../shared/organizations';
 import { api, apiForm, toFailure } from '../../api';
 
 // The batch mail (一斉送信・差し込み) to the checked organizations, in four steps: 作成 (the text with placeholders),
@@ -161,7 +161,7 @@ export function OrganizationMail({
   };
 
   /**
-   * Sends: the screen repeats the request (five messages each) until nothing is pending, or the hourly limit stops it.
+   * Sends: the screen repeats the request (five messages each) until nothing is pending, or the server stops it.
    * A retry walks the batch forward (afterIndex), so each failed message is tried once in this retry.
    */
   const send = async (retry: boolean) => {
@@ -239,11 +239,16 @@ export function OrganizationMail({
           <div className="pane-title">
             <h2>団体へ一斉送信</h2>
             <span className="pane-sub">
-              {ids.length} 団体（上限 {meta.limits.batch} 団体）
+              {ids.length} 団体
             </span>
           </div>
         </div>
         <p className="hint">選んだ団体: {chosen.join('、')}</p>
+        {ids.length > MANY_ORGANIZATIONS && (
+          <p className="status warning" role="status" data-testid="org-mail-many">
+            {ids.length} 団体に送信します。選んだ団体に間違いがないか確認してください。
+          </p>
+        )}
         {error && (
           <p className="status error" role="alert">
             {error}
