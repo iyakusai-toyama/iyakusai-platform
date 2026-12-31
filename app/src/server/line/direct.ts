@@ -21,21 +21,24 @@ export interface DirectBatchInput {
   publicDays: LinePublicDays;
 }
 
-/** Checks a whole batch before anything goes out, and answers with the texts as they are sent (the file links added). */
-export function prepareDirect(state: LineState, user: User, input: DirectBatchInput, messages: { title: string; line: number; conversationId: string; body: string }[], quota: PreviewQuota | null, nowMs: number, ctx: SendContext): { bodies: string[]; until: string | null } {
+/**
+ * Checks a whole batch before anything goes out, and answers with the texts as they are sent (the file links added).
+ * `line` null: the one message of a connection's request, which is no row of a table.
+ */
+export function prepareDirect(state: LineState, user: User, input: DirectBatchInput, messages: { title: string; line: number | null; conversationId: string; body: string }[], quota: PreviewQuota | null, nowMs: number, ctx: SendContext): { bodies: string[]; until: string | null } {
   const a = sendingAccount(state, user, input.accountId);
   const images = imagesOf(state, user, a.id, input.imageIds, nowMs, ctx);
   const files = filesOf(state, user, a.id, input.fileIds, nowMs, ctx);
   const targets = new Set(broadcastTargets(state, a.id).map((c) => c.id));
   let until: string | null = null;
   const bodies = messages.map((m) => {
-    if (!targets.has(m.conversationId)) throw new DomainError('validation', `${m.line} 行目「${m.title}」の相手には送信できません（友だち解除など）。画面を再読み込みして、選び直してください。`, { field: 'rows' });
+    if (!targets.has(m.conversationId)) throw new DomainError('validation', m.line === null ? 'この相手には送信できません（友だち解除など）。' : `${m.line} 行目「${m.title}」の相手には送信できません（友だち解除など）。画面を再読み込みして、選び直してください。`, { field: 'rows' });
     try {
       const out = attachedText(normalizeReplyBody(m.body, images.length + files.length > 0), images, files, input.publicDays, nowMs);
       until = out.until;
       return out.text;
     } catch (err) {
-      if (err instanceof DomainError && err.code === 'validation') throw new DomainError('validation', `${m.line} 行目「${m.title}」：${err.message}`, { field: 'body' });
+      if (m.line !== null && err instanceof DomainError && err.code === 'validation') throw new DomainError('validation', `${m.line} 行目「${m.title}」：${err.message}`, { field: 'body' });
       throw err;
     }
   });
@@ -59,6 +62,7 @@ export const mayHaveArrived = (intent: OutboxIntent) => intent.status !== 'accep
  */
 export function nextTry(intent: OutboxIntent, nowMs: number): 'same' | 'new' | 'none' {
   if (intent.status === 'accepted') return 'none';
+  if (intent.handedBack) return 'new';
   const open = retryWindowOpen(intent, nowMs);
   if (mayHaveArrived(intent)) return open && intent.status !== 'manual_review' ? 'same' : 'none';
   const last = intent.attempts.at(-1)!.outcome;

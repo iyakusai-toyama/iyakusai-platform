@@ -29,6 +29,7 @@ import { screenMail, screenPrivateMail } from '../../shared/mailScreen';
 import { api, apiForm, fmtDate, fmtListDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { BatchRow, MoreBatches, useBatches } from './connect/BatchList';
+import { GasQueue } from './connect/GasQueue';
 import { LoadStatus } from './LoadStatus';
 import { RecipientInput } from './RecipientInput';
 import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
@@ -104,6 +105,7 @@ export function MailApprovalList({
   selectedId,
   onSelect,
   onBack,
+  onChanged,
   mock = false,
   batches: withBatches = false,
 }: {
@@ -111,9 +113,11 @@ export function MailApprovalList({
   selectedId: string | null;
   onSelect: (id: string) => void;
   onBack: () => void;
+  /** Something of 「連携からの送信待ち」 was sent or discarded. */
+  onChanged: () => void;
   /** The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信). */
   mock?: boolean;
-  /** The server has 差し込み送信 (2026-12-31): its batches are listed here too. */
+  /** The server has 差し込み送信 (2026-12-31): its batches are listed here too, and what the connections asked for (2027-01-01). */
   batches?: boolean;
 }) {
   const [doneCount, setDoneCount] = useState(MAIL_APPROVALS_DONE_STEP);
@@ -130,6 +134,8 @@ export function MailApprovalList({
   const batchLoader = useBatches('mail', withBatches, refresh);
   const batches = batchLoader.data;
   const waiting = batches ? [...batches.review, ...batches.open] : [];
+  const merges = waiting.filter((b) => !b.asked);
+  const asked = waiting.filter((b) => b.asked);
   const batchSection = (id: string, title: string, items: BatchSummary[], hint?: string) => (
     <section className="approval-section" aria-labelledby={`approval-${id}-title`} data-testid={`approval-${id}`}>
       <h3 className="section-label" id={`approval-${id}-title`}>
@@ -173,7 +179,9 @@ export function MailApprovalList({
       <LoadStatus loader={list} what="承認待ちのメール" compact />
       {/* Looked at again every few seconds while one is being sent: only a failure is said. */}
       {batchLoader.error && <LoadStatus loader={batchLoader} what="差し込み送信" compact />}
-      {waiting.length > 0 && batchSection('batches', '差し込み送信', waiting)}
+      {withBatches && <GasQueue kind="mail" refresh={refresh} onChanged={onChanged} mock={mock} />}
+      {asked.length > 0 && batchSection('asked', '連携からの送信（承認待ち）', asked)}
+      {merges.length > 0 && batchSection('batches', '差し込み送信', merges)}
       {data && (
         <>
           {data.reviewer && data.review.length === 0 && (batches?.review.length ?? 0) === 0 && <p className="empty">あなたの承認を待っているメールはありません。</p>}

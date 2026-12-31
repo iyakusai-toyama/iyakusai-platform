@@ -1,4 +1,5 @@
 import type { BatchKind, LineBatchRequest, MailBatchRequest } from '../../shared/connect.js';
+import type { GasAccount } from '../../shared/gasConnect.js';
 import type { User } from '../domain/types.js';
 import type { OutgoingAttachment } from '../mailbox/compose.js';
 
@@ -36,8 +37,11 @@ interface Port {
   box(id: string): BatchBox | null;
   /** 「名前 <address>」, or the conversation's name now. */
   recipientLabel(recipient: string[]): string;
+  integrationAccounts(user: User): GasAccount[];
   /** What its record says of a message that is not being handed over now: it went out, it may have, or (null) it did not. */
   known(token: string): KnownOutcome | null;
+  /** Its message did not go out and will be sent anew by a person (gas.ts): its record is not tried again from elsewhere. */
+  handBack(token: string): void;
 }
 
 export interface MailPort extends Port {
@@ -71,11 +75,13 @@ export interface MailJob {
   now: Date;
   /** The day the reply deadline was checked against. */
   dueFrom: Date;
+  automated?: boolean;
 }
 
 export interface LinePort extends Port {
-  /** Rights, recipients, the texts' length and the month's counts for the whole batch; answers with the texts as sent. */
-  prepare(user: User, request: Omit<LineBatchRequest, 'clientToken' | 'rows' | 'source' | 'columns' | 'skipped'>, messages: (PreparedMessage & { conversationId: string })[]): Promise<{ bodies: string[]; until: string | null }>;
+  integrationRecipient(user: User, accountId: string, name: string): string;
+  /** Rights, recipients, the texts' length and the month's counts for the whole batch; answers with the texts as sent. `line` null: of no table. */
+  prepare(user: User, request: Omit<LineBatchRequest, 'clientToken' | 'rows' | 'source' | 'columns' | 'skipped'>, messages: (Omit<PreparedMessage, 'line'> & { line: number | null; conversationId: string })[]): Promise<{ bodies: string[]; until: string | null }>;
   send(job: LineJob): Promise<SendOutcome>;
   usage(user: User, accountId: string): Promise<{ used: number | null; limit: number | null }>;
 }

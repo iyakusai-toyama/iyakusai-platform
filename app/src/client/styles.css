@@ -2040,6 +2040,42 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .chip.batch-item-unknown { background: var(--amber-bg); color: var(--amber); }
 .chip.batch-item-waiting, .chip.batch-item-sending { background: var(--info-bg); color: var(--navy); }
 .chip.batch-item-canceled { background: var(--neutral-bg); color: var(--muted); }
+/* What the committee's Google Apps Script asked for (2027-01-01): what waits for a person, and the connections. */
+.gas-connection { margin-top: 10px; }
+.gas-connection-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 6px; }
+.gas-connection-head h4, .gas-connection-head h5 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.gas-connection-head h4 .hint, .gas-connection-head h5 .hint { margin-left: 8px; font-weight: 400; }
+.gas-ask { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.gas-ask p { margin: 0; }
+.gas-form { padding: 4px 0 12px; }
+.gas-form > .status { margin: 0; }
+.gas-unknown { margin: 6px 0; }
+.gas-unknown > .status { margin: 0 0 4px; }
+.gas-sending { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.gas-sending li { overflow-wrap: anywhere; }
+.gas-sending .hint { margin-left: 8px; }
+.gas-settings { display: grid; gap: 10px; max-width: 720px; }
+.gas-settings h4 { margin: 10px 0 0; }
+.gas-settings > .status, .gas-settings > p { margin: 0; }
+.gas-connections { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.gas-connections > li { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.gas-connections h5 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.gas-connections .facts, .gas-connections .status, .gas-connections .hint, .gas-connections .gas-ask { margin: 0; }
+.chip.gas-stopped { background: var(--amber-bg); color: var(--amber); }
+.gas-mode { display: grid; gap: 4px; justify-items: start; }
+.gas-mode > label { font-size: 14px; font-weight: 700; }
+.gas-mode select { max-width: 100%; font-size: 16px; }
+.gas-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.gas-recent li { overflow-wrap: anywhere; }
+.gas-settings .status.gas-key { display: grid; gap: 8px; justify-items: start; }
+.gas-key p { margin: 0; }
+.gas-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.gas-settings code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.gas-key .gas-copy code { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 15px; }
+.gas-script summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--blue); font-weight: 700; }
+.gas-script ol { margin: 0 0 10px; padding-left: 1.6em; display: grid; gap: 4px; }
+.gas-script pre { max-height: 24rem; overflow: auto; margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 13px; line-height: 1.6; }
+@media (max-width: 900px) { .gas-settings button, .gas-queue button, .gas-settings select { min-height: 44px; } }
 /* Images (up to four) and files sent as links with an official LINE message (2026-11-10). */
 .line-attach-images, .compose-files .line-attach-images { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .line-attach-images li { display: grid; gap: 2px; justify-items: start; }

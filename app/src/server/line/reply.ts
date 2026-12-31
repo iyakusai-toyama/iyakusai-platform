@@ -626,6 +626,7 @@ export function beginRetry(state: LineState, user: User, intentId: string, expec
   if (intent.status === 'accepted') throw new DomainError('conflict', '受付済みのため再送しません。');
   if (intent.status === 'manual_review') throw new DomainError('conflict', '要確認の送信は自動では再送できません。内容を確認し、新しい返信として作成してください。');
   if (intent.broadcastId) throw new DomainError('conflict', BROADCAST_NO_RETRY);
+  if (intent.handedBack) throw new DomainError('conflict', HANDED_BACK_NO_RETRY);
   const last = intent.attempts[intent.attempts.length - 1]!;
   if (intent.status === 'failed' && !mayHaveArrived && (last.outcome === null || !RETRYABLE.has(last.outcome))) {
     throw new DomainError('conflict', 'この失敗は再試行できません。内容を確認し、新しい返信として作成してください。');
@@ -667,6 +668,8 @@ export function beginRetry(state: LineState, user: User, intentId: string, expec
 
 export const BROADCAST_NO_RETRY = '一斉送信は 1 人ずつの再試行はしません。結果を確認してから、必要なら新しく送信してください。';
 
+export const HANDED_BACK_NO_RETRY = 'この内容は「連携からの送信待ち」に戻しました。そこから送信してください。';
+
 export const STATUS_LABEL: Record<OutboxView['status'], string> = {
   pending: '送信処理中（模擬）',
   accepted: '受付済み（模擬）',
@@ -681,7 +684,7 @@ export function outboxView(intent: OutboxIntent, names: (id: string) => string, 
   const status = intent.status === 'pending' && !inFlight ? 'unknown' : intent.status;
   const lastOutcome = last.outcome ?? (status === 'unknown' ? 'unknown' : null);
   const windowOpen = nowMs - Date.parse(intent.attempts[0]!.startedAt) < RETRY_KEY_SAFE_WINDOW_MS;
-  const retryable = !intent.broadcastId && !inFlight && (status === 'unknown' || (status === 'failed' && lastOutcome !== null && RETRYABLE.has(lastOutcome)));
+  const retryable = !intent.broadcastId && !intent.handedBack && !inFlight && (status === 'unknown' || (status === 'failed' && lastOutcome !== null && RETRYABLE.has(lastOutcome)));
   const mock = intent.connector === 'mock';
   let note: string;
   switch (status) {
@@ -705,6 +708,7 @@ export function outboxView(intent: OutboxIntent, names: (id: string) => string, 
   }
   if (retryable && !windowOpen) note += ' 再送キーの有効期間を過ぎているため、再試行すると要確認になります。';
   if (intent.broadcastId && (status === 'failed' || status === 'unknown')) note += ` ${BROADCAST_NO_RETRY}`;
+  if (intent.handedBack) note = `${intent.statusReason ?? '送信されていません。'} ${HANDED_BACK_NO_RETRY}`;
   return {
     id: intent.id,
     conversationId: intent.conversationId,

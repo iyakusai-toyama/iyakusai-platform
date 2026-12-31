@@ -291,3 +291,67 @@ test('at 375 pixels a LINE row with several possible conversations needs an expl
   await tickIfAsked(form, 'broadcast-confirm');
   await submitBatch(page, 'line', 'broadcast-send');
 });
+
+// 設定 › 外部との連携 and 「連携からの送信待ち」 (2027-01-01): what a program asks for with the key of a connection.
+const askedMail = (page: Page, key: string, id: string, changes: Record<string, unknown> = {}) =>
+  page.request.post('/v1/connect/mail', { headers: { Authorization: `Bearer ${key}` }, data: { requestId: id, to: `${id}@partner.example`, subject: `${id} の受付`, body: '受け付けました。', ...changes } });
+
+test('a connection is made, its key is shown once, and what the program asks for is corrected, sent and discarded', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.goto('/#/settings/connect');
+  const settings = page.getByTestId('gas-settings');
+  await settings.getByTestId('gas-name').fill('合成フォームの受付');
+  await settings.getByTestId('gas-account').selectOption('mail:mbx-billing');
+  await settings.getByTestId('gas-create-yes').click();
+  const shown = settings.getByTestId('gas-key-value');
+  await expect(shown).toBeInViewport();
+  const key = (await shown.textContent())!;
+  await settings.getByTestId('gas-key').getByRole('button', { name: '閉じる' }).click();
+  await expect(shown).toHaveCount(0);
+  await settings.getByText('GAS に貼り付けるコード', { exact: true }).click();
+  await expect(settings.getByTestId('gas-script')).toContainText(`const IYAKUSAI_APP = '${new URL(page.url()).origin}';`);
+  for (const id of ['first', 'second', 'third']) expect((await askedMail(page, key, id)).status()).toBe(202);
+  expect((await askedMail(page, `${key.slice(0, -4)}AAAA`, 'wrong')).status()).toBe(401);
+
+  await page.goto('/#/all?approval=list');
+  const mine = page.getByTestId('gas-queue-connection').filter({ hasText: '合成フォームの受付' });
+  await expect(mine.getByTestId('gas-waiting')).toHaveCount(3);
+  await mine.getByTestId('gas-show').first().click();
+  await mine.getByTestId('gas-to').fill('');
+  await mine.getByTestId('gas-send').click();
+  await expect(mine.getByTestId('gas-form')).toContainText('宛先を入力してください。');
+  await mine.getByTestId('gas-to').fill('corrected@partner.example');
+  await mine.getByTestId('gas-send').click();
+  await expect(mine.getByTestId('gas-waiting')).toHaveCount(2);
+
+  // What is half written stays, and is not part of 「すべて」.
+  await mine.getByTestId('gas-show').first().click();
+  await mine.getByTestId('gas-body').fill('書きかけの本文');
+  await mine.getByTestId('gas-discard-all').click();
+  await expect(mine.getByTestId('gas-ask')).toContainText('書きかけのある 1 件は含みません');
+  await mine.getByTestId('gas-ask-yes').click();
+  await expect(mine.getByTestId('gas-waiting')).toHaveCount(1);
+  await expect(mine.getByTestId('gas-body')).toHaveValue('書きかけの本文');
+  await mine.getByTestId('gas-discard').click();
+  await mine.getByTestId('gas-discard-yes').click();
+  await expect(mine).toHaveCount(0);
+  await expect(page.getByTestId('gas-told')).toContainText('破棄しました');
+});
+
+test('at 375 pixels the settings and the list of 外部との連携 fit the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await loginAs(page, 'u-full');
+  const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.goto('/#/settings/connect');
+  await expect(page.getByTestId('gas-connection')).toHaveCount(1);
+  await page.getByTestId('gas-rotate').click();
+  await page.getByTestId('gas-step-yes').click();
+  await expect(page.getByTestId('gas-key-value')).toBeVisible();
+  await page.getByText('GAS に貼り付けるコード', { exact: true }).click();
+  await fits();
+  await page.goto('/#/all?approval=list');
+  await expect(page.getByTestId('gas-waiting')).toHaveCount(2);
+  await page.getByTestId('gas-show').first().click();
+  await page.getByTestId('gas-send-all').click();
+  await fits();
+});
