@@ -1,12 +1,14 @@
 import { addDays, jstDate } from '../../shared/calendar.js';
-import { jstMidnight, type AvailabilityState } from '../../shared/availability.js';
+import { AVAILABILITY_PHONE, jstMidnight, type AvailabilityState } from '../../shared/availability.js';
 import { FreeBusyError, type CalendarFreeBusy, type FreeBusySource } from './google.js';
+import { mergePhoneBusy, type BusyPeriod, type PhoneBusy } from './phone.js';
 import type { AvailabilityStore } from './store.js';
 
 // The busy periods of the connected calendars, read from Google every few minutes and kept in memory only: they are
 // never written to a file, so a restart starts empty (the first read runs at once) and nothing old survives a
 // disconnect. A calendar Google says is not shared any more loses its periods at once. A read that fails keeps the
 // last good periods for a while (shown as 'stale' with their time), then drops them: a failure never reads as free.
+// A member's iPhone sends its own once a day instead (phone.ts); those are kept in a file (store.ts) and are not read here.
 
 /** Periods older than this are dropped even if every later read failed. */
 const DROP_AFTER_MS = 12 * 3600_000;
@@ -17,6 +19,8 @@ const DROP_AFTER_MS = 12 * 3600_000;
  */
 export const BACK_DAYS = 62;
 const READ_CHUNK_DAYS = 60;
+const PHONE_STALE_MS = AVAILABILITY_PHONE.staleHours * 3600_000;
+const PHONE_DROP_MS = AVAILABILITY_PHONE.dropDays * 86_400_000;
 
 export interface AvailabilityServiceOptions {
   store: AvailabilityStore;
@@ -25,6 +29,8 @@ export interface AvailabilityServiceOptions {
   horizonDays: number;
   /** The service account's address members share their calendars with. */
   serviceAccount: string;
+  /** Whether members may connect an iPhone (availability.json "iphone"; default no). */
+  iphone?: boolean;
   clock: () => string;
   /** Whether this person's calendar may be read at all (a current committee member). */
   isActiveMember: (userId: string) => boolean;
@@ -62,6 +68,11 @@ export class AvailabilityService {
 
   get serviceAccount(): string {
     return this.options.serviceAccount;
+  }
+
+  /** Whether members may connect an iPhone. Off, the ones connected before are not shown and their requests are refused. */
+  get iphone(): boolean {
+    return this.options.iphone === true;
   }
 
   /** The days read from Google: BACK_DAYS before today to the horizon (Japan dates, both included). */
@@ -121,6 +132,7 @@ export class AvailabilityService {
   }
 
   private async readAll(): Promise<void> {
+    this.options.store.dropPhoneBusyBefore(new Date(Date.parse(this.options.clock()) - PHONE_DROP_MS).toISOString());
     const connections = this.options.store.connections().filter((c) => this.options.isActiveMember(c.userId));
     const keep = new Set(connections.map((c) => c.userId));
     for (const userId of [...this.cache.keys()]) if (!keep.has(userId)) this.cache.delete(userId);
@@ -169,6 +181,7 @@ export class AvailabilityService {
   /** What is known of one member now. */
   busyOf(userId: string): PersonBusy {
     const c = this.options.store.connection(userId);
+    if (!c && this.iphone) return this.phoneBusyOf(userId);
     const e = this.cache.get(userId);
     const { from, to } = this.window();
     if (!c || !e || e.calendarId !== c.calendarId) return { state: 'pending', fetchedAt: null, busy: [], from, to };
@@ -178,6 +191,27 @@ export class AvailabilityService {
     if (age > DROP_AFTER_MS) return { state: 'error', fetchedAt: e.fetchedAt, busy: [], from, to };
     const stale = e.problem === 'error' || age > (this.options.refreshMinutes * 2 + 5) * 60_000;
     return { state: stale ? 'stale' : 'ok', fetchedAt: e.fetchedAt, busy: e.busy, from: e.from, to: e.to };
+  }
+
+  /** What the member's iPhone sent, while it is recent enough. */
+  private phoneBusyOf(userId: string): PersonBusy {
+    const window = this.window();
+    const sent = this.options.store.phoneBusy(userId);
+    if (!sent) {
+      // Deleted after a while, or lost with a restore: it had arrived once, so it is not 'まだ'.
+      const receivedAt = this.options.store.phone(userId)?.receivedAt ?? null;
+      return { state: receivedAt ? 'error' : 'pending', fetchedAt: receivedAt, busy: [], ...window };
+    }
+    const age = Date.parse(this.options.clock()) - Date.parse(sent.receivedAt);
+    if (age > PHONE_DROP_MS) return { state: 'error', fetchedAt: sent.receivedAt, busy: [], ...window };
+    return { state: age > PHONE_STALE_MS ? 'stale' : 'ok', fetchedAt: sent.receivedAt, busy: sent.busy, from: sent.from > window.from ? sent.from : window.from, to: sent.to };
+  }
+
+  /** Keeps what the member's iPhone sent; answers how many periods it brought and the days it speaks for. */
+  receivePhone(userId: string, push: { periods: BusyPeriod[]; days: number }): { received: number; kept: PhoneBusy } {
+    const merged = mergePhoneBusy(this.options.store.phoneBusy(userId), push, this.options.clock(), this.options.horizonDays, BACK_DAYS);
+    this.options.store.putPhoneBusy(userId, merged.kept);
+    return merged;
   }
 
   /** The busy periods of one calendar between two instants, read now (the connecting check looks for a free time). */

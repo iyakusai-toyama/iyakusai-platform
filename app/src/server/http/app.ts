@@ -5,6 +5,7 @@ import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
 import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionStartup, type SessionUser } from '../../shared/api.js';
+import { AVAILABILITY_PUSH_PATH } from '../../shared/availability.js';
 import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
 import { departmentOrderFromAssignments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
@@ -557,6 +558,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // AI assistants (MCP, 2026-12-18): the endpoint and its token routes, from a program; each checks its own token
       // (and refuses a foreign Origin itself); 404 while off.
       ...MCP_SERVER_PATHS,
+      // A member's iPhone sends its busy periods (2026-12-28): from a shortcut, with its own key; 404 while off.
+      AVAILABILITY_PUSH_PATH,
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.
@@ -792,6 +795,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       refreshMinutes: given.refreshMinutes,
       horizonDays: given.horizonDays,
       serviceAccount: given.serviceAccount,
+      iphone: given.iphone === true,
       clock,
       isActiveMember: (userId) => committeeUsers().some((u) => u.id === userId && !u.disabled && !isTemporaryPerson(u, null)),
     });
@@ -806,6 +810,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     lookupUser: (userId) => (discordApi ? discordApi.lookupUser(userId) : findUser(store.current, userId)),
     listUsers: committeeUsers,
     taskUserFor: (userId) => options.tasks?.bridge.taskUserFor(userId) ?? null,
+    fromTrustedProxy: (request) => (discordApi ? discordApi.fromTrustedProxy(request) : false),
     clock,
     parse,
   });

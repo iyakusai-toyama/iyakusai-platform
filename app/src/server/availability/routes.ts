@@ -1,9 +1,10 @@
 import { randomInt } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   audienceIncludes,
   AVAILABILITY_LIMITS,
+  AVAILABILITY_PUSH_PATH,
   availabilityDays,
   AvailabilityValidationError,
   busyMinutesByDay,
@@ -18,15 +19,19 @@ import {
   type AvailabilityListResponse,
   type AvailabilityMeResponse,
   type AvailabilityPerson,
+  type AvailabilityPhoneIssued,
+  type AvailabilityPushResponse,
 } from '../../shared/availability.js';
-import { addDays, daysBetween, isDateOnly, jstDate } from '../../shared/calendar.js';
+import { addDays, dateLabel, daysBetween, isDateOnly, jstDate } from '../../shared/calendar.js';
 import { compareDepartments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
+import { clientAddress, FailureCounter, newIcalToken, tokenHash } from '../calendar/ical.js';
 import { DomainError, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { FreeBusySource } from './google.js';
+import { parsePhonePush } from './phone.js';
 import type { AvailabilityService } from './service.js';
-import type { AvailabilityStore, ChallengeRow, ConnectionRow } from './store.js';
+import type { AvailabilityStore, ChallengeRow, ConnectionRow, PhoneRow } from './store.js';
 
 // Free/busy routes (2026-11-20). Every route needs a signed-in committee member (temporary staff and disabled
 // accounts are refused). A member connects their own calendar only: the screen gives a time, the member puts an
@@ -34,6 +39,10 @@ import type { AvailabilityStore, ChallengeRow, ConnectionRow } from './store.js'
 // calendar can do that). Who may see a member's busy periods is the member's choice, checked here on every read;
 // the calendar's ID is shown to its owner only. How coarse is the owner's choice too, and it is applied here: a
 // member who shares parts of the day (午前・午後・夜) has no times in any answer.
+//
+// A member may connect an iPhone instead (2026-12-28, off unless configured): the server makes a key, a shortcut on the
+// phone sends the busy periods with it (AVAILABILITY_PUSH_PATH, the one route here without a sign-in). The key can do
+// that one thing for that one member; the server keeps its hash. Who may see them and how coarse work the same.
 
 export interface AvailabilityRuntime {
   store: AvailabilityStore;
@@ -47,6 +56,8 @@ export interface AvailabilityOptions {
   serviceAccount: string;
   refreshMinutes: number;
   horizonDays: number;
+  /** Members may connect an iPhone (default false). */
+  iphone?: boolean;
   /** Read Google every refreshMinutes (default true; tests call refreshAll themselves). */
   autoRefresh?: boolean;
   /** Given the service once it is made (tests read Google through it at the moment they choose). */
@@ -61,6 +72,8 @@ export interface AvailabilityRouteDeps {
   listUsers: () => User[];
   /** The person's ID in the Task service (what a task's assignee holds), or null. */
   taskUserFor: (userId: string) => string | null;
+  /** Whether a request came through the committee's own proxy (its X-Forwarded-For then names the client). */
+  fromTrustedProxy: (request: FastifyRequest) => boolean;
   clock: () => string;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
 }
@@ -95,6 +108,11 @@ export function freeCheckSlot(busy: readonly { start: number; end: number }[], d
 }
 /** A check not finished within this time is dropped (start again). */
 const CHALLENGE_TTL_MS = 7 * 86_400_000;
+
+/** The key as the shortcut sends it (32 random bytes, base64url). */
+const PUSH_KEY = /^Bearer +([A-Za-z0-9_-]{43})$/i;
+/** Room for the most periods a request may hold (a line is about 52 characters). */
+const PUSH_BODY_LIMIT = 128 * 1024;
 
 const OFF = { error: 'not_found', message: 'API が見つかりません。' } as const;
 
@@ -158,7 +176,7 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
   if (!runtime) {
     app.get('/api/availability/me', async (request): Promise<AvailabilityMeResponse> => {
       member(request);
-      return { enabled: false, serviceAccount: null, connection: null, challenge: null, choices: { departments: [], people: [] }, horizonDays: 0, refreshMinutes: 0 };
+      return { enabled: false, serviceAccount: null, iphone: false, connection: null, challenge: null, choices: { departments: [], people: [] }, horizonDays: 0, refreshMinutes: 0 };
     });
     app.get('/api/availability', async (request): Promise<AvailabilityListResponse> => {
       member(request);
@@ -178,8 +196,26 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
 
   const connectionView = (c: ConnectionRow): AvailabilityConnectionView => {
     const b = service.busyOf(c.userId);
-    return { calendarId: c.calendarId, audience: c.audience, detail: c.detail, connectedAt: c.connectedAt, updatedAt: c.updatedAt, state: b.state, fetchedAt: b.fetchedAt };
+    return { source: 'google', calendarId: c.calendarId, audience: c.audience, detail: c.detail, connectedAt: c.connectedAt, updatedAt: c.updatedAt, state: b.state, fetchedAt: b.fetchedAt, iphone: null };
   };
+  const phoneView = (p: PhoneRow): AvailabilityConnectionView => {
+    const b = service.busyOf(p.userId);
+    // What lies ahead, as the member can count it on the phone (the days before are kept too).
+    const now = Date.parse(deps.clock());
+    return {
+      source: 'iphone',
+      calendarId: null,
+      audience: p.audience,
+      detail: p.detail,
+      connectedAt: p.connectedAt,
+      updatedAt: p.updatedAt,
+      state: b.state,
+      fetchedAt: b.fetchedAt,
+      iphone: { keyIssuedAt: p.keyIssuedAt, periods: b.busy.filter((x) => x.end > now).length, coveredTo: b.to },
+    };
+  };
+  /** The member's iPhone; none while the feature is off. */
+  const phoneOf = (userId: string): PhoneRow | null => (service.iphone ? store.phone(userId) : null);
   const challengeView = (ch: ChallengeRow): AvailabilityChallengeView => ({
     calendarId: ch.calendarId,
     date: jstDate(new Date(ch.slotStart)),
@@ -199,11 +235,13 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
 
   const me = (user: User): AvailabilityMeResponse => {
     const c = store.connection(user.id);
+    const p = c ? null : phoneOf(user.id);
     const ch = liveChallenge(user.id);
     return {
       enabled: true,
       serviceAccount: service.serviceAccount,
-      connection: c ? connectionView(c) : null,
+      iphone: service.iphone,
+      connection: c ? connectionView(c) : p ? phoneView(p) : null,
       challenge: ch ? challengeView(ch) : null,
       choices: {
         departments: departmentChoices(),
@@ -227,6 +265,7 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
     const calendarId = checkedInput(() => normalizeCalendarId(body.calendarId));
     const audience = sanitized(checkedInput(() => validateAudience(body.audience)), user.id);
     const detail = checkedInput(() => validateDetail(body.detail));
+    if (phoneOf(user.id)) throw new DomainError('conflict', 'iPhone のカレンダーをつないでいます。Google カレンダーに替えるときは、先に共有を停止してください。');
     const owner = store.ownerOfCalendar(calendarId);
     if (owner !== null && owner !== user.id) throw new DomainError('conflict', 'このカレンダーは、ほかの委員がすでにつないでいます。自分のカレンダーの ID か確認してください。');
     if (!challenges.take(user.id, Date.parse(deps.clock()))) throw new HttpError(429, { error: 'rate_limited', message: '確認の手続きを何度も始めています。1 時間ほど待ってから、もう一度始めてください。' });
@@ -277,11 +316,60 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
     const body = deps.parse(settingsBody, request.body);
     const audience = sanitized(checkedInput(() => validateAudience(body.audience)), user.id);
     const detail = checkedInput(() => validateDetail(body.detail));
-    if (!store.updateSettings(user.id, audience, detail, deps.clock())) throw new DomainError('not_found', 'つないでいるカレンダーがありません。');
+    const now = deps.clock();
+    const done = store.connection(user.id) ? store.updateSettings(user.id, audience, detail, now) !== null : phoneOf(user.id) !== null && store.updatePhoneSettings(user.id, audience, detail, now);
+    if (!done) throw new DomainError('not_found', 'つないでいるカレンダーがありません。');
     return me(user);
   });
 
-  // Stopping: the connection and what is kept in memory go at once. The member also removes the sharing in Google.
+  // An iPhone: the choices, then a key for its shortcut. No check like Google's is needed: the key is made for the
+  // signed-in member and only ever speaks for them.
+  app.post('/api/availability/me/iphone', async (request, reply): Promise<AvailabilityPhoneIssued> => {
+    const user = member(request);
+    if (!service.iphone) throw new HttpError(404, OFF);
+    const body = deps.parse(settingsBody, request.body);
+    const audience = sanitized(checkedInput(() => validateAudience(body.audience)), user.id);
+    const detail = checkedInput(() => validateDetail(body.detail));
+    if (store.connection(user.id)) throw new DomainError('conflict', 'Google カレンダーをつないでいます。iPhone に替えるときは、先に共有を停止してください。');
+    if (store.phone(user.id)) throw new DomainError('conflict', 'iPhone はすでにつないでいます。画面を再読み込みしてください。');
+    const key = newIcalToken();
+    store.connectPhone(user.id, tokenHash(key), audience, detail, deps.clock());
+    reply.header('Cache-Control', 'no-store');
+    return { key, me: me(user) };
+  });
+
+  app.post('/api/availability/me/iphone/key', async (request, reply): Promise<AvailabilityPhoneIssued> => {
+    const user = member(request);
+    if (!service.iphone) throw new HttpError(404, OFF);
+    const key = newIcalToken();
+    if (!store.replacePhoneKey(user.id, tokenHash(key), deps.clock())) throw new DomainError('not_found', 'つないでいる iPhone がありません。');
+    reply.header('Cache-Control', 'no-store');
+    return { key, me: me(user) };
+  });
+
+  // What the shortcut sends. Wrong keys are counted per address and in all (a key in use never is, so guessing cannot
+  // stop it); the member is checked every time: someone who has left the committee is refused like a wrong key.
+  const perAddress = new FailureCounter(20, 10 * 60_000);
+  const everyone = new FailureCounter(300, 10 * 60_000);
+  const pushes = new Budget(30, 3600_000);
+  app.post(AVAILABILITY_PUSH_PATH, { bodyLimit: PUSH_BODY_LIMIT }, async (request, reply: FastifyReply): Promise<AvailabilityPushResponse | FastifyReply> => {
+    if (!service.iphone) throw new HttpError(404, OFF);
+    const now = Date.parse(deps.clock());
+    const key = PUSH_KEY.exec(request.headers.authorization ?? '')?.[1];
+    const userId = key ? store.phoneOfKey(tokenHash(key)) : null;
+    if (userId === null || !members().some((u) => u.id === userId)) {
+      if (!perAddress.allow(clientAddress(request, deps.fromTrustedProxy(request)), now) || !everyone.allow('*', now)) {
+        return reply.code(429).header('Retry-After', '600').send({ error: 'rate_limited', message: 'しばらく待ってから、もう一度送ってください。' });
+      }
+      throw new HttpError(401, { error: 'unauthenticated', message: '送信用の鍵が正しくありません。ヘッダの Authorization が「Bearer 」と鍵になっているか確認してください。鍵を作り直したときは、新しい鍵に替えてください。' });
+    }
+    if (!pushes.take(userId, now)) throw new HttpError(429, { error: 'rate_limited', message: '1 時間に送れる回数を超えました。しばらく待ってから、もう一度送ってください。' });
+    const { received, kept } = service.receivePhone(userId, checkedInput(() => parsePhonePush(request.body)));
+    return { received, from: kept.from, to: kept.to, message: `予定あり ${received} 件を受け取りました（${dateLabel(kept.to)}まで）。` };
+  });
+
+  // Stopping: the connection and what is kept (in memory, or what the iPhone sent) go at once. The member also removes
+  // the sharing in Google.
   app.delete('/api/availability/me', async (request): Promise<AvailabilityMeResponse> => {
     const user = member(request);
     store.disconnect(user.id);
@@ -298,7 +386,10 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
     const viewerDepartments = departmentsOfLabel(viewer.roleLabel);
     const current = new Map(members().map((u) => [u.id, u]));
     const people: AvailabilityPerson[] = [];
-    for (const c of store.connections()) {
+    const google = store.connections().map((c) => ({ ...c, source: 'google' as const }));
+    const connected = new Set(google.map((c) => c.userId));
+    const phones = service.iphone ? store.phones().filter((p) => !connected.has(p.userId)).map((p) => ({ ...p, source: 'iphone' as const })) : [];
+    for (const c of [...google, ...phones]) {
       const owner = current.get(c.userId);
       if (!owner || !audienceIncludes(c.audience, owner.id, { id: viewer.id, departments: viewerDepartments })) continue;
       const b = service.busyOf(owner.id);
@@ -306,7 +397,7 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
       const from = q.from > b.from ? q.from : b.from;
       const to = q.to < b.to ? q.to : b.to;
       const days = showsBusy(b.state) && from <= to ? availabilityDays(busyMinutesByDay(b.busy, from, to), c.detail) : [];
-      people.push({ userId: owner.id, taskUserId: deps.taskUserFor(owner.id), displayName: owner.displayName, self: owner.id === viewer.id, detail: c.detail, state: b.state, fetchedAt: b.fetchedAt, days });
+      people.push({ userId: owner.id, taskUserId: deps.taskUserFor(owner.id), displayName: owner.displayName, self: owner.id === viewer.id, detail: c.detail, source: c.source, state: b.state, fetchedAt: b.fetchedAt, coveredFrom: b.from, coveredTo: b.to, days });
     }
     people.sort((a, b) => Number(b.self) - Number(a.self) || a.displayName.localeCompare(b.displayName, 'ja'));
     return { enabled: true, from: q.from, to: q.to, coveredFrom: window.from, coveredTo: window.to, people };

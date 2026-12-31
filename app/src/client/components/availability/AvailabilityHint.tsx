@@ -1,11 +1,11 @@
 import { addDays, jstDate } from '../../../shared/calendar';
-import { AVAILABILITY_STATE_LABELS, describeDay, showsBusy } from '../../../shared/availability';
+import { availabilityStateLabel, describeDay, showsBusy } from '../../../shared/availability';
 import { fmtDate } from '../../api';
 import { useAvailability, useRemembered } from './useAvailability';
 import './availability.css';
 
 // Under an assignee field (2026-11-20): the chosen person's busy days from today to the task's deadline (two weeks
-// when there is none), from their own Google calendar, when they let the signed-in person see it. Nothing shows for
+// when there is none), from their own Google calendar or iPhone, when they let the signed-in person see it. Nothing shows for
 // "未割当", or on a server without the feature. A person who does not share, or whose calendar could not be read, is
 // said so in words: it never reads as free.
 
@@ -29,7 +29,10 @@ export function AvailabilityHint({ taskUserId, deadline }: { taskUserId: string 
 
   const person = data.people.find((p) => p.taskUserId === taskUserId) ?? null;
   const name = person?.displayName ?? 'この人';
-  const end = to > data.coveredTo ? data.coveredTo : to;
+  // The last day known of this person (an iPhone's request speaks for its own days), else of the answer.
+  const known = person?.coveredTo ?? data.coveredTo;
+  const end = to > known ? known : to;
+  const label = person ? availabilityStateLabel(person.state, person.source) : '';
 
   if (!shown) {
     return (
@@ -52,7 +55,7 @@ export function AvailabilityHint({ taskUserId, deadline }: { taskUserId: string 
       </div>
       {loader.error && !data && <p className="hint">空き具合を読み込めませんでした。</p>}
       {!person && <p className="hint">この人の空き具合は閲覧できません。</p>}
-      {person && !showsBusy(person.state) && <p className="status warning">{AVAILABILITY_STATE_LABELS[person.state]}。予定がないという意味ではありません。</p>}
+      {person && !showsBusy(person.state) && <p className="status warning">{label}。予定がないという意味ではありません。</p>}
       {person && showsBusy(person.state) && (
         <>
           {person.days.length === 0 ? (
@@ -68,8 +71,8 @@ export function AvailabilityHint({ taskUserId, deadline }: { taskUserId: string 
           )}
           <p className="hint">
             {person.days.length > 0 && 'ほかの日は予定なし。'}
-            {person.state === 'stale' ? `${AVAILABILITY_STATE_LABELS.stale}（${fmtDate(person.fetchedAt ?? '')} 時点）。` : person.fetchedAt ? `${fmtDate(person.fetchedAt)} に Google から読んだ情報です。` : ''}
-            {to > data.coveredTo && ` ${shortDay(data.coveredTo)} より先は分かりません。`}
+            {person.state === 'stale' ? `${label}（${fmtDate(person.fetchedAt ?? '')} 時点）。` : person.fetchedAt ? `${fmtDate(person.fetchedAt)} に ${person.source === 'iphone' ? 'iPhone から受け取った' : 'Google から読んだ'}情報です。` : ''}
+            {to > known && ` ${shortDay(known)} より先は分かりません。`}
           </p>
         </>
       )}

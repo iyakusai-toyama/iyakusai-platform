@@ -28,6 +28,20 @@ export const AVAILABILITY_LIMITS = {
   rangeDaysMax: 62,
 } as const;
 
+/** Where a member's busy periods come from: Google (asked every few minutes) or the member's iPhone (sent by a shortcut, 2026-12-28). */
+export type AvailabilitySource = 'google' | 'iphone';
+
+/** What an iPhone sends to (the key is in the Authorization header, never in the address). */
+export const AVAILABILITY_PUSH_PATH = '/api/availability/push';
+export const AVAILABILITY_PHONE = {
+  /** The most days ahead one request may speak for, and the most periods in it. */
+  daysMax: 60,
+  periodsMax: 1000,
+  /** A request a day is expected: older than this is shown as 少し前の情報 (one missed day), then not at all. */
+  staleHours: 36,
+  dropDays: 7,
+} as const;
+
 export type DayPart = 'am' | 'pm' | 'night';
 /** The parts of a day in minutes from midnight (Japan time). The early hours count as the morning. */
 export const DAY_PARTS: readonly { key: DayPart; label: string; from: number; to: number }[] = [
@@ -64,6 +78,16 @@ export const AVAILABILITY_STATE_LABELS: Record<AvailabilityState, string> = {
   error: 'Google から読み込めませんでした',
 };
 
+const IPHONE_STATE_LABELS: Record<AvailabilityState, string> = {
+  ok: '',
+  stale: '少し前の情報です',
+  pending: 'iPhone からまだ届いていません',
+  not_shared: 'iPhone の共有が外れています',
+  error: 'iPhone からの予定が届いていません',
+};
+/** The state in words, for where the periods come from (absent from an older server: Google). */
+export const availabilityStateLabel = (state: AvailabilityState, source: AvailabilitySource = 'google') => (source === 'iphone' ? IPHONE_STATE_LABELS : AVAILABILITY_STATE_LABELS)[state];
+
 /** Whether the state carries busy periods (free days may be read as free). */
 export const showsBusy = (state: AvailabilityState) => state === 'ok' || state === 'stale';
 
@@ -74,8 +98,13 @@ export interface AvailabilityPerson {
   displayName: string;
   self: boolean;
   detail: AvailabilityDetail;
+  /** Absent from an older server: Google. */
+  source?: AvailabilitySource;
   state: AvailabilityState;
   fetchedAt: string | null;
+  /** The days known of this person (both included): a day outside is not known, never free. Absent: the answer's own. */
+  coveredFrom?: string;
+  coveredTo?: string;
   days: AvailabilityDay[];
 }
 
@@ -92,13 +121,17 @@ export interface AvailabilityListResponse {
 }
 
 export interface AvailabilityConnectionView {
-  calendarId: string;
+  source: AvailabilitySource;
+  /** The Google calendar's ID; null for an iPhone. */
+  calendarId: string | null;
   audience: AvailabilityAudience;
   detail: AvailabilityDetail;
   connectedAt: string;
   updatedAt: string;
   state: AvailabilityState;
   fetchedAt: string | null;
+  /** Only for an iPhone: when its key was made, and what is kept of the last request. */
+  iphone: { keyIssuedAt: string; periods: number; coveredTo: string } | null;
 }
 
 /** The check that the calendar is the member's own: put an event at this time, then press 確かめる. */
@@ -115,11 +148,27 @@ export interface AvailabilityMeResponse {
   enabled: boolean;
   /** The service account's address to share the calendar with. */
   serviceAccount: string | null;
+  /** Whether a member may connect an iPhone instead of a Google calendar. */
+  iphone: boolean;
   connection: AvailabilityConnectionView | null;
   challenge: AvailabilityChallengeView | null;
   choices: { departments: string[]; people: { id: string; displayName: string }[] };
   horizonDays: number;
   refreshMinutes: number;
+}
+
+/** POST /api/availability/me/iphone (and …/key): the key is in this answer only (the server keeps its hash). */
+export interface AvailabilityPhoneIssued {
+  key: string;
+  me: AvailabilityMeResponse;
+}
+
+/** POST AVAILABILITY_PUSH_PATH: what was kept, in words the shortcut can show. */
+export interface AvailabilityPushResponse {
+  received: number;
+  from: string;
+  to: string;
+  message: string;
 }
 
 export class AvailabilityValidationError extends Error {
