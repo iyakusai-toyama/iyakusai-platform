@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write', 'confirm:prepare', 'admin:read'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'contacts:write', 'line:read', 'line:write', 'books:read', 'books:records', 'books:write', 'confirm:prepare', 'admin:read'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -11,7 +11,8 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  * service, and an assistant writes in them, only where the file says so ("books:read", "books:write" written out in
  * `scopes`). Nor is mail on its way out ("mail:outgoing" to read it, "mail:revise" to change the text of what waits for
  * an approval, 2026-12-31): a connection made before them does not start reading or changing what others wrote.
- * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read"), 公式LINE ("line:read") and
+ * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read", "contacts:write"), 公式LINE
+ * ("line:read", "line:write") and
  * 組織と設定 ("admin:read") (2027-01-01).
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
@@ -31,7 +32,9 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'office:write': '事務に書く（委員会の予定を足す・直す、決定事項を登録する・直す・取り消す。掲示板への投稿や、予定の削除はできません）',
   'items:read': '物品と当日の連絡板を読む（貸出物品・消耗品の在庫と貸出先、団体ごとの回収の状況、当日の連絡。貸出・返却の登録や書き込みはできません）',
   'contacts:read': '連絡先と団体を読む（氏名・メール・電話・住所・メモ、協賛や出展の状況、団体への一斉メールの状況。変更や送信はできません）',
+  'contacts:write': '連絡先と団体に書く（連絡先と団体の台帳を足す・直す。削除、取り込み、団体への一斉メールの送信はできません。「連絡先と団体を読む」も要ります）',
   'line:read': '公式LINE を読む（会話・対応メモ・あなたの書きかけの返信。返信や配信はできません）',
+  'line:write': '公式LINE を整理する（対応状況・担当・ラベル・対応メモ、あなたの返信の下書き。返信や配信の送信はできません。「公式LINE を読む」も要ります）',
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
   'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません）',
   'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません）',

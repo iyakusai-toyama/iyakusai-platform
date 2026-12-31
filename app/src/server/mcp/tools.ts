@@ -43,6 +43,7 @@ import { registerItemsTools } from './items-tools.js';
 import { registerOfficeTools } from './office-tools.js';
 import { OFFICE_WRITES, registerOfficeWriteTools } from './office-write-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
+import { CONTACT_WRITES, LINE_WRITES, registerContactWriteTools, registerLineWriteTools } from './people-write-tools.js';
 import type { McpProposals } from './proposals.js';
 import { registerRecordsTools } from './records-tools.js';
 import { registerSentTools } from './sent-tools.js';
@@ -97,7 +98,7 @@ export interface McpMember {
    */
   read: (url: string) => Promise<{ status: number; body: unknown }>;
   /**
-   * One of the write routes of BOOKS_WRITES or OFFICE_WRITES, sent as this member with a JSON body: the answer their
+   * One of the write routes of mcpWriteRoutes, sent as this member with a JSON body: the answer their
    * browser would get. The gate refuses any other route. The address is always made in a tool, from those lists.
    */
   write: (method: InternalWriteRoute['method'], url: string, body: unknown) => Promise<{ status: number; body: unknown }>;
@@ -118,7 +119,7 @@ const BOOKS_WRITES = {
 export const MCP_WRITE_ROUTES: readonly InternalWriteRoute[] = Object.values(BOOKS_WRITES);
 
 /** The write routes the gate lets the tools reach: only those of the scopes mcp.json offers. */
-export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : [])];
+export const mcpWriteRoutes = (scopes: readonly McpScope[]): readonly InternalWriteRoute[] => [...(scopes.includes('books:write') ? MCP_WRITE_ROUTES : []), ...(scopes.includes('office:write') ? Object.values(OFFICE_WRITES) : []), ...(scopes.includes('contacts:write') ? Object.values(CONTACT_WRITES) : []), ...(scopes.includes('line:write') ? Object.values(LINE_WRITES) : [])];
 
 export interface McpToolDeps {
   /** The committee mailbox; null without it. */
@@ -345,7 +346,9 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
   if (has('items:read')) registerItemsTools({ server, run, read: member.read });
   if (has('contacts:read')) registerContactTools({ server, run, read: member.read });
+  if (has('contacts:read') && has('contacts:write')) registerContactWriteTools({ server, run, read: member.read, write: member.write });
   if (has('line:read')) registerLineTools({ server, run, read: member.read });
+  if (has('line:read') && has('line:write')) registerLineWriteTools({ server, run, read: member.read, write: member.write });
   if (has('admin:read')) registerAdminTools({ server, run, read: member.read });
 
   const drafts = mail?.drafts ?? null;

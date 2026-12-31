@@ -185,7 +185,7 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; items?: boolean; admin?: boolean; line?: FeedRecord[]; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean; office?: boolean; items?: boolean; admin?: boolean; line?: FeedRecord[]; lineSend?: boolean; mailbox?: { previewDiscordUserIds?: string[] } } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
   const base = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND, ...options.mailbox }, key, 'abcdabcdabcdabcd');
@@ -201,7 +201,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   admin = options.admin ? { assignments: new AssignmentsStore(path.join(dir, 'assignments')), rollover: new RolloverStore(path.join(dir, 'rollover')), updates: path.join(dir, 'updates'), log: path.join(dir, 'log') } : null;
   if (admin) for (const d of [admin.updates, admin.log]) mkdirSync(d);
   // 公式LINE: the receiver's /export answered here with these records (synthetic; no network).
-  if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' } }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: null });
+  if (options.line) config.line = validateLineConfig({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://receiver.example.invalid:8788' }, ...(options.lineSend ? { send: { apiBase: 'https://api.example.invalid' } } : {}) }, config.dataDir, { pullToken: 'pull-token-synthetic-0001', accessToken: options.lineSend ? 'access-token-synthetic-0001' : null });
   const lineFetch = async (url: string) => {
     const after = new URL(url).searchParams.get('after') ?? '';
     return new Response((options.line ?? []).filter((l) => String(l._key) > after).map((l) => JSON.stringify(l)).join('\n'), { status: 200 });
@@ -2302,6 +2302,98 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     ctx.clock.now += 13 * 3_600_000;
     expect((await call('GET', '/api/inbox?source=line', { cookie: session })).status).toBe(401);
     expect(jsonOf(await client.callTool({ name: 'line_list_conversations', arguments: {} }))).toMatchObject({ total: 1 });
+  });
+
+  const WRITE_SCOPES = [...SCOPES, 'contacts:write', 'line:write'];
+
+  it('offers the writing of each only with its own scope, and opens no other write route', async () => {
+    await build({ mcp: { scopes: WRITE_SCOPES } });
+    const { session } = await people();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    const writing = (tools: string[]) => tools.filter((t) => /_(create|update|save|add)/.test(t));
+    expect(writing(await names(['contacts:read', 'contacts:write', 'line:read']))).toEqual(['contacts_create', 'contacts_update', 'organizations_create', 'organizations_update']);
+    expect(writing(await names(['line:read', 'line:write', 'contacts:read']))).toEqual(['line_update_handling', 'line_add_note', 'line_save_draft']);
+    // Their answers show what is there, so the reading scope is needed too.
+    expect(await names(['contacts:write', 'line:write'])).toEqual(['whoami']);
+    for (const s of ['contacts:write', 'line:write'] as const) expect(DEFAULT_MCP_SCOPES).not.toContain(s);
+    expect(mcpWriteRoutes(['contacts:read', 'line:read'])).toEqual([]);
+    expect(mcpWriteRoutes(['contacts:write', 'line:write']).map((w) => `${w.method} ${w.route}`)).toEqual([
+      'POST /api/contacts',
+      'PUT /api/contacts/:contactId',
+      'POST /api/organizations',
+      'PUT /api/organizations/:orgId',
+      'PATCH /api/line/conversations/:conversationId/triage',
+      'POST /api/line/conversations/:conversationId/notes',
+      'PUT /api/line/conversations/:conversationId/reply/draft',
+    ]);
+  });
+
+  it('adds and changes contacts and organizations as the member: only the fields given, and not over another\'s change', async () => {
+    await build({ mcp: { scopes: WRITE_SCOPES } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['contacts:read', 'contacts:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
+
+    const made = jsonOf(await tool('contacts_create', { category: 'external', organization: '合成商事', name: '合成 次郎', emails: [{ address: 'jiro@partner.example' }], notes: '合成のメモ' }));
+    expect(made).toMatchObject({ category: '外部の相手先', name: '合成 次郎', version: 1 });
+    expect(textOf(await tool('contacts_create', { category: 'external', name: '別の名前', emails: [{ address: 'JIRO@partner.example' }] }))).toContain(made.contactId);
+    expect(textOf(await tool('contacts_create', { category: 'external', organization: '合成商事', name: '合成 次郎' }))).toContain('もう同じ連絡先');
+    expect(textOf(await tool('contacts_create', { category: 'external', name: '合成 三郎', emails: [{ address: 'まちがい' }] }))).toContain('形が正しくありません');
+    expect((await screen('/api/contacts')).total).toBe(1);
+
+    const ref = { contactId: made.contactId };
+    expect(textOf(await tool('contacts_update', { ...ref, version: 1 }))).toContain('変える項目がありません');
+    expect(jsonOf(await tool('contacts_update', { ...ref, version: 1, phones: [{ label: '携帯', number: '090-0000-0000' }] }))).toMatchObject({ version: 2, phones: [{ label: '携帯', number: '090-0000-0000' }], emails: [{ address: 'jiro@partner.example' }], notes: '合成のメモ', before: { phones: [] } });
+    expect(textOf(await tool('contacts_update', { ...ref, version: 1, notes: '上書き' }))).toContain('先にこの連絡先を変更しました');
+    expect(jsonOf(await tool('contacts_get', ref))).toMatchObject({ version: 2, notes: '合成のメモ', history: expect.arrayContaining([expect.objectContaining({ by: '合成 太郎', action: '変更' })]) });
+
+    const org = jsonOf(await tool('organizations_create', { kind: 'sponsor', fiscalYear: 2026, name: '合成商事', status: '依頼済み', contactId: made.contactId, owner: '合成 太郎', amountYen: 100000 }));
+    expect(org).toMatchObject({ kind: '協賛', owner: '合成 太郎', contactId: made.contactId, version: 1 });
+    expect((await tool('organizations_create', { kind: 'sponsor', fiscalYear: 2026, name: '合成商事', status: '依頼済み' })).isError).toBe(true);
+    expect(textOf(await tool('organizations_update', { orgId: org.orgId, version: 1, owner: 'いない 人' }))).toContain('という委員がいません');
+    expect(jsonOf(await tool('organizations_update', { orgId: org.orgId, version: 1, nextAction: '返事を待つ', nextDue: '2027-01-31', owner: null }))).toMatchObject({ version: 2, owner: null, amountYen: 100000, nextAction: '返事を待つ', status: '依頼済み', before: { owner: '合成 太郎', nextAction: '', nextDue: null } });
+    expect((await screen(`/api/organizations/${org.orgId}`)).org).toMatchObject({ version: 2, ownerId: null, contactId: made.contactId, nextDue: '2027-01-31' });
+    // The log names which one was written, never what it holds.
+    expect(JSON.stringify(runtime.calls.memory)).toContain(made.contactId);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('partner.example');
+  });
+
+  it('sorts a LINE conversation as the member and writes their draft, sending nothing', async () => {
+    await build({ line: [said(600, '合成のメッセージ', 1)], lineSend: true, mcp: { scopes: WRITE_SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const grant = async (what: Record<string, boolean>) => expect((await call('PUT', '/api/line/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'oa', ...what } })).status).toBe(200);
+    const client = await mcpClient((await connect(session, ['line:read', 'line:write'])).access_token);
+    const tool = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const conversationId = await vi.waitFor(async () => {
+      const r = jsonOf(await tool('line_list_conversations', {}));
+      expect(r.items).toHaveLength(1);
+      return r.items[0].conversationId as string;
+    }, { timeout: 4000, interval: 100 });
+    const read = async () => jsonOf(await tool('line_get_conversation', { conversationId }));
+    expect(await read()).toMatchObject({ version: 1, status: '未対応', myDraft: null });
+
+    expect(textOf(await tool('line_update_handling', { conversationId, version: 1 }))).toContain('変える項目がありません');
+    expect(textOf(await tool('line_update_handling', { conversationId, version: 1, assignee: 'いない 人' }))).toContain('という委員がいません');
+    expect(jsonOf(await tool('line_update_handling', { conversationId, version: 1, status: 'in_progress', assignee: '合成 太郎', labels: ['協賛'] }))).toEqual({ conversationId, version: 2, status: '対応中', assignee: '合成 太郎', labels: ['協賛'] });
+    expect((await tool('line_update_handling', { conversationId, version: 1, status: 'done' })).isError).toBe(true);
+    expect(jsonOf(await tool('line_update_handling', { conversationId, version: 2, assignee: null }))).toMatchObject({ version: 3, status: '対応中', assignee: null, labels: ['協賛'] });
+
+    // A note and a reply are for a member who may write them on the screen.
+    expect((await tool('line_add_note', { conversationId, body: '合成のメモ' })).isError).toBe(true);
+    expect(textOf(await tool('line_save_draft', { conversationId, body: '合成の返信' }))).toContain('送る権限がありません');
+    await grant({ edit: true });
+    await grant({ send: true });
+    expect(jsonOf(await tool('line_add_note', { conversationId, body: '合成のメモ' }))).toMatchObject({ by: '合成 太郎', body: '合成のメモ' });
+
+    expect(jsonOf(await tool('line_save_draft', { conversationId, body: '合成の返信' }))).toMatchObject({ version: 1, sent: false });
+    expect(textOf(await tool('line_save_draft', { conversationId, body: '書き直し' }))).toContain('書きかけの返信があります');
+    expect((await read()).myDraft).toMatchObject({ version: 1, body: '合成の返信' });
+    expect(jsonOf(await tool('line_save_draft', { conversationId, body: '書き直し', replaceVersion: 1 }))).toMatchObject({ version: 2, body: '書き直し' });
+    expect(await read()).toMatchObject({ myDraft: { version: 2, body: '書き直し' }, notes: [{ body: '合成のメモ' }], sent: [] });
+    // The log keeps the conversation it was about, never the words.
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成の返信');
   });
 
   it('keeps the mailbox\'s trial list: LINE and the mail to organizations are not read by a member it leaves out', async () => {
