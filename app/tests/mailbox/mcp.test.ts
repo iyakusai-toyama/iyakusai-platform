@@ -1416,10 +1416,12 @@ describe('MCP: the tools, as the member', () => {
     expect(keys(sheet)).toEqual(['advanceYen', 'assetsYen', 'byAccount', 'byAdvance', 'byHeld', 'check', 'date', 'deferredYen', 'fiscalYear', 'heldYen', 'liabilitiesYen', 'moneyYen', 'netYen', 'payableYen', 'prepaidYen', 'receivableYen']);
     for (const b of [...sheet.byAccount, ...sheet.byHeld, ...sheet.byAdvance]) expect(keys(b)).toEqual(BALANCE);
     const TX = ['account', 'accrualDate', 'amountYen', 'balanceYen', 'category', 'counterparty', 'date', 'department', 'kind', 'memo', 'number', 'receipts', 'source', 'toAccount', 'toCategory', 'txId', 'voidReason', 'voided'];
-    for (const row of [...listed.transactions, one.transaction]) expect(keys(row).filter((k) => !TX.includes(k))).toEqual([]);
+    for (const row of listed.transactions) expect(keys(row).filter((k) => !TX.includes(k))).toEqual([]);
+    // One transaction also says its version, for books_prepare_void.
+    expect(keys(one.transaction).filter((k) => !TX.includes(k))).toEqual(['version']);
     expect(keys(one)).toEqual(['createdBy', 'item', 'receipts', 'revisions', 'transaction', 'updatedAt', 'updatedBy']);
     expect(one.receipts.every((r: unknown) => typeof r === 'string')).toBe(true);
-    const CLAIM = ['amountYen', 'category', 'claimId', 'claimant', 'department', 'mine', 'note', 'number', 'paidOn', 'payee', 'purpose', 'receipts', 'spentOn', 'state', 'submittedAt'];
+    const CLAIM = ['amountYen', 'category', 'claimId', 'claimant', 'department', 'mine', 'note', 'number', 'paidOn', 'payee', 'purpose', 'receipts', 'spentOn', 'state', 'submittedAt', 'version'];
     const everyClaim = [...claims.mine, ...claims.submitted, ...(claims.approved ?? []), ...(claims.closed ?? [])];
     expect(everyClaim.length).toBeGreaterThan(0);
     for (const c of everyClaim) {
@@ -2815,6 +2817,111 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     // The assistant cannot decide on what its member does not review: their own mail.
     const own = await ask(session, { subject: '自分の依頼' });
     expect((await prepare({ approvalId: own, expectedVersion: 1, decision: 'approve' })).isError).toBe(true);
+  });
+
+  /** 会計 on the single-entry book with the member as 会計の確定 (or `accounting.view`), and 月の締め switched on. */
+  async function keeping(permission = 'accounting.confirm') {
+    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'confirm:prepare'] } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission, on: true } })).status).toBe(200);
+    const books = demoBooks!.ledger;
+    books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), 'month-close': true });
+    const client = await mcpClient((await connect(session, ['books:read', 'confirm:prepare'])).access_token);
+    const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
+    const prepare = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    return { session, chair, client, screen, prepare };
+  }
+
+  it('offers the decisions about money only with books:read, and prepares none for a member without 会計の確定', async () => {
+    const { session, client, prepare, screen } = await keeping('accounting.view');
+    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.includes('prepare'));
+    expect(names).toEqual(['board_prepare_post', 'claims_prepare_decision', 'books_prepare_void', 'books_prepare_month_close']);
+    const without = await mcpClient((await connect(session, ['confirm:prepare'])).access_token);
+    expect((await without.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('books_') || n.startsWith('claims_'))).toEqual([]);
+    expect(client.getInstructions()).toContain('押すまで何も起きない');
+    const [claim] = (await screen('/api/books/claims')).submitted;
+    for (const [name, args] of [
+      ['claims_prepare_decision', { claimId: claim.id, expectedVersion: claim.version, decision: 'approve' }],
+      ['books_prepare_void', { txId: (await screen('/api/books/ledger/tx')).txs[0].id, expectedVersion: 1, reason: '合成の理由' }],
+      ['books_prepare_month_close', { month: '2020-01' }],
+    ] as const) {
+      expect(textOf(await prepare(name, args)), name).toContain('会計の確定');
+    }
+    expect(await mine(session)).toEqual([]);
+  });
+
+  it('approves or returns a claim only when the member presses, and not one that changed since', async () => {
+    const { session, chair, client, prepare, screen } = await keeping();
+    const filed = { spentOn: (await screen('/api/books/claims')).submitted[0].spentOn, amountYen: 1200, payee: '合成商店', purpose: '合成の用途', department: '', accountId: null, preapproval: '' };
+    expect((await call('POST', '/api/books/claims', { cookie: chair, body: { clientToken: 'synthetic-claim-0002', claim: filed } })).status).toBe(201);
+    const listed = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} })).submitted as { claimId: string; version: number; mine: boolean; number: string; amountYen: number }[];
+    expect(listed.length).toBeGreaterThan(1);
+    const [one, two] = listed.filter((c) => !c.mine);
+    const detail = async (id: string) => (await screen(`/api/books/claims/${id}`)).claim;
+    const ask_ = { claimId: one!.claimId, expectedVersion: one!.version };
+    expect(textOf(await prepare('claims_prepare_decision', { ...ask_, expectedVersion: 99, decision: 'approve' }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare('claims_prepare_decision', { ...ask_, decision: 'return' }))).toContain('理由');
+    expect(textOf(await prepare('claims_prepare_decision', { ...ask_, decision: 'approve', categoryId: 'ac_0000000000000000' }))).toContain('科目');
+    const category = (await screen('/api/books/claims')).accounts[0];
+    const made = jsonOf(await prepare('claims_prepare_decision', { ...ask_, decision: 'approve', categoryId: category.id }));
+    expect(made).toMatchObject({ what: '立替の承認', state: '確認待ち', claim: { number: one!.number, amountYen: one!.amountYen }, category: category.title });
+    expect(await detail(one!.claimId)).toMatchObject({ state: 'submitted', version: one!.version });
+
+    const [approve] = await mine(session);
+    expect((await press(session, approve!)).status).toBe(200);
+    expect(await detail(one!.claimId)).toMatchObject({ state: 'approved', accountId: category.id, approvedByName: '合成 太郎' });
+    // Pressed again, the route refuses: it is decided.
+    const again = proposalRequest(approve!);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).status).toBe(409);
+    expect(textOf(await prepare('claims_prepare_decision', { claimId: one!.claimId, expectedVersion: (await detail(one!.claimId)).version, decision: 'approve' }))).toContain('確認待ちではありません');
+
+    // The member's own is left to another.
+    const own = await call('POST', '/api/books/claims', { cookie: session, body: { clientToken: 'synthetic-claim-0001', claim: filed } });
+    expect(own.status, JSON.stringify(own.json)).toBe(201);
+    expect(textOf(await prepare('claims_prepare_decision', { claimId: own.json.claim.id, expectedVersion: own.json.claim.version, decision: 'return', reason: '合成の理由' }))).toContain('ほかの人');
+
+    jsonOf(await prepare('claims_prepare_decision', { claimId: two!.claimId, expectedVersion: two!.version, decision: 'return', reason: '合成の理由\nです' }));
+    const [back] = await mine(session);
+    expect(back!.body).toMatchObject({ kind: 'claim_reject', note: '合成の理由 です' });
+    expect((await press(session, back!)).status).toBe(200);
+    expect(await detail(two!.claimId)).toMatchObject({ state: 'rejected', note: '合成の理由 です' });
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('合成の理由');
+  });
+
+  it('withdraws a transaction and closes a month only when the member presses', async () => {
+    const { session, client, prepare, screen } = await keeping();
+    const { txs, closedThrough } = await screen('/api/books/ledger/tx');
+    const open = txs.find((t: { editableHere: boolean; date: string; accrualDate: string }) => t.editableHere && (!closedThrough || (t.date > closedThrough && t.accrualDate > closedThrough)));
+    const elsewhere = txs.find((t: { editableHere: boolean }) => !t.editableHere);
+    const read = jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: open.id } })).transaction;
+    expect(read.version).toBe(open.version);
+    expect(textOf(await prepare('books_prepare_void', { txId: open.id, expectedVersion: 99, reason: '合成の理由' }))).toContain('読んだあとに変わっています');
+    if (elsewhere) expect((await prepare('books_prepare_void', { txId: elsewhere.id, expectedVersion: elsewhere.version, reason: '合成の理由' })).isError).toBe(true);
+    const made = jsonOf(await prepare('books_prepare_void', { txId: open.id, expectedVersion: open.version, reason: '二重の記帳' }));
+    expect(made).toMatchObject({ what: '取引の取り消し', transaction: { number: open.number, amountYen: open.amountYen }, reason: '二重の記帳' });
+    expect((await screen(`/api/books/ledger/tx/${open.id}`)).tx.voided).toBe(false);
+    const [withdraw] = await mine(session);
+    expect((await press(session, withdraw!)).status).toBe(200);
+    expect((await screen(`/api/books/ledger/tx/${open.id}`)).tx).toMatchObject({ voided: true, voidReason: '二重の記帳', voidedByName: '合成 太郎' });
+    expect(textOf(await prepare('books_prepare_void', { txId: open.id, expectedVersion: open.version + 1, reason: '合成の理由' }))).toContain('もう取り消されています');
+
+    const view = await screen('/api/books/ledger/month-close');
+    expect(textOf(await prepare('books_prepare_month_close', { month: '2099-01' }))).toMatch(/選べません|まだ終わっていません/);
+    const month = view.target.firstMonth as string;
+    const asked = jsonOf(await prepare('books_prepare_month_close', { month }));
+    expect(asked).toMatchObject({ what: '月の締め', months: view.target.first ? expect.any(String) : view.target.rangeLabel, closedThroughNow: view.closedThrough });
+    expect(asked.checks.length).toBeGreaterThan(0);
+    expect((await screen('/api/books/ledger/month-close')).closedThrough).toBe(view.closedThrough);
+    const [close] = await mine(session);
+    expect(close!.body).toEqual({ kind: 'month_close', month, expected: view.closedThrough });
+    expect((await press(session, close!)).status).toBe(200);
+    const after = await screen('/api/books/ledger/month-close');
+    expect(after.closedThrough?.slice(0, 7)).toBe(month);
+    // The 締めの日 moved: the same press again is refused.
+    const again = proposalRequest(close!);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).status).toBe(409);
   });
 
   it('prepares nothing for a mail in 個人情報送信モード: the assistant was not given its text', async () => {

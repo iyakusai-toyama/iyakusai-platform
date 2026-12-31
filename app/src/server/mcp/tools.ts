@@ -217,6 +217,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         ...(has('mail:outgoing') ? [`承認待ち・予約のメールは${has('mail:revise') ? '、読むことと、承認待ちのものの本文を直すことだけができます' : '読むだけです'}。承認・差し戻し・予約の変更・送信は、委員がアプリの画面で行います。`] : []),
         ...(has('office:write') ? ['予定と決定事項は、委員に頼まれたときだけ書いてください。書いたものは委員全員の画面に出ます。掲示板への投稿と予定の削除はできません（画面で行います）。'] : []),
         ...(deps.books && has('books:write') ? ['会計に書く道具は、接続した委員の名前で記帳し、画面の履歴に残ります。承認・返金・取引の変更と取り消し・月の締めはできません（画面で行います）。'] : []),
+        ...(has('confirm:prepare') ? ['名前に prepare の付く道具は、用意をするだけです。委員がアプリのホームの「AI からの確認待ち」で押すまで何も起きないので、「実行しました」とは伝えず、画面で押すよう伝えてください。'] : []),
         MAIL_NOTICE,
       ].join('\n'),
     },
@@ -335,7 +336,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   if (mail && has('mail:read') && has('mail:triage')) registerTriageTools({ server, run, mail, reader: mailReader, clock: deps.clock });
 
   // What only a person may finish, prepared for their press on the screen.
-  if (has('confirm:prepare')) registerConfirmTools({ server, run, read: member.read, proposals: deps.proposals, discordUserId: member.discordUserId, clientName: member.clientName, approvals: mail?.approvals && has('mail:outgoing') ? { of: mail.approvals, reader: mailReader } : null, clock: deps.clock, origin: deps.origin });
+  if (has('confirm:prepare')) registerConfirmTools({ server, run, read: member.read, proposals: deps.proposals, discordUserId: member.discordUserId, clientName: member.clientName, approvals: mail?.approvals && has('mail:outgoing') ? { of: mail.approvals, reader: mailReader } : null, books: Boolean(deps.books) && has('books:read'), clock: deps.clock, origin: deps.origin });
 
   if (has('office:read')) registerOfficeTools({ server, run, read: member.read, origin: deps.origin });
   if (has('office:write')) registerOfficeWriteTools({ server, run, read: member.read, write: member.write, connectionId: member.connectionId, clock: deps.clock });
@@ -665,6 +666,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
   });
   const claimRow = (c: ClaimView) => ({
     claimId: c.id,
+    version: c.version,
     number: c.number,
     claimant: c.claimantName,
     mine: c.mine,
@@ -842,7 +844,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         run('books_get_transaction', args.txId, async () => {
           const r = await read<TxDetailResponse>(`/api/books/ledger/tx/${encodeURIComponent(args.txId)}`);
           return {
-            transaction: txRow(r.tx),
+            transaction: { ...txRow(r.tx), version: r.tx.version },
             createdBy: r.tx.createdByName,
             updatedBy: r.tx.updatedByName,
             updatedAt: r.tx.updatedAt,

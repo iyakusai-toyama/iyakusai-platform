@@ -6,16 +6,35 @@ import type { BulletinInput } from './bulletin.js';
 // press is their own browser's ordinary request to the route the screen always uses (proposalRequest), so the
 // permissions, the confirmations and the versions are that route's, and the server never acts on a proposal by itself.
 
-export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return'] as const;
+export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'tx_void', 'month_close'] as const;
 export type McpProposalKind = (typeof PROPOSAL_KINDS)[number];
 
-export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = { board_post: '掲示板への投稿', mail_approve: 'メールの承認', mail_return: 'メールの差し戻し' };
+export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
+  board_post: '掲示板への投稿',
+  mail_approve: 'メールの承認',
+  mail_return: 'メールの差し戻し',
+  claim_approve: '立替の承認',
+  claim_reject: '立替の差し戻し',
+  tx_void: '取引の取り消し',
+  month_close: '月の締め',
+};
 
 export type McpProposalBody =
   | { kind: 'board_post'; notice: BulletinInput }
   /** `sendAt`: the instant it would be sent at (ISO), or null: at once. */
   | { kind: 'mail_approve'; approvalId: string; expectedVersion: number; sendAt: string | null; comment: string }
-  | { kind: 'mail_return'; approvalId: string; expectedVersion: number; comment: string };
+  | { kind: 'mail_return'; approvalId: string; expectedVersion: number; comment: string }
+  /** `accountId`: the 科目 it is booked under. */
+  | { kind: 'claim_approve'; claimId: string; expectedVersion: number; accountId: string }
+  | { kind: 'claim_reject'; claimId: string; expectedVersion: number; note: string }
+  | { kind: 'tx_void'; txId: string; expectedVersion: number; reason: string }
+  /** `expected`: the 締めの日 it was prepared on (the route refuses another). */
+  | { kind: 'month_close'; month: string; expected: string | null };
+
+export type McpMailProposal = Extract<McpProposalBody, { kind: 'mail_approve' | 'mail_return' }>;
+export type McpClaimProposal = Extract<McpProposalBody, { kind: 'claim_approve' | 'claim_reject' }>;
+export type McpTxProposal = Extract<McpProposalBody, { kind: 'tx_void' }>;
+export type McpMonthProposal = Extract<McpProposalBody, { kind: 'month_close' }>;
 
 /** How long one waits. After that it is as if it had never been made. */
 export const PROPOSAL_HOURS = 24;
@@ -52,5 +71,13 @@ export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { meth
       return { method: 'POST', url: `/api/mail/approvals/${encodeURIComponent(b.approvalId)}/approve`, body: { expectedVersion: b.expectedVersion, sendAt: b.sendAt, comment: b.comment } };
     case 'mail_return':
       return { method: 'POST', url: `/api/mail/approvals/${encodeURIComponent(b.approvalId)}/return`, body: { expectedVersion: b.expectedVersion, comment: b.comment } };
+    case 'claim_approve':
+      return { method: 'POST', url: `/api/books/claims/${encodeURIComponent(b.claimId)}/approve`, body: { expectedVersion: b.expectedVersion, accountId: b.accountId } };
+    case 'claim_reject':
+      return { method: 'POST', url: `/api/books/claims/${encodeURIComponent(b.claimId)}/reject`, body: { expectedVersion: b.expectedVersion, note: b.note } };
+    case 'tx_void':
+      return { method: 'POST', url: `/api/books/ledger/tx/${encodeURIComponent(b.txId)}/void`, body: { expectedVersion: b.expectedVersion, reason: b.reason } };
+    case 'month_close':
+      return { method: 'POST', url: '/api/books/ledger/month-close', body: { month: b.month, expected: b.expected } };
   }
 }
