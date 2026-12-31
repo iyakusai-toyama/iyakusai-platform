@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
+import { ACCOUNT_ID, CLAIM_ID } from '../../shared/books.js';
+import { TX_ID } from '../../shared/books-ledger.js';
+import { MONTH } from '../../shared/books-month-close.js';
+import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
 import { DomainError } from '../domain/types.js';
 import { writeFileDurable } from '../durable-file.js';
 
@@ -18,15 +21,20 @@ const HOURS_MS = PROPOSAL_HOURS * 3_600_000;
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
 const approval = { approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1), comment: z.string().max(10_000) };
+const claim = { claimId: z.string().regex(CLAIM_ID), expectedVersion: z.number().int().min(1) };
 const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('board_post'), notice: z.strictObject({ title: z.string().min(1), body: z.string(), important: z.boolean(), departments: z.array(z.string()), startsOn: date, endsOn: date }) }),
   z.strictObject({ kind: z.literal('mail_approve'), ...approval, sendAt: z.string().nullable() }),
   z.strictObject({ kind: z.literal('mail_return'), ...approval }),
+  z.strictObject({ kind: z.literal('claim_approve'), ...claim, accountId: z.string().regex(ACCOUNT_ID) }),
+  z.strictObject({ kind: z.literal('claim_reject'), ...claim, note: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('tx_void'), txId: z.string().regex(TX_ID), expectedVersion: z.number().int().min(1), reason: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('month_close'), month: z.string().regex(MONTH), expected: date }),
 ]);
 const storedSchema = z.object({
   id: z.string().regex(PROPOSAL_ID),
   discordUserId: z.string().min(1),
-  kind: z.enum(['board_post', 'mail_approve', 'mail_return']),
+  kind: z.enum(PROPOSAL_KINDS),
   body: bodySchema.nullable(),
   clientName: z.string(),
   createdAt: z.number(),
