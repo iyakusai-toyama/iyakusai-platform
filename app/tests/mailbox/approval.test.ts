@@ -487,6 +487,24 @@ describe('returning, changing and withdrawing', () => {
     expect(files[1]!.content.toString()).toBe('new');
   });
 
+  it('lets a reviewer take every file out, and keeps the files as they were when the new ones are too large', async () => {
+    const { chair, member } = await people();
+    const asked = (await submit(member.cookie, {}, [PDF])).json;
+    const change = { to: asked.message.to, cc: [], bcc: [], subject: asked.subject, body: asked.message.body, replyTo: null, replyDue: null };
+    const url = `/api/mail/approvals/${asked.id}`;
+    // Over what a mail can carry, with the file kept: refused with a reason, and nothing is changed.
+    const large: File = { name: '写真.zip', type: 'application/zip', content: Buffer.alloc(15 * 1024 * 1024, 1) };
+    const refused = await call('PATCH', url, { cookie: chair.cookie, raw: form({ ...change, expectedVersion: 1, keepAttachments: [0] }, [large]) });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.json.message).toContain('添付');
+    expect((await call('GET', url, { cookie: chair.cookie })).json).toMatchObject({ version: 1, attachments: [{ filename: '申込書.pdf' }], changedFields: [] });
+    const none = await call('PATCH', url, { cookie: chair.cookie, body: { ...change, expectedVersion: 1, keepAttachments: [] } });
+    expect(none.json).toMatchObject({ version: 2, attachments: [], changedFields: ['attachments'], submitted: { attachments: [{ filename: '申込書.pdf' }] } });
+    expect(none.json.history.at(-1)).toMatchObject({ detail: '添付ファイル（削除：申込書.pdf）' });
+    expect((await act(chair.cookie, asked.id, 'approve', { expectedVersion: 2 })).json.state).toBe('sent');
+    expect((await parseRawMail(sent[0]!.raw)).attachments).toHaveLength(0);
+  });
+
   it('lets a reviewer change the mail before approving, and shows the author what was changed', async () => {
     const { chair, member } = await people();
     const asked = (await submit(member.cookie)).json;

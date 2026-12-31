@@ -37,7 +37,7 @@ export const RECENT_DM_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Retry keys deduplicate for 24 hours; keep a 10-minute safety margin for clock skew. */
 export const RETRY_KEY_SAFE_WINDOW_MS = 24 * 60 * 60 * 1000 - 10 * 60 * 1000;
 
-const RETRYABLE: ReadonlySet<AttemptOutcome> = new Set(['not_sent', 'rate_limited', 'unknown']);
+export const RETRYABLE: ReadonlySet<AttemptOutcome> = new Set(['not_sent', 'rate_limited', 'unknown']);
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
@@ -615,7 +615,8 @@ export function recordAttempt(state: LineState, intentId: string, attemptNo: num
 
 export type RetryStart = { kind: 'started'; intentId: string; attemptNo: number } | { kind: 'blocked'; intentId: string; message: string };
 
-export function beginRetry(state: LineState, user: User, intentId: string, expectedAttempts: number, now: string, inFlight: boolean): RetryStart {
+/** `mayHaveArrived`: the answer of an earlier attempt was lost, so a later refusal does not end it (line/direct.ts). */
+export function beginRetry(state: LineState, user: User, intentId: string, expectedAttempts: number, now: string, inFlight: boolean, mayHaveArrived = false): RetryStart {
   const nowMs = Date.parse(now);
   const intent = state.outbox.find((o) => o.id === intentId);
   if (!intent) throw notFound();
@@ -626,7 +627,7 @@ export function beginRetry(state: LineState, user: User, intentId: string, expec
   if (intent.status === 'manual_review') throw new DomainError('conflict', '要確認の送信は自動では再送できません。内容を確認し、新しい返信として作成してください。');
   if (intent.broadcastId) throw new DomainError('conflict', BROADCAST_NO_RETRY);
   const last = intent.attempts[intent.attempts.length - 1]!;
-  if (intent.status === 'failed' && (last.outcome === null || !RETRYABLE.has(last.outcome))) {
+  if (intent.status === 'failed' && !mayHaveArrived && (last.outcome === null || !RETRYABLE.has(last.outcome))) {
     throw new DomainError('conflict', 'この失敗は再試行できません。内容を確認し、新しい返信として作成してください。');
   }
   if (intent.retryNotBefore && nowMs < Date.parse(intent.retryNotBefore)) {

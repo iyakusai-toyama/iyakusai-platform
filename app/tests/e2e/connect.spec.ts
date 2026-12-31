@@ -1,0 +1,293 @@
+import type { Locator, Page } from '@playwright/test';
+import type { BatchDetail } from '../../src/shared/connect.js';
+import type { BroadcastOptionsResponse } from '../../src/shared/line.js';
+import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+
+// The full demo uses synthetic sheets, mail, and LINE conversations. The fixture blocks external requests.
+test.use({ server: 'bank' });
+test.beforeEach(async ({ page }) => resetSample(page));
+
+/** The check before sending asks for a tick only when it found something. */
+async function tickIfAsked(scope: Page | Locator, id: string): Promise<void> {
+  const tick = scope.getByTestId(id);
+  if ((await tick.count()) > 0) await tick.check();
+}
+
+async function submitBatch(page: Page, kind: 'mail' | 'line', button: string): Promise<BatchDetail> {
+  const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/connect/batches/${kind}`));
+  await page.getByTestId(button).click();
+  const result = await response;
+  expect(result.status()).toBe(201);
+  const batch = (await result.json()) as BatchDetail;
+  await expect.poll(async () => {
+    const detail = await page.request.get(`/api/connect/batches/${batch.id}`);
+    expect(detail.ok()).toBe(true);
+    return (await detail.json() as BatchDetail).counts.sent;
+  }, { timeout: 15_000 }).toBe(1);
+  return batch;
+}
+
+test('mail merge can leave an empty sheet tab, and sends only the selected previewed row', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.route('**/api/connect/sheet', (route) => {
+    const { url, tab } = route.request().postDataJSON() as { url: string; tab?: number };
+    if (!url.endsWith('#gid=7') || tab !== undefined) return route.fallback();
+    return route.fulfill({
+      json: { title: '合成の宛先', tabs: [{ id: 7, title: '空のシート' }, { id: 0, title: '出展団体' }], tab: { id: 7, title: '空のシート' }, rows: [] },
+    });
+  });
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  await compose.getByText('シートから選ぶ', { exact: true }).press('Enter');
+  const address = compose.getByTestId('sheet-url');
+  await address.fill('https://docs.google.com/spreadsheets/d/synthetic-sheet-for-connect/edit#gid=7');
+  await address.press('Enter');
+  await expect(compose.getByTestId('sheet-error')).toContainText('読み取れる行がありません');
+  await compose.getByTestId('sheet-tab').selectOption('0');
+  await expect(compose.getByTestId('sheet-count')).toContainText('5 行を選択中');
+
+  await compose.getByTestId('sheet-none').click();
+  await compose.getByTestId('sheet-row').first().check();
+  await compose.getByTestId('sheet-merge').click();
+  // The sheet folds away, and opens again for other rows.
+  await expect(compose.getByTestId('sheet-url')).toBeHidden();
+  await compose.getByTestId('merge-rows-change').click();
+  await expect(compose.getByTestId('sheet-count')).toContainText('1 行を選択中');
+  // From here on the ticks are whom it goes to, at once.
+  await expect(compose.getByTestId('sheet-merge')).toHaveCount(0);
+  await compose.getByTestId('sheet-row').nth(1).check();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 2 行に');
+  await compose.getByTestId('sheet-none').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('行を選択していません');
+  await compose.getByTestId('compose-check').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('送信する行を 1 行以上選択してください。');
+  await compose.getByTestId('sheet-row').first().check();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 1 行に');
+  await compose.getByText('シートから選ぶ', { exact: true }).press('Enter');
+
+  // A column goes where the cursor is, and what is typed right after it goes behind it.
+  const column = (name: string) => compose.getByTestId('merge-column').filter({ hasText: name });
+  await compose.getByTestId('compose-subject').click();
+  await column('団体名').click();
+  await page.keyboard.type('へのご案内');
+  await expect(compose.getByTestId('compose-subject')).toHaveValue('{団体名}へのご案内');
+  await compose.getByTestId('compose-body').fill(' 様\nブースは  です。');
+  await compose.getByTestId('compose-body').press('Control+Home');
+  await column('代表者').click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Home');
+  await page.keyboard.type('お使いいただく');
+  for (let i = 0; i < 'ブースは '.length; i += 1) await page.keyboard.press('ArrowRight');
+  await column('ブース番号').click();
+  await page.keyboard.type('番');
+  await expect(compose.getByTestId('compose-body')).toHaveValue('{代表者} 様\nお使いいただくブースは {ブース番号}番 です。');
+  await compose.getByTestId('compose-check').click();
+  await expect(compose.getByRole('heading', { name: '送信内容の確認' })).toBeInViewport();
+  await expect(compose.getByTestId('merge-subject')).toHaveText('合成研究会「サンプル」へのご案内');
+  await expect(compose.getByTestId('merge-body')).toContainText('ブースは A-1番 です。');
+  await page.screenshot({ path: '.tmp/connect-mail-preview.png' });
+  await tickIfAsked(compose, 'compose-confirm');
+  await submitBatch(page, 'mail', 'compose-send');
+  await page.getByRole('button', { name: '進み具合を見る' }).click();
+  await expect(page.getByTestId('batch-progress-text')).toContainText('送信済み');
+});
+
+test('a merge and 個人情報送信モード are not used together, and each says why', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  const mode = compose.getByTestId('compose-private-toggle');
+  await mode.check();
+  await compose.getByText('シートから選ぶ', { exact: true }).click();
+  await compose.getByTestId('sheet-how-paste').check();
+  await compose.getByTestId('sheet-paste').fill('団体名\tメール\n合成商店\tshop@partner.example\n合成書店\tbooks@partner.example');
+  await compose.getByTestId('sheet-read-pasted').click();
+  // The rows can still be the recipients of the one mail.
+  await expect(compose.getByTestId('sheet-private')).toContainText('差し込み送信は使えません');
+  await expect(compose.getByTestId('sheet-merge')).toHaveCount(0);
+  await compose.getByTestId('sheet-add').click();
+  await expect(compose.getByTestId('compose-bcc')).toHaveValue(/shop@partner\.example/);
+  await compose.getByTestId('sheet-added').getByRole('button', { name: '取り消す' }).click();
+
+  await mode.uncheck();
+  await expect(compose.getByTestId('sheet-private')).toHaveCount(0);
+  await compose.getByTestId('sheet-merge').click();
+  await expect(compose.getByTestId('merge-table')).toContainText('の 2 行に');
+  await expect(mode).toBeDisabled();
+  await expect(compose.getByTestId('compose-private')).toContainText('差し込み送信では使えません');
+  await compose.getByTestId('merge-stop').click();
+  await expect(mode).toBeEnabled();
+});
+
+test('a merge that needs an approval is returned, asked for again, and goes out only once it is approved', async ({ page }) => {
+  await loginAs(page, 'u-editor-a');
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  await compose.getByText('シートから選ぶ', { exact: true }).click();
+  await compose.getByTestId('sheet-how-paste').check();
+  await compose.getByTestId('sheet-paste').fill('団体名\tメール\t金額\n合成商店\tshop@partner.example\t3,000\n合成書店\t\t5,000');
+  await compose.getByTestId('sheet-read-pasted').click();
+  await compose.getByTestId('sheet-merge').click();
+  await compose.getByTestId('compose-subject').fill('{団体名} 様へのご案内');
+  await compose.getByTestId('compose-body').fill('金額は {金額} 円です。');
+  await compose.getByTestId('compose-check').click();
+  await tickIfAsked(compose, 'compose-confirm');
+  const asked = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/connect/batches/mail'));
+  await compose.getByTestId('compose-send').click();
+  const { id } = (await (await asked).json()) as BatchDetail;
+  const detail = async () => (await (await page.request.get(`/api/connect/batches/${id}`)).json()) as BatchDetail;
+  expect(await detail()).toMatchObject({ state: 'pending', count: 1, counts: { sent: 0 } });
+  await page.getByRole('button', { name: '依頼を開く' }).click();
+  await expect(page.getByTestId('batch-detail')).toContainText('校閲者の承認を待っています');
+  const address = page.url();
+
+  const as = async (persona: string) => {
+    await loginAs(page, persona);
+    await page.goto('about:blank');
+    await page.goto(address);
+    await expect(page.getByTestId('batch-detail')).toBeVisible();
+  };
+  await as('u-full');
+  await page.getByTestId('batch-return-open').click();
+  await page.getByTestId('batch-return-text').fill('期限も書いてください。');
+  await page.getByTestId('batch-return-send').click();
+  await expect(page.getByTestId('batch-message')).toHaveText('差し戻しました。');
+
+  await as('u-editor-a');
+  await expect(page.getByTestId('batch-return-comment')).toContainText('期限も書いてください。');
+  await page.getByTestId('batch-resubmit').click();
+  await expect(compose.getByTestId('compose-body')).toHaveValue(/金額は \{金額\} 円です。/);
+  await compose.getByTestId('compose-body').fill('金額は {金額} 円、期限は 1 月 15 日です。');
+  await compose.getByTestId('compose-check').click();
+  await tickIfAsked(compose, 'compose-confirm');
+  await compose.getByTestId('compose-send').click();
+  await expect.poll(async () => (await detail()).state).toBe('pending');
+
+  await as('u-full');
+  await page.getByTestId('batch-item-show').click();
+  await expect(page.getByTestId('batch-item-body')).toContainText('金額は 3,000 円、期限は 1 月 15 日です。');
+  await tickIfAsked(page, 'batch-confirm');
+  await page.getByTestId('batch-approve').click();
+  await expect(page.getByTestId('batch-message')).toBeInViewport();
+  await expect.poll(async () => (await detail()).counts.sent, { timeout: 15_000 }).toBe(1);
+});
+
+test('the rows of a preview stay where they are when one is ticked, and the message asked for comes into view', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.getByTestId('compose-new').click();
+  const compose = page.getByTestId('mail-compose');
+  await compose.getByText('シートから選ぶ', { exact: true }).click();
+  await compose.getByTestId('sheet-url').fill('https://docs.google.com/spreadsheets/d/synthetic-sheet-for-connect/edit');
+  await compose.getByTestId('sheet-url').press('Enter');
+  await compose.getByTestId('sheet-merge').click();
+  await compose.getByTestId('compose-subject').fill('搬入のご案内');
+  await compose.getByTestId('compose-body').fill('{団体名} 様\n搬入は {搬入時刻} です。');
+  await compose.getByTestId('compose-check').click();
+  await expect(compose.getByTestId('merge-count')).toContainText('5 行のうち 4 行');
+  const rows = compose.getByTestId('merge-list').getByRole('listitem');
+  await expect(rows.first()).toContainText('合成写真部（例）');
+  await expect(rows.first()).toContainText('「搬入時刻」が空欄です');
+  await compose.getByTestId('merge-row').first().check();
+  await expect(compose.getByTestId('merge-count')).toContainText('5 行すべて');
+  await expect(rows.first()).toContainText('空欄のまま送信します');
+  await compose.getByTestId('merge-row-show').last().click();
+  await expect(compose.getByTestId('merge-message')).toBeFocused();
+  await expect(compose.getByTestId('merge-to')).toContainText('tea@club.example');
+  await expect(compose.getByTestId('merge-to')).toBeInViewport();
+});
+
+// The answer to a request is lost on the way, and what was written is changed before it is asked for again.
+for (const kind of ['mail', 'line'] as const) {
+  test(`a ${kind} merge whose answer was lost is not sent a second time with other words`, async ({ page }) => {
+    await loginAs(page, 'u-full');
+    let lost = true;
+    const answers: number[] = [];
+    await page.route(`**/api/connect/batches/${kind}`, async (route) => {
+      const response = await route.fetch();
+      answers.push(response.status());
+      if (!lost) return route.fulfill({ response });
+      lost = false;
+      return route.abort('connectionreset');
+    });
+    if (kind === 'line') {
+      await openTab(page, 'line');
+      await page.getByTestId('line-broadcast-side').click();
+    } else await page.getByTestId('compose-new').click();
+    const form = page.getByTestId(kind === 'line' ? 'line-broadcast' : 'mail-compose');
+    const at = kind === 'line' ? { body: 'line-send-body', check: 'broadcast-prepare', confirm: 'broadcast-confirm', send: 'broadcast-send', message: 'broadcast-message', open: 'broadcast-made-open' } : { body: 'compose-body', check: 'compose-check', confirm: 'compose-confirm', send: 'compose-send', message: 'compose-message', open: 'compose-made-open' };
+    await form.getByText('シートから選ぶ', { exact: true }).click();
+    await form.getByTestId('sheet-url').fill('https://docs.google.com/spreadsheets/d/synthetic-sheet-for-connect/edit');
+    await form.getByTestId('sheet-url').press('Enter');
+    if (kind === 'line') await form.getByTestId('sheet-tab').selectOption('1');
+    await form.getByTestId('sheet-none').click();
+    await form.locator('[data-testid="sheet-row"]:enabled').first().check();
+    await form.getByTestId('sheet-merge').click();
+    if (kind === 'mail') await form.getByTestId('compose-subject').fill('ご案内');
+    await form.getByTestId(at.body).fill('1 回目の内容です。');
+    await form.getByTestId(at.check).click();
+    await tickIfAsked(form, at.confirm);
+    await form.getByTestId(at.send).click();
+    await expect(form.getByTestId(at.message)).toContainText('もう一度押すと確認できます');
+
+    await form.getByRole('button', { name: '編集に戻る' }).click();
+    await form.getByTestId(at.body).fill('変更した内容です。');
+    await form.getByTestId(at.check).click();
+    await tickIfAsked(form, at.confirm);
+    await form.getByTestId(at.send).click();
+    await expect(form.getByTestId(at.message)).toContainText('そのあとで変更した内容は、送信していません。');
+    expect(answers).toEqual([201, 409]);
+
+    await form.getByTestId(at.open).click();
+    await expect(page.getByTestId('batch-progress-text')).toContainText('送信済み', { timeout: 15_000 });
+    await page.getByTestId('batch-item-show').first().click();
+    await expect(page.getByTestId('batch-item-body')).toContainText('1 回目の内容です。');
+    // What was changed is still there to be sent as another one, or not.
+    if (kind === 'line') await page.getByTestId('batch-close').click();
+    else await page.getByTestId('compose-dock-toggle').click();
+    await expect(form.getByTestId(at.body)).toHaveValue('変更した内容です。');
+  });
+}
+
+test('at 375 pixels a LINE row with several possible conversations needs an explicit choice', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await loginAs(page, 'u-full');
+  await page.route('**/api/line/accounts/*/broadcast', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json() as BroadcastOptionsResponse;
+    expect(data.recipients.length).toBeGreaterThanOrEqual(2);
+    data.recipients = data.recipients.map((recipient, at) => at < 2 ? { ...recipient, labels: ['同じ連絡先'] } : recipient);
+    return route.fulfill({ response, json: data });
+  });
+  await openTab(page, 'line');
+  await page.getByTestId('line-broadcast-open').click();
+  const form = page.getByTestId('line-broadcast');
+  const sheet = form.getByTestId('line-sheet');
+  await sheet.getByText('シートから選ぶ', { exact: true }).click();
+  await expect(sheet.getByTestId('sheet-how-url')).toBeChecked();
+  await sheet.getByTestId('sheet-how-paste').check();
+  const pasted = sheet.getByTestId('sheet-paste');
+  await pasted.fill('お名前\t時間帯\n同じ連絡先\t9:00');
+  await sheet.getByTestId('sheet-read-pasted').click();
+  await expect(sheet.getByTestId('sheet-row')).toBeDisabled();
+  await expect(sheet.getByTestId('sheet-merge')).toBeDisabled();
+  await expect(sheet.getByTestId('sheet-near')).toHaveCount(2);
+  await sheet.getByTestId('sheet-near').first().click();
+
+  // A fresh import can have the same row number and label with entirely different data.
+  await pasted.fill('お名前\t時間帯\n同じ連絡先\t10:00');
+  await sheet.getByTestId('sheet-read-pasted').click();
+  await expect(sheet.getByTestId('sheet-merge')).toBeDisabled();
+  await sheet.getByTestId('sheet-everyone').click();
+  await expect(sheet.getByTestId('sheet-merge')).toContainText('1 行（2 人）');
+  await sheet.getByTestId('sheet-who-open').click();
+  await sheet.getByTestId('sheet-who').selectOption({ index: 3 });
+  await expect(sheet.getByTestId('sheet-merge')).not.toContainText('2 人');
+  await sheet.getByTestId('sheet-merge').click();
+  await form.getByTestId('line-send-body').fill('集合は {時間帯} です。');
+  await form.getByTestId('broadcast-prepare').click();
+  await expect(form.getByTestId('merge-body')).toHaveText('集合は 10:00 です。');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.screenshot({ path: '.tmp/connect-line-preview-375.png' });
+  await tickIfAsked(form, 'broadcast-confirm');
+  await submitBatch(page, 'line', 'broadcast-send');
+});

@@ -5,6 +5,7 @@ import type { DemoMailStatusResponse, MailSendOptions, MailStatusResponse } from
 import type { MailDraftsResponse } from '../shared/mailDrafts';
 import type { TaskContextResponse } from '../shared/tasks';
 import { calendarDateParam } from '../shared/calendar';
+import { BATCH_ID_PATTERN } from '../shared/connect';
 import { api, ApiFailure } from './api';
 import { AccountBar } from './components/AccountBar';
 import { AccountLogin } from './components/AccountLogin';
@@ -23,6 +24,7 @@ import { LineConversation } from './components/LineConversation';
 import { MailApprovalDetailView, MailApprovalList } from './components/MailApprovals';
 import { MailSentList } from './components/MailSentList';
 import { ComposeDockRoot, useComposeDock } from './components/ComposeDock';
+import { BatchDetailView } from './components/connect/BatchDetailView';
 import { MailDraftList } from './components/MailDraftList';
 import { ConfirmGate } from './components/ConfirmGate';
 import { MailReauth } from './components/MailReauth';
@@ -101,12 +103,14 @@ export interface Route {
   mailCompose: boolean;
   /** Committee mailbox: the person's drafts (`drafts=1`, 2026-12-04) as the list; a thread can stay open beside it. */
   mailDrafts: boolean;
-  /** Committee mailbox: the mail that waits for an approval (`approval=list`) or one request (`approval=ar_…`), 2026-11-11. */
+  /** Committee mailbox: the mail that waits for an approval (`approval=list`), one request (`approval=ar_…`, 2026-11-11) or one 差し込み送信 (`approval=cb_…`, 2026-12-31). */
   approval: string | null;
   /** Committee mailbox: the 送信箱 (`sent=1`, 2026-11-23) as the list, its From mailbox the route's mailbox; a thread opens beside it. */
   mailSent: boolean;
   /** Official LINE: the broadcast screen (`broadcast=1`) instead of a conversation (2026-11-02). */
   lineBroadcast: boolean;
+  /** Official LINE: one 差し込み送信 (`broadcast=cb_…`), 2026-12-31. */
+  lineBatch: string | null;
   /** Bot tab: the sub-view (`#/bot/<section>`) and an opened job (`?job=`). */
   botSection: BotSection | null;
   botJobId: string | null;
@@ -161,6 +165,7 @@ const EMPTY_ROUTE: Route = {
   approval: null,
   mailSent: false,
   lineBroadcast: false,
+  lineBatch: null,
   botSection: null,
   botJobId: null,
   logs: null,
@@ -233,14 +238,16 @@ export function parseHash(hash: string): Route {
     return { ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: params.get('ws'), taskId: params.get('task'), taskNew: params.get('new') === '1', taskRemaining: params.get('remaining') === '1', taskFocus: parseFocus(params.get('focus')) };
   }
   const approvalParam = params.get('approval');
-  const approval = !threadId && !conversationId && approvalParam && (approvalParam === 'list' || /^ar_[0-9a-f]{16}$/.test(approvalParam)) ? approvalParam : null;
+  const approval = !threadId && !conversationId && approvalParam && (approvalParam === 'list' || /^(ar|cb)_[0-9a-f]{16}$/.test(approvalParam)) ? approvalParam : null;
   const mailCompose = !threadId && !conversationId && !approval && params.get('compose') === '1';
   const mailSent = !conversationId && !approval && params.get('sent') === '1';
   const mailDrafts = !conversationId && !approval && !mailSent && params.get('drafts') === '1';
   if (parts[0] === 'mailbox' && parts[1]) return { ...EMPTY_ROUTE, mailboxId: decodeURIComponent(parts[1]), threadId, inboxFilter, mailCompose, approval, mailSent, mailDrafts };
   if (parts[0] === 'line') {
-    const lineBroadcast = !threadId && !conversationId && params.get('broadcast') === '1';
-    return { ...EMPTY_ROUTE, view: 'line', lineAccountId: parts[1] ? decodeURIComponent(parts[1]) : null, conversationId, inboxFilter, lineBroadcast };
+    const broadcast = !threadId && !conversationId ? params.get('broadcast') : null;
+    const lineBatch = broadcast && BATCH_ID_PATTERN.test(broadcast) ? broadcast : null;
+    const lineBroadcast = broadcast === '1' || lineBatch !== null;
+    return { ...EMPTY_ROUTE, view: 'line', lineAccountId: parts[1] ? decodeURIComponent(parts[1]) : null, conversationId, inboxFilter, lineBroadcast, lineBatch };
   }
   // An older link to a LINE conversation from the shared inbox (`#/all?conv=`) opens the LINE tab.
   if (conversationId) return { ...EMPTY_ROUTE, view: 'line', conversationId, inboxFilter };
@@ -299,7 +306,7 @@ export function toHash(route: Route): string {
   if (isLineRoute(route)) {
     const base = route.lineAccountId ? `#/line/${encodeURIComponent(route.lineAccountId)}` : '#/line';
     if (route.conversationId) q.set('conv', route.conversationId);
-    else if (route.lineBroadcast) q.set('broadcast', '1');
+    else if (route.lineBroadcast) q.set('broadcast', route.lineBatch ?? '1');
     if (route.inboxFilter) q.set('filter', route.inboxFilter);
     return q.size > 0 ? `${base}?${q.toString()}` : base;
   }
@@ -387,7 +394,7 @@ export function App() {
 function AppScreens() {
   const [route, navigate] = useHashRoute();
   const dock = useComposeDock();
-  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft } = dock;
+  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openBatchResubmit, openDraft, forgetDraft } = dock;
   const [refresh, setRefresh] = useState(0);
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
   // The LINE list alone is read again once a conversation was marked read (2026-11-13): its unread count goes, while
@@ -1217,7 +1224,7 @@ function AppScreens() {
   const approvalId = approvalView && route.approval !== 'list' ? route.approval : null;
   const approvalEntry = !!approvalCounts && (canSendMail || approvalTotal > 0 || approvalView);
   const approvalBadge = approvalTotal > 0 && (
-    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : '', approvalCounts?.failed ? `送信できなかった予約 ${approvalCounts.failed} 件` : ''].filter(Boolean).join('・')}>
+    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : '', approvalCounts?.failed ? `送信できなかった予約・止まった差し込み送信 ${approvalCounts.failed} 件` : ''].filter(Boolean).join('・')}>
       {approvalTotal}
     </span>
   );
@@ -1229,7 +1236,9 @@ function AppScreens() {
   const draftsEntry = !lineTab && !isAdminView && canSendMail && !!draftList.data;
   const draftsView = !lineTab && !isAdminView && canSendMail && route.mailDrafts && !approvalView;
   const listView = approvalView || sentView || draftsView;
-  const inboxDetail = !isAdminView && (lineTab ? !!route.conversationId || !!broadcastAccount : !!route.threadId || !!approvalId);
+  // One 差し込み送信 of the official LINE: also for its author who may no longer send (they see where it stopped).
+  const lineBatch = lineTab ? route.lineBatch : null;
+  const inboxDetail = !isAdminView && (lineTab ? !!route.conversationId || !!broadcastAccount || !!lineBatch : !!route.threadId || !!approvalId);
   // One message in two mailboxes counts once in the committee total; the per-mailbox counts would count it twice.
   const mailUnhandled = committeeMail?.unhandledTotal ?? mailboxList.reduce((n, m) => n + m.unhandledCount, 0);
   const lineUnhandled = lineList.reduce((n, a) => n + a.unhandledCount, 0);
@@ -1456,7 +1465,7 @@ function AppScreens() {
                   onSelect={(selection) =>
                     navigate(
                       selection.kind === 'conversation'
-                        ? { ...route, conversationId: selection.id, lineBroadcast: false }
+                        ? { ...route, conversationId: selection.id, lineBroadcast: false, lineBatch: null }
                         : { ...EMPTY_ROUTE, threadId: selection.id },
                     )
                   }
@@ -1464,13 +1473,35 @@ function AppScreens() {
               </section>
               <section className="detail-pane" aria-label="会話の詳細">
                 {inboxDetail && (
-                  <button type="button" className="back-link" onClick={() => navigate({ ...route, conversationId: null, lineBroadcast: false })}>
+                  <button type="button" className="back-link" onClick={() => navigate({ ...route, conversationId: null, lineBroadcast: false, lineBatch: null })}>
                     ← 一覧に戻る
                   </button>
                 )}
-                {broadcastAccount ? (
-                  <LineBroadcast key={broadcastAccount.id} accountId={broadcastAccount.id} refresh={refresh} onSent={bump} onClose={() => navigate({ ...route, lineBroadcast: false })} />
-                ) : route.conversationId ? (
+                {/* Kept while one that goes out is looked at: what is being written is still there afterwards. */}
+                {broadcastAccount && (
+                  <div hidden={!!lineBatch}>
+                    <LineBroadcast
+                      key={broadcastAccount.id}
+                      accountId={broadcastAccount.id}
+                      refresh={refresh}
+                      onSent={bump}
+                      onClose={() => navigate({ ...route, lineBroadcast: false })}
+                      onOpenBatch={(id) => navigate({ ...EMPTY_ROUTE, view: 'line', lineAccountId: broadcastAccount.id, lineBroadcast: true, lineBatch: id })}
+                    />
+                  </div>
+                )}
+                {lineBatch ? (
+                  <BatchDetailView
+                    key={lineBatch}
+                    id={lineBatch}
+                    kind="line"
+                    refresh={refresh}
+                    onChanged={bump}
+                    onOpenConversation={(conversationId) => navigate({ ...EMPTY_ROUTE, view: 'line', lineAccountId: route.lineAccountId, conversationId })}
+                    {...(broadcastAccount ? { onClose: () => navigate({ ...route, lineBatch: null }) } : {})}
+                    mock={broadcastAccount?.sending === 'mock'}
+                  />
+                ) : broadcastAccount ? null : route.conversationId ? (
                   <LineConversation key={route.conversationId} conversationId={route.conversationId} refresh={refresh} onChanged={bump} onRead={lineRead} caseTasks={caseTasks} userId={user?.id ?? null} />
                 ) : (
                   <div className="detail-placeholder">
@@ -1629,7 +1660,7 @@ function AppScreens() {
                 </section>
               )}
               {approvalView ? (
-                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} mock={demoMail} />
+                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} mock={demoMail} batches={!!sendOptions?.connect} />
               ) : sentView ? (
                 <MailSentList
                   mailboxId={route.mailboxId}
@@ -1692,7 +1723,9 @@ function AppScreens() {
                   ← 一覧に戻る
                 </button>
               )}
-              {approvalId ? (
+              {approvalId?.startsWith('cb_') ? (
+                <BatchDetailView key={approvalId} id={approvalId} kind="mail" refresh={refresh} onChanged={bump} onResubmit={openBatchResubmit} onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, threadId })} mock={demoMail} />
+              ) : approvalId ? (
                 <MailApprovalDetailView
                   key={approvalId}
                   id={approvalId}

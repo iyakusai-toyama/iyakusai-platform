@@ -12,6 +12,7 @@ export function PrivateModeField({
   onToggle,
   onMemo,
   needsApproval,
+  unavailable,
   disabled,
 }: {
   id: string;
@@ -20,16 +21,18 @@ export function PrivateModeField({
   onToggle: (on: boolean) => void;
   onMemo: (memo: string) => void;
   needsApproval: boolean;
+  /** Why it cannot be turned on for what is being written now (差し込み送信). */
+  unavailable?: string;
   disabled: boolean;
 }) {
   return (
     <div className={`private-mode ${on ? 'is-on' : ''}`} data-testid="compose-private">
       <label className="confirm-check">
-        <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} disabled={disabled} aria-describedby={`${id}-hint`} data-testid="compose-private-toggle" />
+        <input type="checkbox" checked={on} onChange={(e) => onToggle(e.target.checked)} disabled={disabled || !!unavailable} aria-describedby={`${id}-hint`} data-testid="compose-private-toggle" />
         個人情報送信モード
       </label>
       <p className="field-hint private-mode-hint" id={`${id}-hint`}>
-        免許証などを送るときに。本文と添付は残さず、送った記録だけを残します。
+        {unavailable ?? '免許証などを送るときに。本文と添付は残さず、送った記録だけを残します。'}
       </p>
       {on && (
         <>
