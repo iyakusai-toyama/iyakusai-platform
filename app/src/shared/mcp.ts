@@ -3,7 +3,7 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'mail:triage', 'tasks:read', 'tasks:write', 'office:read', 'office:write', 'items:read', 'contacts:read', 'line:read', 'books:read', 'books:records', 'books:write', 'admin:read'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
@@ -11,8 +11,8 @@ export type McpScope = (typeof MCP_SCOPES)[number];
  * service, and an assistant writes in them, only where the file says so ("books:read", "books:write" written out in
  * `scopes`). Nor is mail on its way out ("mail:outgoing" to read it, "mail:revise" to change the text of what waits for
  * an approval, 2026-12-31): a connection made before them does not start reading or changing what others wrote.
- * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read") and 公式LINE ("line:read")
- * (2027-01-01).
+ * Nor are 事務 ("office:read"), 物品と当日 ("items:read"), 連絡先と団体 ("contacts:read"), 公式LINE ("line:read") and
+ * 組織と設定 ("admin:read") (2027-01-01).
  */
 export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
 
@@ -21,9 +21,10 @@ export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft
  * unticked when the consent page opens, so a connection made for mail or tasks does not book anything by itself, nor
  * changes a mail others wrote (mail:revise, 2026-12-31), sorts the mail (mail:triage) or writes in the calendar and the
  * decisions (office:write, 2027-01-01), nor hands the assistant's service the names, addresses and conversations of
- * people outside the committee (contacts:read, line:read) or the names people paid under (books:records, 2027-01-01).
+ * people outside the committee (contacts:read, line:read), the names people paid under (books:records) or who holds
+ * which permission and how the server stands (admin:read, 2027-01-01).
  */
-export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'mail:triage', 'office:write', 'contacts:read', 'line:read', 'books:records', 'books:write'];
+export const OPT_IN_MCP_SCOPES: readonly McpScope[] = ['mail:revise', 'mail:triage', 'office:write', 'contacts:read', 'line:read', 'books:records', 'books:write', 'admin:read'];
 
 export const isMcpScope =(v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
 
@@ -44,6 +45,7 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況・口座と科目の一覧。記帳や承認はできません）',
   'books:records': '会計の帳簿を読む（出納帳・現金の数え・仕訳帳・総勘定元帳・月の締めの確かめ・請求と入金。入金には振込の名義が入ります。変更や締めはできません。最初は印が外れています）',
   'books:write': '会計に記帳する（銀行明細・証憑・未収と未払を読み、取引の記帳・銀行明細の照合と登録・対象外・証憑の添付をする。承認・返金・取り消し・締めはできません。最初は印が外れています）',
+  'admin:read': '組織と設定を読む（システムの更新・サーバーの状態・期限と見張り・機能の設定・部署と役職・権限の棚卸し・年度の引き継ぎ・Web サイトの閲覧数。変更や更新の実行はできません。最初は印が外れています）',
 };
 
 /** Why this member cannot connect an assistant. */
