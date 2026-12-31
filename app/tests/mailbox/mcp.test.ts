@@ -33,6 +33,7 @@ import type { TaskBackend } from '../../src/server/tasks/client.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
 import type { TaskRuntime } from '../../src/server/tasks/routes.js';
+import { OPT_IN_MCP_SCOPES } from '../../src/shared/mcp.js';
 import type { TaskView } from '../../src/shared/tasks.js';
 import { TaskService } from '../../src/task-service/server/domain/taskService.js';
 import { FaultInjector } from '../../src/task-service/server/storage/faults.js';
@@ -2134,6 +2135,11 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     const line = await names(['line:read']);
     expect(line.map((t) => t.name)).toEqual(['whoami', ...LINE_TOOLS]);
     expect([...line, ...(await names(['contacts:read']))].every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    // Asked for nothing by name, a connection gets neither: they hold what people outside said and where they live
+    // (OPT_IN_MCP_SCOPES; the same list leaves them unticked on the consent page).
+    const asked = await openRequest({ challenge: pkce().challenge });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(['mail:read']);
+    expect(OPT_IN_MCP_SCOPES).toEqual(expect.arrayContaining(['contacts:read', 'line:read']));
     // A server without the official LINE account says so, not an empty list.
     const client = await mcpClient((await connect(session, ['line:read'])).access_token);
     expect((await client.callTool({ name: 'line_list_conversations', arguments: {} })).isError).toBe(true);
