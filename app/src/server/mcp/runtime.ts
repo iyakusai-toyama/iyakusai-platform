@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { ClientDirectory, type ClientDocumentFetch } from './client-metadata.js';
 import type { McpConfig } from './config.js';
 import { McpConnections } from './connections.js';
+import { McpProposals } from './proposals.js';
 import { ClientRegistry } from './registrations.js';
 
 // Connections from AI assistants as the app runs them (2026-12-18): the configuration (mcp.json), the connections
@@ -63,6 +64,8 @@ export interface McpRuntime {
   connections: McpConnections;
   clients: ClientDirectory;
   calls: McpCallLog;
+  /** AI からの確認待ち (2027-01-01). */
+  proposals: McpProposals;
 }
 
 export function createMcpRuntime(o: { accountsFile: string; origin: string; config: McpConfig; fetch?: ClientDocumentFetch; now?: () => number }): McpRuntime {
@@ -74,5 +77,6 @@ export function createMcpRuntime(o: { accountsFile: string; origin: string; conf
     connections: McpConnections.besideAccounts(o.accountsFile, { accessTokenMinutes: o.config.accessTokenMinutes, connectionDays: o.config.connectionDays, ...(o.now ? { now: o.now } : {}) }),
     clients: new ClientDirectory({ clients: o.config.clients, registry, ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.now ? { now: o.now } : {}) }),
     calls: new McpCallLog(join(dirname(o.accountsFile), MCP_CALLS_FILE)),
+    proposals: McpProposals.besideAccounts(o.accountsFile, o.now ? { now: o.now } : {}),
   };
 }
