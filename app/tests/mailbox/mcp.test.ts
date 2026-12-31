@@ -158,6 +158,8 @@ function fakeTasks(): TaskRuntime {
 let demoBooks: DemoBooks | null = null;
 let items: { rental: RentalStore; dayof: DayOfStore } | null = null;
 let office: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore } | null = null;
+/** Every one a test opened (it may build twice): open files keep the folder from being removed on Windows. */
+let offices: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore }[] = [];
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
 /** The tools of 会計 that read (books:read). */
 const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts'];
@@ -178,6 +180,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
   const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
   office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
+  if (office) offices.push(office);
   // 物品貸出 with the demo's synthetic items and groups, and the festival-day board.
   items = options.items ? { rental: new RentalStore(path.join(dir, 'rental'), { demo: true }), dayof: new DayOfStore(path.join(dir, 'dayof')) } : null;
   if (items) seedRentalDemo(items.rental);
@@ -249,10 +252,8 @@ afterEach(async () => {
   items?.rental.close();
   items?.dayof.close();
   items = null;
-  // Open files keep the folder from being removed on Windows.
-  office?.board.close();
-  office?.decisions.close();
-  office?.calendar.close();
+  for (const o of offices) for (const store of [o.board, o.decisions, o.calendar]) store.close();
+  offices = [];
   office = null;
   rmSync(dir, { recursive: true, force: true });
 });
