@@ -132,7 +132,7 @@ services:
 | `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
 | `connect.json` | メールと公式LINE の「シートから選ぶ」と差し込み送信（`mailbox.json` と同じフォルダ。任意）。あれば、送信できる委員の作成欄に出る。説明は [app/docs/connect.md](../app/docs/connect.md) |
 | `connect-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。読み取り専用。**この機能だけのアカウントにする**。会計のマスターシートと同じ鍵は受け付けない。権限 600） |
-| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿・物品・当日の連絡板を読ませる、届いたメールを整理させる、予定と決定事項に書かせることもできる。承認と送信は画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
+| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計を読ませる・記帳させる、承認待ちのメールを読ませる・本文を直させる、掲示板・決定事項・予定・議事録・連絡先・団体・公式LINE・会計の帳簿・物品・当日の連絡板・組織と設定を読ませる、届いたメールを整理させる、予定と決定事項に書かせる、掲示板への投稿とメールの承認を用意させることもできる。投稿・承認・送信を押すのは画面だけ）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
 

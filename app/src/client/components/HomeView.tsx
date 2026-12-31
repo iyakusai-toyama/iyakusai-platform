@@ -19,6 +19,7 @@ import { HomeBooksCard, homeBooksWaiting } from './books/HomeBooksCard';
 import { isBotDisabled } from './bot/botSections';
 import { LoadStatus } from './LoadStatus';
 import { MailDueCard } from './MailDueCard';
+import { McpProposalsPanel } from './McpProposalsPanel';
 import { TaskSummaryCard } from './tasks/TaskSummaryCard';
 import { UpcomingCard } from './calendar/UpcomingCard';
 import type { InboxFilter } from './ThreadList';
@@ -189,6 +190,8 @@ export function HomeView({
   const [upcoming, setUpcoming] = useState<UpcomingItem[] | null | undefined>(undefined);
   // New notices on the board, from its own part below (null: the board is off, or not for this person).
   const [boardNew, setBoardNew] = useState<number | null>(null);
+  // What the person's own AI prepared for their press (2027-01-01), from its own part below.
+  const [aiWaiting, setAiWaiting] = useState<number | null>(null);
 
   const t = taskSummary.data;
   const b = bot.data && !bot.data.hidden ? bot.data.summary : null;
@@ -202,6 +205,7 @@ export function HomeView({
 
   // The attention line: only counts above zero, each with the place it opens.
   const items: { key: string; label: string; n: number; tone: 'error' | 'warning' | 'info'; onOpen: () => void; testId: string }[] = [];
+  if (aiWaiting !== null && aiWaiting > 0) items.push({ key: 'ai', label: 'AI からの確認待ち', n: aiWaiting, tone: 'warning', onOpen: scrollTo('home-ai'), testId: 'attention-ai' });
   if (boardNew !== null && boardNew > 0) items.push({ key: 'board', label: '掲示板のお知らせ', n: boardNew, tone: 'info', onOpen: onOpenBoard, testId: 'attention-board' });
   if (t) {
     if (t.deadlines.overdue > 0) items.push({ key: 'overdue', label: 'タスクの期限超過', n: t.deadlines.overdue, tone: 'error', onOpen: scrollTo('home-tasks'), testId: 'attention-task-overdue' });
@@ -272,6 +276,7 @@ export function HomeView({
         ) : null}
         {settled && failed && <p className="hint">一部の件数を取得できませんでした。下の各欄を確認してください。</p>}
       </section>
+      <McpProposalsPanel refresh={refresh} onCount={setAiWaiting} />
       <BulletinHomePanel refresh={refresh} onCount={setBoardNew} />
       <div className="home-columns">
         <div className="home-main">
