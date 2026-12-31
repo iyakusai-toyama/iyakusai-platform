@@ -1211,12 +1211,12 @@ function AppScreens() {
   // Approval before sending (2026-11-11): the waiting mail has its own list in the mail tab, when the server has it.
   // The demo's sending (2026-12-16) reads its counts from /api/demo/mail.
   const approvalCounts = committeeMail?.approvals ?? demoStatus?.approvals ?? null;
-  const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0);
+  const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0) + (approvalCounts?.failed ?? 0);
   const approvalView = !lineTab && !isAdminView && !!approvalCounts && !!route.approval;
   const approvalId = approvalView && route.approval !== 'list' ? route.approval : null;
   const approvalEntry = !!approvalCounts && (canSendMail || approvalTotal > 0 || approvalView);
   const approvalBadge = approvalTotal > 0 && (
-    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : ''].filter(Boolean).join('・')}>
+    <span className="count-badge" aria-label={[approvalCounts?.toReview ? `承認待ち ${approvalCounts.toReview} 件` : '', approvalCounts?.returned ? `差し戻し ${approvalCounts.returned} 件` : '', approvalCounts?.failed ? `送信できなかった予約 ${approvalCounts.failed} 件` : ''].filter(Boolean).join('・')}>
       {approvalTotal}
     </span>
   );
@@ -1585,7 +1585,7 @@ function AppScreens() {
               {approvalEntry && (
                 <button type="button" className={`nav-item ${approvalView ? 'active' : ''}`} aria-current={approvalView ? 'page' : undefined} onClick={openApprovals} data-testid="approvals-open">
                   <MailIcon name="approval" />
-                  <span className="mailbox-name">承認待ち</span>
+                  <span className="mailbox-name">承認待ち・予約</span>
                   {approvalBadge}
                 </button>
               )}
@@ -1622,7 +1622,7 @@ function AppScreens() {
                   )}
                   {approvalEntry && !approvalView && (
                     <button type="button" className="secondary" onClick={openApprovals} data-testid="approvals-open-list">
-                      承認待ち{approvalBadge}
+                      承認待ち・予約{approvalBadge}
                     </button>
                   )}
                 </section>

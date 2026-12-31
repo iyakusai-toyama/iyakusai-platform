@@ -679,9 +679,13 @@ export class MailboxStore {
     return (this.db.prepare('SELECT * FROM outgoing WHERE client_token=?').get(token) as unknown as OutgoingRow | undefined) ?? null;
   }
 
-  /** Sends by this person since `since` (a limit against a runaway script). */
+  /**
+   * Sends by this person since `since` (a limit against a runaway script). Mail a reviewer approved does not count
+   * (2026-12-31): a person looked at each of them.
+   */
   sendsSince(userId: string, since: string): number {
-    return Number((this.db.prepare("SELECT count(*) AS n FROM outgoing WHERE user_id=? AND created_at>=? AND status<>'failed'").get(userId, since) as { n: number }).n);
+    const approved = 'SELECT 1 FROM send_requests r LEFT JOIN send_schedules s ON s.request_id=r.id WHERE r.send_token=o.client_token AND coalesce(s.direct,0)=0';
+    return Number((this.db.prepare(`SELECT count(*) AS n FROM outgoing o WHERE o.user_id=? AND o.created_at>=? AND o.status<>'failed' AND NOT EXISTS (${approved})`).get(userId, since) as { n: number }).n);
   }
 
   /**

@@ -1,21 +1,23 @@
+import { sendAtLabel } from '../../shared/mailSchedule.js';
 import type { User } from '../domain/types.js';
 
 // Telling people on Discord about an approval before sending (2026-11-11): a request arrived (to the mailbox's
-// reviewers), it was approved and sent, or it was returned (to its author). The Bot delivers the text as a direct
+// reviewers), it was approved and sent, or it was returned (to its author). Since 2026-12-31 also: approved and
+// scheduled, a reviewer changed or cancelled the time, and a scheduled mail that did not go out. The Bot delivers the text as a direct
 // message (contract: docs/contracts/bot-front.md, POST /assistant/notices). The text never carries an address,
-// the subject or the mail's text: a person whose direct messages are closed gets it as a mention in a channel.
+// the subject, the mail's text or a reviewer's words: a person whose direct messages are closed gets it as a mention in a channel.
 // A notice that cannot be delivered changes nothing: the counts on the mail screens are the record.
 
-export type ApprovalNoticeKind = 'requested' | 'approved' | 'returned';
+export type ApprovalNoticeKind = 'requested' | 'approved' | 'scheduled' | 'returned' | 'rescheduled' | 'unscheduled' | 'send_failed' | 'send_unknown';
 
 export interface ApprovalNotice {
   kind: ApprovalNoticeKind;
   requestId: string;
   /** The request's version after the step: with the kind, it names this one notice (a retry is not sent twice). */
   version: number;
-  /** Who took the step: the author (requested) or the reviewer (approved, returned). */
+  /** Who took the step: the author (requested) or the reviewer (approved, returned); for a send at its time, who approved it. */
   actor: User;
-  /** Whom to tell: the reviewers (requested) or the author. */
+  /** Whom to tell: the reviewers (requested), or the author (and, for a send that failed, who approved it). */
   targets: User[];
   mailboxName: string;
   authorName: string;
@@ -24,6 +26,12 @@ export interface ApprovalNotice {
    * chair chose). The Discord text below never carries it.
    */
   subject: string;
+  /** The time it is sent at, or (requested) the author's wish; null: none (2026-12-31). */
+  sendAt?: string | null;
+  /** The reviewer left words for the author with the approval (never the words themselves). */
+  hasComment?: boolean;
+  /** Scheduled mail that needed no approval. */
+  direct?: boolean;
 }
 
 export type ApprovalNotifier = (notice: ApprovalNotice) => void;
@@ -35,14 +43,22 @@ export function approvalUrl(publicOrigin: string | null, requestId: string): str
   return publicOrigin ? `${publicOrigin.replace(/\/+$/, '')}/#/all?approval=${encodeURIComponent(requestId)}` : null;
 }
 
-export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string | null): string {
+export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string | null, now: Date = new Date()): string {
   const url = approvalUrl(publicOrigin, notice.requestId);
-  const where = `統合アプリの「メール › 承認待ち」${url ? `\n${url}` : ''}`;
-  const lines =
-    notice.kind === 'requested'
-      ? [`📨 メールの承認依頼が届きました（書いた人：${notice.authorName}／受信箱：${notice.mailboxName}）。`, `内容を確かめて、承認か差し戻しをしてください。${where}`]
-      : notice.kind === 'approved'
-        ? [`✅ 依頼したメール（受信箱：${notice.mailboxName}）が ${notice.actor.displayName} さんに承認され、送信されました。`, where]
-        : [`↩️ 依頼したメール（受信箱：${notice.mailboxName}）が ${notice.actor.displayName} さんから差し戻されました。`, `理由を確かめて、直して出し直すか取り下げてください。${where}`];
-  return lines.join('\n').slice(0, 500);
+  const where = `統合アプリの「メール › 承認待ち・予約」${url ? `\n${url}` : ''}`;
+  const box = `受信箱：${notice.mailboxName}`;
+  const by = `${notice.actor.displayName} さん`;
+  const at = notice.sendAt ? sendAtLabel(notice.sendAt, now) : null;
+  const comment = notice.hasComment ? `${by}からの申し送りがあります。` : '';
+  const text: Record<ApprovalNoticeKind, () => string[]> = {
+    requested: () => [`📨 メールの承認依頼が届きました（書いた人：${notice.authorName}／${box}）。`, ...(at ? [`希望の送信日時：${at}`] : []), `内容を確かめて、承認か差し戻しをしてください。${where}`],
+    approved: () => [`✅ 依頼したメール（${box}）が ${by}に承認され、送信されました。`, `${comment}${where}`],
+    scheduled: () => [`✅ 依頼したメール（${box}）が ${by}に承認されました。${at} に送信します。`, `${comment}${where}`],
+    returned: () => [`↩️ 依頼したメール（${box}）が ${by}から差し戻されました。`, `理由を確かめて、直して出し直すか取り下げてください。${where}`],
+    rescheduled: () => [at ? `🕒 予約したメール（${box}）の送信日時を、${by}が ${at} に変えました。` : `✅ 予約したメール（${box}）を、${by}が送信しました。`, where],
+    unscheduled: () => [`↩️ 予約したメール（${box}）の予約を ${by}が取り消し、承認待ちに戻しました。`, where],
+    send_failed: () => [`⚠️ 予約したメール（書いた人：${notice.authorName}／${box}）を送信できませんでした。`, `${notice.direct ? '理由を確かめて、直して送り直すか取り下げてください。' : '承認待ちに戻しました。校閲者が内容を確かめて、もう一度承認すると送信できます。'}${where}`],
+    send_unknown: () => [`⚠️ 予約したメール（書いた人：${notice.authorName}／${box}）が送信できたか確認できませんでした。`, `届いている可能性があるため、再送信せず、委員会の Gmail の送信済みか相手に確認してください。${where}`],
+  };
+  return text[notice.kind]().join('\n').slice(0, 500);
 }

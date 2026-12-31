@@ -14,7 +14,12 @@ import { pushSubject } from './service.js';
 const APPROVAL_TITLE: Record<ApprovalNotice['kind'], string> = {
   requested: 'メールの承認依頼',
   approved: '依頼したメールが承認・送信されました',
+  scheduled: '依頼したメールが承認・予約されました',
   returned: '依頼したメールが差し戻されました',
+  rescheduled: '予約したメールの送信日時が変わりました',
+  unscheduled: '予約したメールが承認待ちに戻りました',
+  send_failed: '予約したメールを送信できませんでした',
+  send_unknown: '予約したメールが送信できたか確認できません',
 };
 
 export function approvalPush(notice: ApprovalNotice): PushMessage {

@@ -49,7 +49,7 @@ import { fetchPublicImage, type RemoteImageFetch } from './images.js';
 import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
-import { registerApprovalFormRoutes, registerApprovalRoutes, type ApprovalRouteDeps } from './approval-routes.js';
+import { registerApprovalFormRoutes, registerApprovalRoutes, sendAtBody, type ApprovalRouteDeps } from './approval-routes.js';
 import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
@@ -72,6 +72,8 @@ export interface MailboxRuntime {
   addresses: CommitteeAddresses;
   /** Replaces SMTP (tests). */
   transport?: MailTransport;
+  /** How often the scheduled mail is looked at (tests). */
+  sendDueIntervalMs?: number;
   /** Replaces the contacts file next to mail.sqlite3 (tests). */
   contacts?: ContactsStore;
   /** Replaces the minutes file in the mail folder (tests). */
@@ -235,6 +237,8 @@ const sendBody = z.strictObject({
   replyTo: z.string().max(400).nullable().optional(),
   // Reply deadline (2026-11-03), optional: screens opened before it do not send it.
   replyDue: dueDay.nullable().optional(),
+  // A scheduled send (2026-12-31), optional: absent or null sends at once.
+  sendAt: sendAtBody.nullable().optional(),
 });
 const dueBody = z
   .strictObject({ expectedVersion: z.number().int().min(1), responseDue: dueDay.nullable().optional(), replyDue: dueDay.nullable().optional() })
@@ -260,6 +264,8 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
 
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
+/** How often the scheduled mail (2026-12-31) is looked at: a mail goes out within this long after its time. */
+const SEND_DUE_INTERVAL_MS = 10_000;
 
 export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; booksOpen: boolean; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
@@ -795,7 +801,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // without it the compose window keeps the text in memory.
   const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
   if (drafts) app.addHook('onClose', async () => drafts.close());
-  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now });
+  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
 
   // Task links show a message's subject; the trial list applies, the idle limit does not (no session here).
   const caseReader = (user: User) => {
@@ -871,6 +877,8 @@ export interface MailSendRouteContext {
   now: () => number;
   /** The demo's sending (2026-12-16): nothing goes out, and the options say so (MailSendOptions.mock). */
   mock?: boolean;
+  /** How often the scheduled mail is looked at (tests); absent: every 10 seconds. */
+  sendDueIntervalMs?: number;
 }
 
 /** The routes of sending: the send options, 送信箱, the drafts, the approvals and the send. */
@@ -952,6 +960,15 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
   const sentDraft = (user: User, clientToken: string) => drafts?.deleteByToken(user.id, clientToken);
   const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: ctx.parse, now, readForm, onAsked: sentDraft } : null;
   if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
+  if (approvals) {
+    const round = () => void approvals.sendDue(() => new Date(now())).catch((err: unknown) => console.warn(`予約したメールの送信を確かめられませんでした（${err instanceof Error ? err.name : 'error'}）。次の回にもう一度確かめます。`));
+    const every = setInterval(round, ctx.sendDueIntervalMs ?? SEND_DUE_INTERVAL_MS);
+    every.unref();
+    app.addHook('onClose', async () => {
+      clearInterval(every);
+      await approvals.stop();
+    });
+  }
   void app.register(async (scope) => {
     await scope.register(multipart, {
       limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },
@@ -961,7 +978,11 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
       const user = reader(request, true);
       const { message, files } = await readForm(request);
       const body = ctx.parse(sendBody, message);
-      const result = await sender.sendMail(user, body, files, new Date(now()));
+      const at = new Date(now());
+      // The same form again after its answer was lost answers with what became of it: scheduled, or sent.
+      const result =
+        approvals?.scheduledByToken(user, body.clientToken) ??
+        (body.sendAt && approvals ? (sender.known(user, body.clientToken, at) ?? approvals.scheduleDirect(user, body, files, at)) : await sender.sendMail(user, body, files, at));
       sentDraft(user, body.clientToken);
       return result;
     });

@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ReceiptView, ThreadDetailResponse } from '../../shared/api';
-import type { MailApprovalDetail, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
+import type { MailApprovalDetail, MailScheduledResponse, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
 import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
-import { MailCompose, MOCK_SENT_NOTE, MOCK_SUBMITTED_NOTE, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
+import { MailCompose, MOCK_SENT_NOTE, newDraft, replyDraft, resubmitDraft, resubmitTitle, scheduledNoteText, sentNoteText, submittedNoteText, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 import { signatureTexts, withoutSignature } from './mailDrafts';
 
@@ -70,6 +70,8 @@ interface Session {
   replyDue: string;
   dueSentence: boolean | undefined;
   note: string | undefined;
+  /** The time to send it at, as typed (2026-12-31). */
+  sendAt?: string;
   /** The files attached when the draft was saved (not kept): said so they can be attached again. */
   savedFiles: { filename: string; size: number }[];
   /** Kept as a draft even before it is changed (元に戻す after 破棄); otherwise an untouched window keeps nothing. */
@@ -109,6 +111,7 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     replyDue: snap.replyDue,
     dueSentence: snap.dueSentence,
     note: snap.note,
+    ...(snap.sendAt ? { sendAt: snap.sendAt } : {}),
     clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
     attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
@@ -145,6 +148,7 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     replyDue: c.replyDue,
     dueSentence: c.dueSentence,
     note: c.note,
+    ...(c.sendAt ? { sendAt: c.sendAt } : {}),
     savedFiles: c.attachments,
     mode: c.reply?.mode ?? 'new',
     reply: c.reply ? { receiptId: c.reply.receiptId, threadId: c.reply.threadId, mode: c.reply.mode, request: answered ? botReplyRequest(answered) : null } : null,
@@ -206,7 +210,7 @@ function isEmpty(snap: ComposeSnapshot | null, s: Session, options: MailSendOpti
   const d = snap.draft;
   const sigs = options ? signatureTexts(options, d.mailboxId) : [];
   const sameBody = d.body.trim() === s.initial.body.trim() || withoutSignature(d.body, sigs).trim() === withoutSignature(s.initial.body, sigs).trim();
-  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && snap.files.length === 0;
+  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && !snap.sendAt && snap.files.length === 0;
 }
 
 export function ComposeDockRoot({ children }: { children: ReactNode }) {
@@ -497,7 +501,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         keyRef.current += 1;
         const r = resubmitDraft(detail);
         begin(
-          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: detail.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, savedFiles: [], mode: r.mode, reply: null, askBot: false },
+          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: detail.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, sendAt: r.sendAt, savedFiles: [], mode: r.mode, reply: null, askBot: false },
           null,
         );
       })();
@@ -661,10 +665,15 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     [finish],
   );
 
+  const onScheduled = useCallback(
+    (result: MailScheduledResponse) => void finish(scheduledNoteText(result.sendAt, optionsRef.current?.mock === true), { label: '予約を開く', run: () => hostRef.current?.openApproval(result.requestId) }),
+    [finish],
+  );
+
   const onSubmitted = useCallback(
     (detail: MailApprovalDetail) => {
       const resubmitted = !!sessionRef.current?.resubmit;
-      void finish(optionsRef.current?.mock ? MOCK_SUBMITTED_NOTE : SUBMITTED_NOTE, { label: '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
+      void finish(submittedNoteText(detail, optionsRef.current?.mock === true), { label: detail.direct ? '予約を開く' : '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
       if (resubmitted) hostRef.current?.openApproval(detail.id);
     },
     [finish],
@@ -695,7 +704,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
   const options = host ? knownOptions : null;
-  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを修正' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
+  const title = subject.trim() || (session?.resubmit ? resubmitTitle(session.resubmit.resubmit) : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
   const stateText =
     save.kind === 'saving'
       ? '保存中…'
@@ -790,10 +799,12 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               initialReplyDue={session.replyDue}
               {...(session.dueSentence !== undefined ? { initialDueSentence: session.dueSentence } : {})}
               {...(session.note !== undefined ? { initialNote: session.note } : {})}
+              {...(session.sendAt ? { initialSendAt: session.sendAt } : {})}
               {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : session.markDone !== undefined ? { initialMarkDone: session.markDone } : {})}
               {...(session.botDraft ? { botDraft: { reply: session.reply?.request ?? null, startOpen: session.askBot } } : {})}
               onSnapshot={onSnapshot}
               onSent={onSent}
+              onScheduled={onScheduled}
               onSubmitted={onSubmitted}
               onCancel={() => void discard()}
               cancelLabel={session.resubmit ? 'キャンセル' : '破棄'}

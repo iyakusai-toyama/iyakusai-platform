@@ -87,6 +87,6 @@ GAS の設置のしかたは [deployment.md](deployment.md) §6。
 
 ## 6. 保存
 
-- SQLite（`SMM_MAIL_DIR/mail.sqlite3`）と、添付のファイル（内容の SHA-256 ごとに 1 つ、`attachments/`）。承認待ちのメールとその添付は `mail.sqlite3` の中に持ち、送信・取り下げのあとに添付を消します。
+- SQLite（`SMM_MAIL_DIR/mail.sqlite3`）と、添付のファイル（内容の SHA-256 ごとに 1 つ、`attachments/`）。承認待ち・予約済みのメールとその添付は `mail.sqlite3` の中に持ち、送信・取り下げのあとに添付を消します。
 - 統合アプリの日々のバックアップに含めます（[deployment.md](deployment.md) §5）。
 - 保存の期間は運用者が決めます。元のメールは Gmail に残ります。

@@ -33,6 +33,8 @@ const mail = {
   body: z.string().max(MAIL_BODY_MAX * 2),
 };
 const version = z.number().int().min(1);
+/** An instant in UTC ("2026-12-31T15:00:00.000Z"); approval.ts checks that it is a real one, still ahead. */
+export const sendAtBody = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/);
 const submitBody = z.strictObject({
   ...mail,
   clientToken: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
@@ -41,12 +43,16 @@ const submitBody = z.strictObject({
   markThreadDone: z.boolean(),
   replyTo: z.string().max(400).nullable().optional(),
   replyDue: z.string().regex(DUE_DATE_PATTERN).nullable().optional(),
+  sendAt: sendAtBody.nullable().optional(),
   note: z.string().max(MAIL_APPROVAL_NOTE_MAX * 2),
   expectedVersion: version.optional(),
   keepAttachments: z.array(z.number().int().min(0).max(MAIL_ATTACHMENTS_MAX - 1)).max(MAIL_ATTACHMENTS_MAX).optional(),
 });
 const editBody = z.strictObject({ ...mail, expectedVersion: version, replyTo: z.string().max(400).nullable(), replyDue: z.string().regex(DUE_DATE_PATTERN).nullable() });
 const versionBody = z.strictObject({ expectedVersion: version });
+// sendAt is absent from a screen opened before the scheduled send (2026-12-31).
+const approveBody = z.strictObject({ expectedVersion: version, sendAt: sendAtBody.nullable().optional(), comment: z.string().max(MAIL_APPROVAL_COMMENT_MAX * 2).optional() });
+const scheduleBody = z.strictObject({ expectedVersion: version, sendAt: sendAtBody.nullable() });
 const returnBody = z.strictObject({ expectedVersion: version, comment: z.string().max(MAIL_APPROVAL_COMMENT_MAX * 2) });
 
 /** The routes with a JSON body or none. */
@@ -79,7 +85,19 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalRoute
 
   app.post('/api/mail/approvals/:id/approve', async (request) => {
     const user = reader(request, true);
-    return approvals.approve(user, parse(requestParams, request.params).id, parse(versionBody, request.body).expectedVersion, at());
+    const { sendAt, comment, expectedVersion } = parse(approveBody, request.body);
+    return approvals.approve(user, parse(requestParams, request.params).id, { expectedVersion, ...(sendAt !== undefined ? { sendAt } : {}), ...(comment !== undefined ? { comment } : {}) }, at());
+  });
+
+  // Scheduled mail (2026-12-31): another time or now, and cancelling it.
+  app.post('/api/mail/approvals/:id/schedule', async (request) => {
+    const user = reader(request, true);
+    return approvals.schedule(user, parse(requestParams, request.params).id, parse(scheduleBody, request.body), at());
+  });
+
+  app.post('/api/mail/approvals/:id/unschedule', async (request) => {
+    const user = reader(request, true);
+    return approvals.unschedule(user, parse(requestParams, request.params).id, parse(versionBody, request.body).expectedVersion, at());
   });
 
   app.post('/api/mail/approvals/:id/return', async (request) => {
@@ -112,7 +130,7 @@ export function registerApprovalFormRoutes(scope: FastifyInstance, deps: Approva
     const { id } = parse(requestParams, request.params);
     const { message, files } = await deps.readForm(request);
     const body = parse(submitBody, message);
-    const detail = approvals.resubmit(user, id, body, files, new Date(deps.now()));
+    const detail = await approvals.resubmit(user, id, body, files, new Date(deps.now()));
     deps.onAsked?.(user, body.clientToken);
     return detail;
   });

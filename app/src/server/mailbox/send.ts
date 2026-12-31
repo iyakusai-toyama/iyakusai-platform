@@ -41,6 +41,18 @@ const BODY_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 const validation = (message: string, field: string) => new DomainError('validation', message, { field });
 
+/** The mail server did not take the mail; nothing went out. */
+export class SendRefusedError extends HttpError {
+  constructor(
+    /** What the mail server or the connection said, as a sentence. */
+    readonly reason: string,
+    /** Not reached, or refused for now (4xx): the same mail may go out later. Otherwise it was refused for good. */
+    readonly temporary: boolean,
+  ) {
+    super(502, { error: 'send_failed', message: `${reason} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
+  }
+}
+
 export class MailSender {
   constructor(
     private readonly store: MailboxStore,
@@ -125,31 +137,41 @@ export class MailSender {
     if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
     // The same message again (an answer lost on the way): the earlier result first, before any check that
     // could now refuse it (the hourly limit counts that very message).
-    const known = this.store.outgoingByToken(request.clientToken);
-    if (known && known.status !== 'failed') return this.answerKnown(user, request.clientToken, now);
-    const from = this.fromMailboxes(user).find((m) => m.id === request.mailboxId);
-    if (!from) {
-      // Their mail from this mailbox waits for a reviewer (a screen opened before the mark was set still sends here).
-      if (this.service.writeMailboxes(user).approval.has(request.mailboxId)) {
-        throw new HttpError(403, { error: APPROVAL_NEEDED, message: 'この受信箱から送信するメールは、校閲者の承認が要ります。画面を再読み込みして、「承認を依頼する」から出してください。' });
-      }
-      throw new DomainError('forbidden', 'この受信箱のアドレスから送信する権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
+    const known = this.known(user, request.clientToken, now);
+    if (known) return known;
+    return this.deliver(user, [user], this.directMailbox(user, request.mailboxId), request, attachments, now, true);
+  }
+
+  /** The earlier result of this message (its clientToken), or null when it was never sent (or the server refused it). */
+  known(user: User, clientToken: string, now: Date): MailSendResponse | null {
+    const known = this.store.outgoingByToken(clientToken);
+    return known && known.status !== 'failed' ? this.answerKnown(user, clientToken, now) : null;
+  }
+
+  /** The mailbox this person sends from at once; otherwise why not. */
+  directMailbox(user: User, mailboxId: string): MailboxDefinition {
+    const from = this.fromMailboxes(user).find((m) => m.id === mailboxId);
+    if (from) return from;
+    // Their mail from this mailbox waits for a reviewer (a screen opened before the mark was set still sends here).
+    if (this.service.writeMailboxes(user).approval.has(mailboxId)) {
+      throw new HttpError(403, { error: APPROVAL_NEEDED, message: 'この受信箱から送信するメールは、校閲者の承認が要ります。画面を再読み込みして、「承認を依頼する」から出してください。' });
     }
-    return this.deliver(user, [user], from, request, attachments, now);
+    throw new DomainError('forbidden', 'この受信箱のアドレスから送信する権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
   }
 
   /**
    * The one send of an approved request (approval.ts): From a mailbox the server can send from, with the author as
-   * the sender of record (the send's row, the hourly limit, the thread's status and the reply wait are theirs).
-   * `request.clientToken` is the request's own token, so approving twice never sends twice.
+   * the sender of record (the send's row, the thread's status and the reply wait are theirs). The hourly limit is not
+   * for these (2026-12-31: a reviewer looked at each one). `request.clientToken` is the request's own token, so
+   * approving twice never sends twice. `approver`: null when their account is gone by the time a scheduled mail goes.
    */
-  async sendApproved(author: User, approver: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
+  async sendApproved(author: User, approver: User | null, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
     if (author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送れません。差し戻すか、書いた人に確かめてください。');
     const known = this.store.outgoingByToken(request.clientToken);
     if (known && known.status !== 'failed') return this.answerKnown(author, request.clientToken, now);
     const from = this.sendableMailbox(request.mailboxId);
     if (!from) throw new DomainError('forbidden', 'この受信箱のアドレスからは送信できない設定です。');
-    return this.deliver(author, [author, approver], from, request, attachments, now);
+    return this.deliver(author, [author, ...(approver ? [approver] : [])], from, request, attachments, now, false);
   }
 
   /**
@@ -210,14 +232,14 @@ export class MailSender {
     return { toOnce, ccOnce, bccOnce, count, subject, replyTo };
   }
 
-  /** Sends one checked mail with `user` as the sender of record. */
-  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
+  /** Sends one checked mail with `user` as the sender of record. `limited`: the hourly limit applies (mail nobody approved). */
+  private async deliver(user: User, dueHolders: User[], from: MailboxDefinition, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date, limited: boolean): Promise<MailSendResponse> {
     const replyDue = request.replyDue ?? null;
     this.checkDue(dueHolders, from, replyDue, now);
     const { toOnce, ccOnce, bccOnce, count, subject, replyTo } = this.prepare(from, request, attachments);
 
     const reply = request.replyToReceiptId ? this.replyContext(request.replyToReceiptId) : null;
-    if (this.store.sendsSince(user.id, new Date(now.getTime() - 3_600_000).toISOString()) >= SENDS_PER_HOUR) {
+    if (limited && this.store.sendsSince(user.id, new Date(now.getTime() - 3_600_000).toISOString()) >= SENDS_PER_HOUR) {
       throw new HttpError(429, { error: 'too_many_sends', message: `送信は 1 時間に ${SENDS_PER_HOUR} 通までです。時間をおいてから送ってください。` });
     }
 
@@ -270,7 +292,7 @@ export class MailSender {
         throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認してください。' });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-      throw new HttpError(502, { error: 'send_failed', message: `${smtp.message} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
+      throw new SendRefusedError(smtp.message, smtp.code === null || smtp.code < 500);
     }
 
     // Accepted by the mail server: from here on the answer is "sent", whatever happens to the copy here.

@@ -463,7 +463,7 @@ describe('telling people on Discord', () => {
     expect(notices[0]).toMatchObject({ path: '/api/integration/v1/assistant/notices', actor: 'discord-1000000000000000002' });
     expect(notices[0]!.body.clientOperationId).toBe(`mail-approval:${first.id}:requested:1`);
     expect([...notices[0]!.body.targetIds].sort()).toEqual(['discord-1000000000000000001', 'discord-1000000000000000003']);
-    expect(notices[0]!.body.text).toBe(`📨 メールの承認依頼が届きました（書いた人：合成 太郎／受信箱：協賛）。\n内容を確かめて、承認か差し戻しをしてください。統合アプリの「メール › 承認待ち」\nhttps://app.example.invalid/#/all?approval=${first.id}`);
+    expect(notices[0]!.body.text).toBe(`📨 メールの承認依頼が届きました（書いた人：合成 太郎／受信箱：協賛）。\n内容を確かめて、承認か差し戻しをしてください。統合アプリの「メール › 承認待ち・予約」\nhttps://app.example.invalid/#/all?approval=${first.id}`);
 
     // Returned: the author is told by the reviewer; asked again: the reviewers are told again (another notice).
     const returned = (await act(chair.cookie, first.id, 'return', { expectedVersion: 1, comment: '宛名を直してください。' })).json;
@@ -507,7 +507,7 @@ describe('telling people on Discord', () => {
   it('writes the notice without a link when the public address of the app is not known', () => {
     const user = { id: 'iy-000001', displayName: '合成 委員長', roleLabel: '委員', email: '', canManageAccess: true };
     const text = approvalNoticeText({ kind: 'approved', requestId: 'ar_0000000000000001', version: 3, actor: user, targets: [user], mailboxName: '協賛', authorName: '合成 太郎', subject: '合成の件名' }, null);
-    expect(text).toBe('✅ 依頼したメール（受信箱：協賛）が 合成 委員長 さんに承認され、送信されました。\n統合アプリの「メール › 承認待ち」');
+    expect(text).toBe('✅ 依頼したメール（受信箱：協賛）が 合成 委員長 さんに承認され、送信されました。\n統合アプリの「メール › 承認待ち・予約」');
   });
 });
 
