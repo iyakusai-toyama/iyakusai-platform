@@ -476,6 +476,11 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .admin table { border-collapse: collapse; margin: 6px 0; background: var(--surface); }
 .admin th, .admin td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; font-size: 14px; }
 .login-activity th { white-space: nowrap; }
+/* A table header that sorts by its column; the arrow's room is kept, so the columns do not move when it is pressed. */
+.th-sort { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; white-space: nowrap; }
+.th-sort:hover:not(:disabled) { background: transparent; border: 0; color: var(--ink); text-decoration: underline; }
+.th-sort > span { display: inline-block; width: 1.2em; text-align: center; }
+@media (pointer: coarse) { .th-sort { min-height: 44px; } }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .admin-actions label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
 .audit { font-size: 14px; }
