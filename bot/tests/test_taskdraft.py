@@ -247,6 +247,7 @@ class StoreWidenTests(unittest.TestCase):
 
 # ---- Cog(偽の Discord・偽の AI) ----
 
+from fake_research import FakeResearch  # noqa: E402
 from test_assistant_cog import AssistantCase, FakeKB  # noqa: E402
 from iyakusai_bot.documents import Documents  # noqa: E402
 
@@ -271,10 +272,10 @@ class DraftProvider:
 
 
 class CogTests(AssistantCase):
-    def run_job(self, provider, inp=None, kb=None):
+    def run_job(self, provider, inp=None, kb=None, research=None):
         async def go():
             if provider is not False:
-                self.bot.cogs["Documents"] = Documents(self.bot, kb, provider, None, 160.0)
+                self.bot.cogs["Documents"] = Documents(self.bot, kb, provider, None, 160.0, research=research)
             cog = self.cog()
             job = self.job("taskdraft", inp or draft_input())
             claimed = self.store.claim_next(("ask", "doc", "taskdraft"))
@@ -305,6 +306,23 @@ class CogTests(AssistantCase):
         provider = DraftProvider()
         self.run_job(provider, draft_input(useSources=False), kb=FakeKB())
         self.assertNotIn("【参考：委員会の資料の抜粋】", provider.prompts[0])
+
+    def test_looks_things_up_itself_when_it_can(self):
+        provider = DraftProvider()
+        research = FakeResearch(ai_output(), ["fulltext/text/2026医薬祭/サンプル部/発電機.pdf.txt", "kiban/tasks.md"])
+        done = self.run_job(provider, draft_input(useSources=True), kb=FakeKB(), research=research)
+        self.assertEqual(done.state, "done", done.error_message)
+        self.assertEqual(provider.prompts, [])
+        self.assertTrue(research.tasks[0].startswith(TD.LOOK_UP))
+        self.assertEqual(done.result["draft"]["sources"], [
+            {"label": "2026医薬祭/サンプル部/発電機.pdf", "excerpt": ""}, {"label": "基盤システムのタスク", "excerpt": ""}])
+        # 調べられないときは、抜粋を渡す作り方に戻す。資料を使わない依頼では調べない
+        done = self.run_job(provider, draft_input(useSources=True), kb=FakeKB(), research=FakeResearch(AIError("混雑", kind="busy")))
+        self.assertIn("発電機は3台", provider.prompts[0])
+        self.assertEqual(done.result["draft"]["sources"][0]["label"], "2026医薬祭/サンプル部/発電機.md")
+        unused = FakeResearch(ai_output())
+        self.run_job(provider, draft_input(useSources=False), research=unused)
+        self.assertEqual(unused.tasks, [])
 
     def test_failures(self):
         self.assertEqual(self.run_job(False).error_code, "UNAVAILABLE")

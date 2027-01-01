@@ -4,6 +4,9 @@
 /mail(2026-10-25 追加)は相手・要件などを mail_draft.compose_request で 1 つの依頼にまとめ、
 /doc の「メール文面」と同じ起草処理に渡す。違いは返し方だけで、/mail は草案を本文としても投稿する
 (貼り付けて使うため)。統合アプリの「メール」は /doc(docType=mail)として来るので、この経路を通る。
+
+資料参照がオンなら、/ask と同じ検索で AI が自分で資料を探して開きながら書く(research.py・2027-01-01)。できないときは、
+ここで探した抜粋を渡して書かせる(それまでの書き方)。
 """
 
 from __future__ import annotations
@@ -19,9 +22,10 @@ from discord.ext import commands
 
 from . import docgen, go_quota, mail_draft, mail_review
 from . import access_check
-from .ai_provider import AIError, elapsed_note
-from .knowledge import _chunks, safe_send
+from .ai_provider import DEFER_BUDGET_SEC, AIError, build_doc_prompt, elapsed_note
+from .knowledge import _chunks, end_progress, safe_send, start_progress
 from .knowledge_search import KnowledgeBase, render_context
+from .research import source_names
 
 log = logging.getLogger("iyakusai.documents")
 
@@ -56,6 +60,29 @@ RELATION_CHOICES = [
 #  (_目録/AI作業方針.md §3-4: 沈黙して劣化させない)。
 _SEARCH_BUDGET_SEC = 120
 _SEARCH_SKIPPED_NOTE = "-# ⚠ 共有ドライブの応答が遅く、資料を参照せずに起草しました(事実関係は要確認)。"
+# 自分で調べる書き方ができず、ここで探した抜粋だけを渡して書いたとき(調べたうえでの文書に見えないように出す)
+_EXCERPTS_ONLY_NOTE = "-# ⚠ いまは資料を詳しく調べられず、検索で見つかった抜粋だけを参考にしています(事実関係は要確認)。"
+# 自分で調べられるときに、依頼の前に添える「調べるとよいこと」
+_LOOK_UP_MAIL = """\
+# 調べるとよいこと
+- 相手とのこれまでのやりとり(委員会メールを、相手の名前・会社名で探す)。前に決めたこと・約束したこと・相手の呼び方に合わせる
+- 要件に出てくる件の、いま決まっている日時・場所・金額・数量・担当(Discord・議事録・基盤システムの記録・今年度の文書)
+- 調べて分かったことでも、依頼に無い用件は足さない。確かめられない事実は【 】のまま残す
+
+"""
+_LOOK_UP_REVIEW = """\
+# 調べるとよいこと
+- 本文の日付・金額・数量・名称・約束が、これまでのやりとりと今年度の資料に合っているか。相手の名前・会社名・件名の言葉で
+  委員会メールを探し、その件の記録を開いて照らす
+- 本文に照らす事実が無ければ、調べずに確かめる
+
+"""
+_LOOK_UP_DOC = """\
+# 調べるとよいこと
+- 文書に入れる日時・場所・金額・担当・手順などの、いま決まっている内容(Discord・議事録・基盤システムの記録・今年度の文書)
+- 同じ種類の文書を前に作っていれば、その体裁と書き方
+
+"""
 _MAIL_CHECK_NOTE = "-# 宛先・日時・金額などの事実は、送る前に必ず確かめてください。送信は各自の委員会のメールアドレスから。"
 _REVIEW_NOTE = ("-# 誤り・食い違い・書いてはいけない情報・決まっていない約束など、このまま送ると困る点を挙げています"
                 "(好みの言い換えは挙げません)。直したら、送る前にもう一度頼めます。")
@@ -81,12 +108,13 @@ def _current_year_first(kb, query: str, excerpts: list) -> list:
 
 
 class Documents(commands.Cog):
-    def __init__(self, bot: commands.Bot, kb: KnowledgeBase | None, provider, usage_log=None, usd_jpy=160.0):
+    def __init__(self, bot: commands.Bot, kb: KnowledgeBase | None, provider, usage_log=None, usd_jpy=160.0, research=None):
         self.bot = bot
         self.kb = kb
         self.provider = provider
         self.usage_log = usage_log
         self.usd_jpy = usd_jpy
+        self.research = research   # /ask と同じ検索(research.Research)。None なら、ここで探した抜粋だけを渡す
 
     @app_commands.command(name="doc", description="文書のたたき台をAIが起草してファイルで返す")
     @access_check.require("doc")
@@ -94,7 +122,7 @@ class Documents(commands.Cog):
         種類="文書の種類",
         内容="何の文書か・盛り込む内容(例: サンプルレンタル宛に発電機3台の見積依頼)",
         形式="出力ファイル形式(既定: docx)",
-        資料参照="_目録から関連資料を検索して事実関係の参考にする(既定: する)",
+        資料参照="委員会の資料を調べて、事実関係の参考にする(既定: する)",
         モデル="AIモデルの指定(省略時は自動振り分け)",
     )
     @app_commands.choices(種類=DOC_TYPES, 形式=FMT_CHOICES, モデル=MODEL_CHOICES)
@@ -122,7 +150,7 @@ class Documents(commands.Cog):
         届いたメール="返信するとき: 届いたメールの本文を貼る(任意)",
         差出人="名乗りと署名に入れる所属・氏名(例: 渉外課 山田。任意)",
         やりとり="相手とのこれまでのやりとり(省略時は資料から判断)",
-        資料参照="_目録から関連資料を検索して事実関係の参考にする(既定: する)",
+        資料参照="委員会の資料を調べて、事実関係の参考にする(既定: する)",
         モデル="AIモデルの指定(省略時は自動振り分け)",
     )
     @app_commands.choices(やりとり=RELATION_CHOICES, モデル=MODEL_CHOICES)
@@ -145,9 +173,40 @@ class Documents(commands.Cog):
             if failure:
                 out.fail(failure)
 
-    async def _draft_and_send(self, itx: discord.Interaction, command: str, kind_name: str, kind_value: str,
-                              内容: str, fmt: str, 資料参照: bool, model_override: str | None,
-                              *, inline: bool = False) -> str | None:
+    async def _look_up(self, itx, command: str, kind_value: str, 内容: str, model_override: str | None, query: str,
+                       review: dict | None):
+        """AI が自分で資料を調べながら書く。できなければ None(呼び出し側が、抜粋を渡して書かせる)。"""
+        deadline = time.monotonic() + DEFER_BUDGET_SEC   # /ask と同じ(順番待ち・調べる時間・書き直しの全部で)
+        model = None if model_override == "auto" else model_override
+        is_mail = mail_draft.is_mail_kind(kind_value)
+
+        def current_year_first(q: str) -> list:
+            return _current_year_first(self.kb, q, list(self.kb._search_vectors(q)))
+
+        if is_mail:
+            task = _LOOK_UP_MAIL + mail_draft.build_prompt(内容, "")
+        elif review is not None:
+            task = _LOOK_UP_REVIEW + mail_review.build_prompt(review, "")
+        else:
+            task = _LOOK_UP_DOC + build_doc_prompt(kind_value, 内容, "")
+        try:
+            return await self.research.run(
+                task, query, deadline=deadline, model=model, progress=start_progress(self.bot, itx, model),
+                pick=current_year_first if self.kb is not None and (is_mail or review is not None) else None)
+        except AIError as e:
+            log.warning("%s 資料を調べながら書けず、抜粋を渡す書き方に切り替え(kind=%s): %s", command, e.kind, e)
+            return None
+
+    async def _draft_and_send(self, itx: discord.Interaction, *args, **kwargs) -> str | None:
+        """/doc と /mail の本体(_draft)を、進捗表示の後始末つきで動かす。"""
+        try:
+            return await self._draft(itx, *args, **kwargs)
+        finally:
+            await end_progress(itx)
+
+    async def _draft(self, itx: discord.Interaction, command: str, kind_name: str, kind_value: str,
+                     内容: str, fmt: str, 資料参照: bool, model_override: str | None,
+                     *, inline: bool = False) -> str | None:
         """/doc と /mail の本体。種類がメール文面なら mail_draft の指示で起草し、件名の行をそろえる。
         統合アプリの「送る前のメールの校閲」(1 行目が mail_review.REQUEST_MARK)は mail_review の指示で確かめる。
         inline=True(/mail)は草案を本文としても投稿する。失敗のときは監査用の code を返す（成功は None）。"""
@@ -168,11 +227,16 @@ class Documents(commands.Cog):
             query = mail_review.search_text(review)
         else:
             query = 内容[:_SEARCH_CHARS]
-
+        # 調べられるときは AI が自分で資料を探して開きながら書き、できないときは下で探した抜粋を渡す
+        look = 資料参照 and self.research is not None and self.research.ready(query)
+        found = await self._look_up(itx, command, kind_value, 内容, model_override, query, review) if look else None
         context = ""
-        search_note = ""
-        used_sources: list[str] = []   # AI に渡った資料(校閲の見出しに出す)
-        if 資料参照 and self.kb is not None:
+        # 資料をどう使えたかの注意書き(空=言うことは無い)
+        search_note = _EXCERPTS_ONLY_NOTE if look and found is None else ""
+        search_failed = False
+        # AI が見た資料(見出しに出す)
+        used_sources: list[str] = source_names(found.opened) if found is not None else []
+        if found is None and 資料参照 and self.kb is not None:
             # use_fields=False: /ask と違い /doc は回答フッターを描画しないので、質問文から
             # 機械抽出した条件(発言者・期間)を利用者に見せる場所が無い。起草指示に委員名が
             # 入っただけで Discord 資料が黙って著者で絞られる=沈黙の劣化になるため、
@@ -192,16 +256,18 @@ class Documents(commands.Cog):
             except asyncio.TimeoutError:
                 log.error("%s 資料検索が %d 秒で終わらず打ち切り(共有ドライブのストール?)"
                           " → 資料参照なしで起草: %.40s", command, _SEARCH_BUDGET_SEC, query)
-                search_note = _SEARCH_SKIPPED_NOTE
+                search_note, search_failed = _SEARCH_SKIPPED_NOTE, True
             except Exception as e:  # noqa: BLE001  索引破損・非UTF-8ファイル・実装バグなど
                 # 起草そのものは資料が無くても成立する。ここで抜けると defer 済みのまま
                 # 応答が返らず完全な無応答になるので、必ず起草まで進める。
                 log.exception("%s 資料検索が想定外の例外で失敗 → 資料参照なしで起草: %s", command, e)
-                search_note = _SEARCH_SKIPPED_NOTE
+                search_note, search_failed = _SEARCH_SKIPPED_NOTE, True
 
         model = self.provider.choose_model(内容, kind=kind_value, override=model_override)
         try:
-            if is_mail:
+            if found is not None:
+                res = found.res
+            elif is_mail:
                 res = await self.provider.complete(mail_draft.build_prompt(内容, context), model)
             elif review is not None:
                 res = await self.provider.complete(mail_review.build_prompt(review, context), model)
@@ -226,12 +292,14 @@ class Documents(commands.Cog):
             except Exception as e:  # noqa: BLE001
                 log.warning("使用量の記帳に失敗(送信を優先・記帳のみ欠落): %s", e)
 
+        looked = f"-# 調べた資料: {mail_review.names(used_sources)}\n" if found is not None and used_sources else ""
         if is_mail:
             # 件名をそのまま題にする(アプリは本文の 1 行目「件名：」で件名と本文を分ける)
             title = mail_draft.split(body_md)[0] or kind_name
             todo = mail_draft.placeholders(body_md)
             head = (f"✉️ **{title}**(メールの草案)\n"
                     + (f"{search_note}\n" if search_note else "")
+                    + looked
                     + (f"-# 要記入: {' '.join(todo)}\n" if todo else "")
                     + f"{_MAIL_CHECK_NOTE}\n")
         elif review is not None:
@@ -240,7 +308,8 @@ class Documents(commands.Cog):
             # 「直す点は見つかりませんでした」が「事実も資料で確かめた」と読まれないよう、渡した資料をコードで書く
             # (AI には「資料に無いことは挙げない」としているので、本文からは照らせたかが分からない)
             head = ("🔎 **メールの校閲**" + (f"(件名「{subject}」)" if subject else "") + "\n"
-                    + f"{mail_review.sources_note(used_sources, searched=bool(資料参照 and self.kb is not None), failed=bool(search_note))}\n"
+                    + (f"{search_note}\n" if search_note and not search_failed else "")
+                    + f"{mail_review.sources_note(used_sources, searched=bool(資料参照 and self.kb is not None), failed=search_failed, looked=found is not None)}\n"
                     + f"{_REVIEW_NOTE}\n")
         else:
             title = body_md.splitlines()[0].lstrip("# ").strip() if body_md.splitlines() else kind_name
@@ -248,6 +317,7 @@ class Documents(commands.Cog):
                     # 資料参照を落としたことは**先に**見せる(モデル情報より上)。後ろに置くと
                     # 読み飛ばされ、資料裏取り済みの下書きに見えてしまう(/ask の注意書きと同じ思想)。
                     + (f"{search_note}\n" if search_note else "")
+                    + looked
                     + "-# 【◯◯】は要記入のプレースホルダ。送付前に必ず内容を確認してください。\n")
         log.info("%s 完了: 種類=%s fmt=%s model=%s %.1f秒 by %s", command, kind_name, fmt, model,
                  time.time() - t0, itx.user)

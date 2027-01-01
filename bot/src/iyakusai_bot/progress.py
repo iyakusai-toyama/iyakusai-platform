@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""/ask の進捗表示(2026-10-09 追加)。
+"""/ask の進捗表示(2026-10-09 追加。2027-01-01 から、同じ検索を使う /doc・/mail・/image・タスクの下書きでも使う)。
 
 エージェント検索(claude -p)は1回に1〜5分かかり、その間 Discord には「考え中…」しか
 出なかった。claude CLI の `--output-format stream-json` が流すイベントを受け取り、
@@ -37,14 +37,14 @@ log = logging.getLogger("iyakusai.progress")
 # fallback/oneshot)と、ストリームのイベントで自動的に切り替わるもの(search/think/
 # write/resume)がある。
 PHASE_LABELS = {
-    "start": "🧠 質問を読み解いています",
+    "start": "🧠 内容を読み解いています",
     "seed": "📚 意味検索で手がかりを集めています",
     "queue": "⏳ 順番待ちです(同時に調べられるのは2件まで)",
     "search": "🔎 資料を調べています",
     "think": "🧠 読んだ資料を検討しています",
-    "write": "✍️ 回答をまとめています",
+    "write": "✍️ まとめています",
     "resume": "⏩ 調査が長引いたので、ここまでの内容で仕上げています",
-    "fallback": "🔁 簡易検索に切り替えています",
+    "fallback": "🔁 簡易な方法に切り替えています",
     "lookup": "🔍 資料を検索しています",
     "oneshot": "🧠 見つかった資料を要約しています",
 }
@@ -204,7 +204,7 @@ def render_progress(tr: ProgressTracker, elapsed_sec: float, model: str = "",
         from .ai_provider import display_model
         meta.append(f"モデル: {_clip(display_model(model), 20)}")
     meta.append(f"深さ: {_clip(effort, 10) if effort else '既定'}")
-    lines.append("-# " + " ・ ".join(meta) + "(資料を横断する質問は数分かかります)")
+    lines.append("-# " + " ・ ".join(meta) + "(資料を横断して調べると数分かかります)")
     return "\n".join(lines)
 
 

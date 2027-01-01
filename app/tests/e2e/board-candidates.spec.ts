@@ -130,12 +130,24 @@ test('a draft is given back with a comment, and corrected where it is', async ({
   // Another row dealt with meanwhile stays when the correction comes.
   await drafts(page).nth(1).getByTestId('candidate-dismiss').click();
   await expect(drafts(page).nth(1)).toHaveAttribute('data-status', 'dismissed');
-  now = { title: '直した件名です', returned: { ...returned, state: 'done', note: '場所を入れました。', before: { title: first.title, body: first.body, important: true, departments: [], endsOn: null } } };
+  const file = { kind: 'file', label: '合成の総務/会場の手引き.pdf', author: '', at: '2026-12-18T15:00:00.000Z', excerpt: '集会室は 2 階です。', url: 'https://drive.google.com/open?id=synthetic' };
+  now = {
+    title: '直した件名です',
+    sources: [...first.sources, file, { ...file, label: '合成の古い手引き.pdf', at: null, excerpt: '', url: null }],
+    returned: { ...returned, state: 'done', note: '場所を入れました。', before: { title: first.title, body: first.body, important: true, departments: [], endsOn: null } },
+  };
   await page.clock.runFor(10_500);
   await expect(card.getByRole('heading')).toHaveText('直した件名です');
   await expect(told).toContainText('Bot から：場所を入れました。');
   await card.getByText('書き直す前の下書き').click();
   await expect(told).toContainText(first.title);
+  // What the Bot looked up is among what the draft is from, with the way to it.
+  await card.getByText('元の記録（3 件）').click();
+  const looked = card.getByRole('listitem').filter({ hasText: '会場の手引き.pdf' });
+  await expect(looked).toContainText('2026年12月19日（土） 更新');
+  await expect(looked).toContainText('集会室は 2 階です。');
+  await expect(looked.getByRole('link', { name: 'Google ドライブで開く' })).toHaveAttribute('href', file.url);
+  await expect(card.getByRole('listitem').filter({ hasText: '古い手引き.pdf' })).toHaveText('合成の古い手引き.pdf');
   await expect(drafts(page).nth(1)).toHaveAttribute('data-status', 'dismissed');
   await drafts(page).nth(1).getByTestId('candidate-reopen').click();
 

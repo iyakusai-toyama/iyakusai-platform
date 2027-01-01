@@ -272,7 +272,7 @@ interface TaskDraft {
   notes: string;                  // Bot からの前提の一言
   questions: string[];            // 決めておくこと
   parentTask: { id: string; title: string } | null;
-  sources: { label: string; excerpt: string }[];   // 参考にした資料（..4）
+  sources: { label: string; excerpt: string }[];   // 参考にした資料。Bot が自分で調べたときは、開いた資料の名前だけ（excerpt は空。2027-01-01）
   model?: string;
 }
 interface TaskDraftItem {

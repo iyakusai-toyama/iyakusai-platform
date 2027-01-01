@@ -25,7 +25,6 @@ from . import go_quota
 from .ai_provider import (
     AIError,
     DEFER_BUDGET_SEC,
-    MIN_AGENT_RUN_SEC,
     MIN_ONESHOT_RUN_SEC,
     agent_stage_deadline,
     elapsed_note,
@@ -36,12 +35,10 @@ from .ai_provider import (
 from .coverage import build_coverage_note
 from .knowledge_search import KnowledgeBase, is_line_source, render_context
 from .query_fields import is_inventory_scope, is_personal_scope
-# 意味検索シードの本文マスク用(2026-08-12)。ミラーの文書原文と**同じ関数**を通す。
-# ここで別のマスクを書くと、片方だけ直されてまた非対称が生まれる(レビュー総評の型)。
-from .mirror import _transform_doc_text
 from .neta import load_lines
 from .persona import ondo_wants_neta, resolve_ondo
 from .progress import ProgressReporter
+from .research import AGENT_SLOTS, seed_note_for
 from .web_interaction import WebInteraction
 
 log = logging.getLogger("iyakusai.knowledge")
@@ -126,108 +123,6 @@ def agent_note(outcome: str) -> str:
     return ""
 
 
-# ---- 意味検索シード(2026-08-12 追加・レビュー追補「案2」) ----
-# エージェントに許したツールは Read(./**)/Glob/Grep だけ(_AGENT_ALLOWED_TOOLS)= **字句
-# 一致でしか探せない**。質問者の言葉と文書の言葉が違うと永遠に引けない(発見性の問題)。
-# 一方 bge-m3 の索引(20,093チャンク)は one-shot 経路にしか実装が無く、実測では 8/1 以降の
-# /ask 21件中20件がエージェント経路 = **索引は本番でほぼ一度も使われていなかった**。
-# そこでホスト側で意味検索を1回だけ回し、その抜粋を「種」としてプロンプトに置く。
-# 種は根拠ではなく入口(本文はエージェントが自分で確認する)。fields_note と同型の作り。
-#
-# 種の取得に使ってよい秒数。実測は cold 5.0秒 / warm 0.17秒だが、cold は索引 npy(82MB)の
-# ロードと Ollama の初回モデルロードが重なるため余裕を持たせる。/ask 全体の予算 780秒に
-# 対して 2〜3%。**超えたら種なしで続行**する(種のために本体を失わない)。
-_SEED_BUDGET_SEC = 20
-# 種に載せる件数。vector_topk は既定4だが、エージェントは候補1件を裏取りするのに
-# 1〜2ターン使う(Read → 必要なら Grep)。max-turns は既定15なので、4件全部を追わせると
-# 種の検証だけでターン予算が尽きて本来の探索ができなくなる。入口として3件に絞る。
-_SEED_MAX_HITS = 3
-# 1件あたりの文字数。意味検索が返す原文チャンクは最大 MAX_RAW_CHUNK_CHARS=1,200字で、
-# 3件そのまま載せると 3,600字。エージェントのプロンプトはミラーの CLAUDE.md(数KB)と
-# 合流するので、初回入力が膨らんだ分だけ探索に回せる予算が減る。700字あればチャンクの
-# 主題と固有名詞は残り、「言い換えの橋渡し」という目的には足りる。
-_SEED_MAX_CHARS = 700
-# 全体の上限(件数×文字数の掛け算が効きすぎないよう二重に締める)。
-# ★不変条件: _SEED_MAX_HITS × _SEED_MAX_CHARS 以上にしておくこと。
-#   下回ると「件数上限より前に合計上限で break する」ため、**長いチャンクのときだけ
-#   黙って3件目が落ちる**(3×700=2,100 に対して 2,000 にしていた初版が実際にそうで、
-#   実測でも2件しか載っていなかった)。件数を絞りたいなら _SEED_MAX_HITS を下げること。
-_SEED_TOTAL_CHARS = 2200
-
-# 種の出典ラベルから落とす接頭辞。`Excerpt.source` は `(文書) 2026医薬祭/…` という
-# **表示用ラベル**だが、ai_provider の種ブロックは「パスは _目録 からの相対で、実体は
-# `fulltext/text/<パス>.txt`」と案内している。そのまま見出しに出すと、エージェントが
-# `fulltext/text/(文書) 2026医薬祭/….txt` を組み立てて必ず空振りする(2026-08-12)。
-# ★ `Excerpt.source` 自体は変えない——/ask の出典行など他の表示経路が使っている。
-_SEED_SRC_PREFIX = "(文書) "
-
-# ---- 過去アーカイブ(委員会再編前ファイル)の扱い ----
-# mirror.py の DOC_GLOBS は現行年度+委員会運営だけをミラーに載せ、過去年度アーカイブを
-# **意図的に締め出している**(「one-shot で2023年の旧部門構成が現行体制の質問に混入した」
-# という実測事故がその理由としてコメントに残っている)。ところが意味検索の種はミラーを
-# 経由せず共有ドライブの原文から直接来るため、締め出したはずの本文が同じプロンプトへ
-# 戻ってくる。実測では上位3件×6問=18件のうち12件が `委員会再編前ファイル/` だった。
-# 歯止めが ai_provider のプロンプト文だけなのは mirror.py 冒頭の設計原則
-# 「境界はプロンプトではなく構造で保証する」に反するので、ここで機械的な線を引く。
-# 判定は `e.source` の文字列一致で行う(モデルに判断させない)。2026-08-12
-_SEED_ARCHIVE_MARKERS = ("委員会再編前ファイル",)
-# ★ 既定は「除外しないが機械的に注記を付ける」。True にすると種から**除外**に切り替わる。
-#   どちらが望ましいかは運用の判断: 注記方式は過去の経緯(旧体制の決定・前例)を
-#   入口として拾えるが現行体制の質問に旧情報が混じる余地を残す。除外方式は混入を構造で
-#   断てるが、過去年度しか記録の無い事柄が意味検索から一切引けなくなる。
-# 既定は注記方式。実測で種の6割が過去アーカイブ由来で、上位3件すべてがアーカイブの
-#   質問もある = 除外方式にすると種が空になる質問が実在する。混入の歯止めは この注記 + ミラーの
-#   CLAUDE.md(年度ガード)の二段で持つ。
-_SEED_DROP_ARCHIVE = False
-_SEED_ARCHIVE_TAG = "※過去アーカイブ(現行体制の根拠にはならない)"
-
-
-def _is_archive_source(source: str) -> bool:
-    """出典ラベルが過去アーカイブ(委員会再編前ファイル)由来か。**機械判定のみ。**
-
-    区切り文字は索引の作られ方で `/` にも `\\` にもなりうるので正規化してから見る。
-    2026-08-12
-    """
-    return any(m in str(source or "").replace("\\", "/") for m in _SEED_ARCHIVE_MARKERS)
-
-
-def build_seed_note(excerpts) -> str:
-    """意味検索の抜粋を「種」の本文に整形する。**マスクは必ずここを通す。**
-
-    エージェントが読むミラーは sync_mirror が `_transform_doc_text` を通してから
-    書いているが、**この種はミラーを経由せず共有ドライブの原文から直接来る**
-    (`_search_vectors` は `fulltext/text/` の生テキストを読む)。同じ関数をここで
-    自分で通さないと、電話番号・〒住所・メアド・認証情報が素のままプロンプトに載る。
-
-    ★順序は「マスク → 切り詰め」。逆にすると、住所行(mirror の `_POSTAL_LINE_RE` は
-    行単位で丸ごと落とす)が切り詰めで途中から始まってパターンに当たらず素通りする。
-    mask_fin は既定(True)のまま = ミラーの文書原文(DOC_GLOBS)と同じ扱い。
-    2026-08-12
-    """
-    blocks: list[str] = []
-    total = 0
-    # 除外モードのときだけ先に落とす(件数上限より**前**に間引かないと、除外した分だけ
-    # 種が減って上限に届かなくなる)。既定の注記モードでは何も落ちない。
-    seeds = [e for e in (excerpts or [])
-             if not (_SEED_DROP_ARCHIVE and _is_archive_source(e.source))]
-    for e in seeds[:_SEED_MAX_HITS]:
-        body = _transform_doc_text(e.text or "").strip()
-        if not body:
-            continue
-        body = body[:_SEED_MAX_CHARS]
-        if total + len(body) > _SEED_TOTAL_CHARS:
-            break
-        total += len(body)
-        # 見出しは「実体を組み立てられるパス」+「機械的に付けた注記」。注記はモデルに
-        # パスを読ませて判断させるのではなく、こちら側で断定して書く。
-        label = str(e.source)
-        if label.startswith(_SEED_SRC_PREFIX):
-            label = label[len(_SEED_SRC_PREFIX):]
-        tag = f" {_SEED_ARCHIVE_TAG}" if _is_archive_source(e.source) else ""
-        blocks.append(f"- {label}(類似度 {float(e.score):.2f}){tag}\n{body}")
-    return "\n\n".join(blocks)
-
-
 FMT_CHOICES = [app_commands.Choice(name=f, value=f) for f in docgen.FORMATS]
 # OpenCode Go 経由なら、既定(役員が /model で決めたもの)と Go のモデルから選ぶ(2026-11-22)。Go では opus・sonnet は
 # どちらも既定に読み替わるため出さない。選択肢は起動時に決まる(Discord に登録するため)。
@@ -269,6 +164,42 @@ def _edit_kwargs(content, kw: dict) -> dict:
         if k in kw:
             out[k] = kw[k]
     return out
+
+
+def start_progress(bot, itx, model: str | None = None, effort: str | None = None) -> ProgressReporter | None:
+    """進捗表示を始める。無効設定・開始失敗なら None(=従来どおりの「考え中」)。/ask と /doc・/mail・/image が使う。
+
+    `[ai] progress = false` のときは None を返し、エージェントにも on_progress を渡さない
+    = CLI は従来の json 出力のまま動く(ストリーム解析ごと切り戻せるキルスイッチ)。
+    """
+    cfg = getattr(bot, "cfg", None)
+    if cfg is None or not getattr(cfg, "ai_progress", True):
+        return None
+    if not hasattr(itx, "edit_original_response"):
+        return None   # 書き換え先が無い(テスト用の偽 Interaction など)
+    try:
+        rep = ProgressReporter(
+            itx.edit_original_response,
+            interval=getattr(cfg, "ai_progress_interval_sec", 7),
+            mirror_root=getattr(cfg, "mirror_dir", None),
+            model=str(model or getattr(cfg, "ai_agent_model", "sonnet")),
+            effort=effort or getattr(cfg, "ai_agent_effort", "") or "")
+        _ACTIVE_PROGRESS[itx.id] = rep
+        rep.start()
+        return rep
+    except Exception:  # noqa: BLE001
+        log.exception("進捗表示の開始に失敗(進捗なしで続行)")
+        _ACTIVE_PROGRESS.pop(getattr(itx, "id", None), None)
+        return None
+
+
+async def end_progress(itx) -> None:
+    """start_progress の後始末(最後に必ず呼ぶ)。回答が1通も出ないまま終わった(想定外の例外)ときだけ、
+    進捗表示を「問題が発生しました」に差し替える。回答済み・始めていないときは何もしない。"""
+    reporter = _ACTIVE_PROGRESS.get(getattr(itx, "id", None))
+    if reporter is not None:
+        await reporter.close()
+        _ACTIVE_PROGRESS.pop(getattr(itx, "id", None), None)
 
 
 def _rewind_files(kw: dict) -> None:
@@ -347,7 +278,7 @@ def _chunks(text: str, size: int = 1900):
 
 class Knowledge(commands.Cog):
     def __init__(self, bot: commands.Bot, kb: KnowledgeBase, provider, usage_log=None,
-                 usd_jpy=160.0, persona=None, neta_dir=None):
+                 usd_jpy=160.0, persona=None, neta_dir=None, research=None):
         self.bot = bot
         self.kb = kb
         self.provider = provider  # None なら常に grep 直返し
@@ -355,7 +286,8 @@ class Knowledge(commands.Cog):
         self.usd_jpy = usd_jpy
         self.persona = persona  # PersonaStore(恒久口調)
         self.neta_dir = neta_dir  # ネタ帳の置き場(None=既定 ~/.iyakusai/neta。ドライブ外)
-        self._agent_sem = asyncio.Semaphore(2)  # エージェント検索の同時実行上限
+        # エージェント検索の同時実行上限。/doc やお知らせの候補など、同じ検索を使う機能と分け合う(research.Research)
+        self._agent_sem = research.slots if research is not None else asyncio.Semaphore(AGENT_SLOTS)
 
     @app_commands.command(name="ask", description="委員会資料から探して答える(「あの決定どこ?」)")
     @access_check.require("ask")
@@ -386,43 +318,12 @@ class Knowledge(commands.Cog):
         # 「考える深さ」の明示指定。auto/未指定は None = [ai] effort / agent_effort のとおり。
         effort = (考える深さ.value if 考える深さ and 考える深さ.value != "auto" else None)
         # 進捗表示(2026-10-09)。開始に失敗しても None で続行する(回答が本体)。
-        reporter = self._start_progress(itx, モデル, effort)
+        reporter = None if self.provider is None else start_progress(
+            self.bot, itx, モデル.value if モデル and モデル.value != "auto" else None, effort)
         try:
             await self._ask_body(itx, 質問, 形式, モデル, 口調, effort, t0, deadline, reporter)
         finally:
-            if reporter is not None:
-                # 回答が1通も出ないまま終わった(想定外の例外)ときだけ、進捗表示を
-                # 「問題が発生しました」に差し替える。回答済みなら何もしない。
-                await reporter.close()
-                _ACTIVE_PROGRESS.pop(getattr(itx, "id", None), None)
-
-    def _start_progress(self, itx, モデル, effort):
-        """進捗表示を始める。無効設定・AI無し・開始失敗なら None(=従来どおりの「考え中」)。
-
-        `[ai] progress = false` のときは None を返し、エージェントにも on_progress を渡さない
-        = CLI は従来の json 出力のまま動く(ストリーム解析ごと切り戻せるキルスイッチ)。
-        """
-        cfg = getattr(self.bot, "cfg", None)
-        if self.provider is None or cfg is None or not getattr(cfg, "ai_progress", True):
-            return None
-        if not hasattr(itx, "edit_original_response"):
-            return None   # 書き換え先が無い(テスト用の偽 Interaction など)
-        try:
-            model = (モデル.value if モデル and モデル.value != "auto"
-                     else getattr(cfg, "ai_agent_model", "sonnet"))
-            rep = ProgressReporter(
-                itx.edit_original_response,
-                interval=getattr(cfg, "ai_progress_interval_sec", 7),
-                mirror_root=getattr(cfg, "mirror_dir", None),
-                model=str(model),
-                effort=effort or getattr(cfg, "ai_agent_effort", "") or "")
-            _ACTIVE_PROGRESS[itx.id] = rep
-            rep.start()
-            return rep
-        except Exception:  # noqa: BLE001
-            log.exception("進捗表示の開始に失敗(進捗なしで続行)")
-            _ACTIVE_PROGRESS.pop(getattr(itx, "id", None), None)
-            return None
+            await end_progress(itx)
 
     async def _ask_body(self, itx, 質問, 形式, モデル, 口調, effort, t0, deadline, reporter):
         """/ask の本体。2026-10-09 に ask から分離(defer・締切・進捗表示の後始末は ask 側)。"""
@@ -663,44 +564,15 @@ class Knowledge(commands.Cog):
                     log.warning("棚卸し質問だが床が空 → 床なしで続行")
             except Exception as e:  # noqa: BLE001  実装バグ・OSError など想定外
                 log.warning("棚卸し床の生成に失敗(床なしで続行): %s", e)
-        # 意味検索の「種」(2026-08-12 追加・レビュー追補「案2」)。エージェントは字句一致
+        # 意味検索の「種」(2026-08-12 追加・レビュー追補「案2」。取り方は research.seed_note_for)。エージェントは字句一致
         # しかできないので、言い換えに強い bge-m3 の上位数件を入口として渡す。
         # **/ask 本体を絶対に失敗させない**のが最優先: 予算超過も例外も種なしで続行する
         # (fields_note と同じ扱い。種は付加情報であって回答の必要条件ではない)。
         # セマフォ取得の**手前**で回すのは、これがホスト側の前処理であってエージェント本体
         # ではないため(順番待ちの2枠を種の取得で塞がない)。
-        seed_note = ""
-        seed_budget = _SEED_BUDGET_SEC
-        if deadline is not None:
-            # エージェント本体の最低実行時間(MIN_AGENT_RUN_SEC)は必ず残す。種を取ったせいで
-            # 本体が起動できず BUSY に落ちたら本末転倒。
-            seed_budget = min(seed_budget,
-                              int(agent_stage_deadline(deadline) - time.monotonic()
-                                  - MIN_AGENT_RUN_SEC))
-        # 意味検索が無い環境(numpy/索引/Ollama 不在)は _search_vectors 自身が [] を返して
-        # 黙って無効化される。ここでは「メソッドごと存在しない」場合だけ先に降りる。
-        vsearch = getattr(self.kb, "_search_vectors", None)
-        if vsearch is not None and seed_budget >= 1:
-            if reporter is not None:
-                reporter.set_phase("seed")
-            try:
-                # 同期で呼ぶとイベントループが止まる(索引 npy のロード+Ollama への HTTP)。
-                # **wait_for で打ち切ってもスレッドは止まらない**が、読み取り専用なので
-                # 放置してよい(one-shot の kb.search と同じ扱い)。
-                hits = await asyncio.wait_for(asyncio.to_thread(vsearch, 質問),
-                                              timeout=seed_budget)
-                seed_note = build_seed_note(hits)
-                if seed_note:
-                    # この INFO 行が本機能の唯一の可視化(回答の見た目は変わらない)。
-                    # hits は bge-m3 が返した**候補**の件数(vector_topk)であって、
-                    # 種に載った件数ではない——上限で切っているので「候補N件から」と書く。
-                    log.info("意味検索シード: 候補%d件から %d字をエージェントへ",
-                             len(hits), len(seed_note))
-            except asyncio.TimeoutError:
-                # Ollama の初回ロード・共有ドライブのストール。種なしで続行する。
-                log.warning("意味検索シードが %d 秒で終わらず種なしで続行", seed_budget)
-            except Exception as e:  # noqa: BLE001  索引破損・実装バグなど想定外
-                log.warning("意味検索シードの取得に失敗(種なしで続行): %s", e)
+        if reporter is not None:
+            reporter.set_phase("seed")
+        seed_note = await seed_note_for(self.kb, 質問, deadline)
         # 同時実行は2本まで(1本60〜180秒×claude CLI は1本数百MB。RPi 4GB と
         # 利用枠の保護)。**順番待ちも締切の内側**で行う: 待ちを無制限にすると
         # 3人目が待つ間に defer 期限を使い切り、agent も one-shot も間に合わない。

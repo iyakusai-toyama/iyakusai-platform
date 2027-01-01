@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from iyakusai_bot import board as B  # noqa: E402
 from iyakusai_bot import kiban as K  # noqa: E402
-from iyakusai_bot.ai_provider import AIError  # noqa: E402
+from iyakusai_bot.ai_provider import AIError, AIResult  # noqa: E402
+from iyakusai_bot.research import Found, Trail  # noqa: E402
 
 try:
     from iyakusai_bot.board_cog import BoardCandidatesCog
@@ -34,6 +35,11 @@ DRAFT = {"title": "総会は1月14日です", "body": "総会は1月14日です�
          "sources": [{"kind": "discord", "label": "#全体連絡", "author": "合成の委員", "at": (NOW - timedelta(days=2)).isoformat(),
                       "excerpt": "総会は1月14日です(抜粋)", "url": f"https://discord.com/channels/9/{CHANNEL}/4"}]}
 REVISE = {"id": 5, "comment": "場所も入れて", "by": "合成 花子", "earlier": ["短くして"], "draft": DRAFT, "departments": ["総務部", "会計課"]}
+GUIDE = "2026医薬祭/総務部/使い方.pdf"
+GUIDE_LINK = "https://drive.google.com/open?id=synthetic"
+GUIDE_TEXT = "登録のしかた\n1\n「設定」の「2段階認証」を開く\nまだのときは「まだ登録していません。」と出ます。\n2\nパスワードを入力して「次へ」\n届いたコードを入力して「確\nかめる」。"
+FILE_LIMITS = {**LIMITS, "files": True}
+GUIDE_SOURCE = {"kind": "file", "label": GUIDE, "author": "", "at": "2026-12-19T00:00:00+09:00", "url": GUIDE_LINK}
 
 
 def _write(path: Path, rows: list[dict]) -> None:
@@ -43,6 +49,16 @@ def _write(path: Path, rows: list[dict]) -> None:
 
 def _post(n: int, days: float, text: str, author_id: str = "1") -> dict:
     return {"id": str(n), "ts": (NOW - timedelta(days=days)).isoformat(), "author": "合成の委員", "author_id": author_id, "content": text}
+
+
+def _looked_up(root: Path, answer: dict, *opened: str) -> Found:
+    """資料を調べながら書いた AI の答え。opened は開いた資料。"""
+    for rel, text in ((f"fulltext/text/{GUIDE}.txt", GUIDE_TEXT), ("raw/ファイルの場所.tsv", f"{GUIDE}\t2026-12-19\t{GUIDE_LINK}\n")):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    trail = Trail(root)
+    trail.feed({"message": {"content": [{"type": "tool_use", "input": {"file_path": path}} for path in opened]}})
+    return Found(AIResult(text=json.dumps(answer, ensure_ascii=False), model="synthetic"), trail)
 
 
 class BoardTests(unittest.TestCase):
@@ -200,6 +216,97 @@ class ReviseTests(unittest.TestCase):
             self.assertIn(part, text)
 
 
+    def test_the_prompt_lets_the_ai_look_things_up(self):
+        order = {**REVISE, "draft": {**DRAFT, "sources": [*DRAFT["sources"], {**GUIDE_SOURCE, "excerpt": "設定を開く"}]},
+                 "earlier": ["短くして", "手順も"], "earlierNotes": ["短くしました。", None]}
+        batch = self.origin(order["draft"]["sources"])
+        self.assertEqual([m.ref for m in batch], ["D1"])
+        look, plain = (B.build_revise_prompt(batch, order, LIMITS, NOW, look=x) for x in (True, False))
+        for part in ("- 短くして\n  (あなたの返事: 短くしました。)\n- 手順も", f"[F1] {GUIDE}: 設定を開く"):
+            self.assertIn(part, look)
+            self.assertIn(part, plain)
+        for part in ('"files": [{"path"', "このフォルダの資料を調べて書く"):
+            self.assertIn(part, look)
+            self.assertNotIn(part, plain)
+
+
+class LookUpTests(unittest.TestCase):
+    """調べながら書いた下書き: 画面に出す資料は、AI の言葉ではなく資料そのものから作る。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        _write(self.root / "discord" / "raw" / f"全体連絡__{CHANNEL}.jsonl", [_post(3, 3, "総会の場所は集会室に決まりました"), _post(4, 2, "総会は1月14日です(抜粋)")])
+        _write(self.root / "mail" / "raw" / "mail_2026-12.jsonl", [{
+            "id": "m1", "from": "窓口 <a@example.com>", "date": (NOW - timedelta(days=1)).isoformat(), "subject": "鍵の受け取り", "body": "鍵は事務室で受け取ってください。", "attachments": []}])
+
+    def confirmed(self, *files, opened=(), limits=FILE_LIMITS):
+        found = _looked_up(self.root, {}, *opened)
+        return B.confirmed(list(files), found, self.root / "mail" / "raw", 9, NOW, limits)
+
+    def test_finds_what_the_ai_copied_even_when_it_skipped_lines(self):
+        for quote, excerpt in (
+            ("「設定」の「2段階認証」を開く", "「設定」の「2段階認証」を開く"),
+            ("「設定」の「2段階認証」を開く パスワードを入力して「次へ」 届いたコードを入力して「確かめる」（21 頁）",
+             "「設定」の「2段階認証」を開く…パスワードを入力して「次へ」\n届いたコードを入力して「確\nかめる」"),
+            ("**登録のしかた** 「設定」の", ""), ("無い文をそれらしく書いたもの", ""), ("設定", ""), (None, ""),
+        ):
+            self.assertEqual(B._quoted(GUIDE_TEXT, quote)[0], excerpt, quote)
+        self.assertEqual(B._quoted("鍵は事務室で受け取ってください", "鍵は事務室で受け取ってください")[1], True)
+        self.assertEqual(B._quoted("よろしくお願いします。", "1月14日の総会は集会室で行います。委員は全員来てください。よろしくお願いします。")[1], False)
+
+    def test_shows_the_document_with_its_own_words_and_link(self):
+        got = self.confirmed({"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"}, {"path": "raw/ファイルの場所.tsv", "quote": GUIDE_LINK}, {"path": "../外.txt"}, "x")
+        self.assertEqual(got, [{**GUIDE_SOURCE, "excerpt": "「設定」の「2段階認証」を開く"}])
+        # 写しが見つからないときは、実際に開いていれば抜粋なしで残し、開いてもいなければ落とす
+        made_up = {"path": GUIDE, "quote": "資料に無いことを書いた文です"}
+        self.assertEqual(self.confirmed(made_up), [])
+        self.assertEqual(self.confirmed(made_up, opened=[GUIDE]), [{**GUIDE_SOURCE, "excerpt": ""}])
+        self.assertEqual(self.confirmed({"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"}, limits=LIMITS), [])     # 前の版のアプリ
+
+    def test_a_post_or_a_mail_it_read_becomes_an_ordinary_source(self):
+        got = self.confirmed({"path": f"discord/raw/全体連絡__{CHANNEL}.jsonl", "quote": "総会の場所は集会室に決まりました"},
+                             {"path": "mail/raw/mail_2026-12.jsonl", "quote": "鍵は事務室で受け取ってください。"}, limits=LIMITS)
+        self.assertEqual([(s["kind"], s["label"], s["url"]) for s in got],
+                         [("discord", "#全体連絡", f"https://discord.com/channels/9/{CHANNEL}/3"), ("mail", "委員会メール", None)])
+        self.assertNotIn("example.com", json.dumps(got))
+
+    def revision(self, answer, *opened, **order):
+        batch = B.read_origin(self.root / "discord" / "raw", self.root / "mail" / "raw", DRAFT["sources"], NOW, 9, "77")
+        found = _looked_up(self.root, answer, *opened)
+        return B.parse_revision(found.res.text, batch, {**REVISE, **order}, FILE_LIMITS, NOW, found, self.root / "mail" / "raw", 9)[0]
+
+    def test_a_revision_shows_what_was_looked_up_and_may_use_its_links(self):
+        items = self.revision({"items": [{
+            "title": "総会と登録", "body": f"{GUIDE_LINK} と https://example.org/made-up", "refs": ["D2"],
+            "files": [{"path": f"discord/raw/全体連絡__{CHANNEL}.jsonl", "quote": "総会は1月14日です(抜粋)"}, {"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"},
+                      {"path": GUIDE, "quote": "パスワードを入力して「次へ」"}]}], "note": ""})
+        self.assertEqual(items[0]["body"], f"{GUIDE_LINK} と (リンクは元の投稿を確認)")
+        self.assertEqual([(s["kind"], s["excerpt"]) for s in items[0]["sources"]],
+                         [("discord", "総会は1月14日です(抜粋)"), ("file", "「設定」の「2段階認証」を開く…パスワードを入力して「次へ」")])
+
+    def test_what_an_earlier_revision_looked_up_stays(self):
+        earlier = {**GUIDE_SOURCE, "excerpt": "前に読んだ所"}
+        draft = {**DRAFT, "sources": [*DRAFT["sources"], earlier], "body": f"手順は {GUIDE_LINK}"}
+        for raw in ({"body": f"短く {GUIDE_LINK}", "refs": ["D2", "F1"]}, {"body": f"短く {GUIDE_LINK}"}):
+            items = self.revision({"items": [raw], "note": ""}, draft=draft)
+            self.assertEqual(items[0]["body"], f"短く {GUIDE_LINK}")
+            self.assertEqual(items[0]["sources"][-1], earlier)
+
+    def test_fills_a_draft_only_with_what_it_can_show(self):
+        drafts = [{"title": t, "body": "本文", "sources": list(DRAFT["sources"])} for t in ("登録してください", "総会です", "推測で足したもの")]
+        answer = {"items": [{"n": 1, "body": f"本文\n1. 設定を開く {GUIDE_LINK}", "files": [{"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"}]},
+                            {"n": 3, "body": "推測", "files": []}, {"n": 9, "body": "x"}, "x"]}
+        for limits, kinds in ((FILE_LIMITS, ["discord", "file"]), (LIMITS, ["discord"])):
+            got = B.parse_fill(drafts, _looked_up(self.root, answer), self.root / "mail" / "raw", 9, NOW, limits)
+            self.assertEqual(got[0]["body"], f"本文\n1. 設定を開く {GUIDE_LINK}")
+            self.assertEqual([s["kind"] for s in got[0]["sources"]], kinds)
+            self.assertEqual(got[1:], drafts[1:])
+        prompt = B.build_fill_prompt(drafts, LIMITS, NOW)
+        self.assertIn("### 1. 登録してください\n本文\n\n届いた文:\n- #全体連絡 合成の委員: 総会は1月14日です(抜粋)", prompt)
+
+
 class ExchangeTests(unittest.TestCase):
     """署名と通信は post_signed(test_news.py)。ここは受け取った形の確かめだけ。"""
 
@@ -216,12 +323,17 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(self.exchange({**good, "limits": OLD_LIMITS})["limits"],
                          {**OLD_LIMITS, "sources": 4, "excerpt": 600, "note": 400})
         self.assertEqual(self.exchange({**good, "search": None, "revise": REVISE})["revise"], REVISE)
+        # 調べた資料を受け取れる版は、そう知らせてくる。日時の無い資料もある
+        self.assertEqual(self.exchange({**good, "sourceKinds": ["discord", "mail", "file"]})["limits"], FILE_LIMITS)
+        again = {**REVISE, "earlierNotes": ["短くしました。"], "draft": {**DRAFT, "sources": [{**GUIDE_SOURCE, "at": None, "excerpt": ""}]}}
+        self.assertEqual(self.exchange({**good, "search": None, "revise": again})["revise"], again)
         self.assertIsNone(self.exchange(None))
         self.assertIsNone(self.exchange({**good, "search": None})["search"])
         for bad in ([], {**good, "version": 2}, {**good, "limits": {}}, {**good, "limits": {**LIMITS, "items": True}},
                     {**good, "search": {**SEARCH, "id": "1"}}, {**good, "search": {**SEARCH, "cursor": {"mail": 1}}},
                     {**good, "search": {**SEARCH, "known": [{"id": 3, "title": "t", "state": "s"}]}},
-                    {**good, "revise": {**REVISE, "comment": None}}, {**good, "revise": {**REVISE, "draft": {**DRAFT, "sources": [{"kind": "line"}]}}}):
+                    {**good, "revise": {**REVISE, "comment": None}}, {**good, "revise": {**REVISE, "draft": {**DRAFT, "sources": [{"kind": "line"}]}}},
+                    {**good, "revise": {**REVISE, "draft": {**DRAFT, "sources": [{**DRAFT["sources"][0], "at": None}]}}}, {**good, "revise": {**REVISE, "earlierNotes": [1]}}):
             with self.assertRaises(K.KibanFetchError):
                 self.exchange(bad)
 
@@ -238,9 +350,9 @@ class CogTests(unittest.TestCase):
         ts = (self.now - timedelta(hours=hours)).isoformat()
         _write(self.root / "discord" / "raw" / f"合成__{cid}.jsonl", [{"id": "5", "ts": ts, "author": "合成の委員", "author_id": "1", "content": text}])
 
-    def run_once(self, results, *, search=SEARCH, revise=None, ai=True, limits=LIMITS):
-        """results: AI の答え(文字列か例外)を呼ばれた順に。"""
-        self.answers, self.prompts, self.records = [], [], []
+    def run_once(self, results, *, search=SEARCH, revise=None, ai=True, limits=LIMITS, look=None):
+        """results: AI の答え(文字列か例外)を呼ばれた順に。look: 資料を調べながら書いた答え(Found か例外)。無ければ、調べられない設定。"""
+        self.answers, self.prompts, self.records, self.looked = [], [], [], []
         queue = list(results)
 
         def exchange(settings, key, answer):
@@ -259,8 +371,16 @@ class CogTests(unittest.TestCase):
                 raise result
             return SimpleNamespace(text=result)
 
+        async def run(prompt, query, *, deadline):
+            self.looked.append(prompt)
+            if isinstance(look, Exception):
+                raise look
+            return look
+
         provider = SimpleNamespace(choose_model=lambda text: "synthetic", complete=complete)
-        documents = SimpleNamespace(provider=provider, usage_log=SimpleNamespace(record=lambda *a: self.records.append(a[:2]))) if ai else None
+        research = SimpleNamespace(ready=lambda query: look is not None, run=run)
+        documents = SimpleNamespace(provider=provider, research=research,
+                                    usage_log=SimpleNamespace(record=lambda *a: self.records.append(a[:2]))) if ai else None
         bot = SimpleNamespace(get_cog=lambda name: documents, user=SimpleNamespace(id=77))
         cog = BoardCandidatesCog(bot, None, b"", mirror=self.root, knowledge_dir=self.root, guild_id=9, exchange=exchange)
         with self.assertLogs("iyakusai.board", level="DEBUG"):
@@ -300,6 +420,33 @@ class CogTests(unittest.TestCase):
         self.assertEqual((got["revise"], got["outcome"], got["note"], got["reason"], got["items"][0]["title"]), (5, "done", "直しました。", None, "直した件名"))
         self.assertEqual(set(got["items"][0]), {"title", "body", "important", "departments", "endsOn", "reason", "replaces", "sources"})
         self.assertIn("場所も入れて", self.prompts[0])
+
+    def test_looks_things_up_before_it_corrects_a_draft(self):
+        found = _looked_up(self.root, {"items": [{"body": "手順", "refs": ["D1"], "files": [{"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"}]}], "note": "足しました。"})
+        outcome, _ = self.run_once([], revise=REVISE, limits=FILE_LIMITS, look=found)
+        self.assertEqual((outcome, self.prompts, self.records), ("revised", [], [("board", "(お知らせの候補の差し戻し)")]))
+        got = self.answers[1]
+        self.assertEqual((got["note"], [s["kind"] for s in got["items"][0]["sources"]]), ("足しました。", ["discord", "file"]))
+        self.assertIn("このフォルダの資料を調べて書く", self.looked[0])
+
+    def test_corrects_from_the_records_when_it_cannot_look_things_up(self):
+        outcome, _ = self.run_once(['{"items": [{"title": "直した件名"}], "note": "直しました。"}'], revise=REVISE, look=AIError("混雑", kind="busy"))
+        self.assertEqual((outcome, self.answers[1]["note"]), ("revised", f"{B.NOT_LOOKED_UP}直しました。"))
+        self.assertNotIn("このフォルダの資料を調べて書く", self.prompts[0])
+
+    def test_fills_what_the_chosen_drafts_lack(self):
+        self.post("登録してください")
+        chosen = json.dumps({"items": [{"title": "登録してください", "body": "本文", "refs": ["D1"]}]}, ensure_ascii=False)
+        fill = {"items": [{"n": 1, "body": "本文\n1. 設定を開く", "files": [{"path": GUIDE, "quote": "「設定」の「2段階認証」を開く"}]}]}
+        self.run_once([chosen], limits=FILE_LIMITS, look=_looked_up(self.root, fill))
+        self.assertEqual(self.answers[1]["items"][0]["body"], "本文\n1. 設定を開く")
+        self.assertEqual(self.records, [("board", "(お知らせの候補)"), ("board", "(お知らせの候補の下調べ)")])
+        # 調べられない・読み取れないときは、選んだ下書きをそのまま渡す。選ばなければ調べない
+        for look in (AIError("混雑", kind="busy"), Found(AIResult(text="すみません", model="synthetic"), Trail(self.root))):
+            self.run_once([chosen], limits=FILE_LIMITS, look=look)
+            self.assertEqual((self.answers[1]["outcome"], self.answers[1]["items"][0]["body"]), ("done", "本文"))
+        self.run_once(['{"items": []}'], look=AIError("x", kind="busy"))
+        self.assertEqual(self.looked, [])
 
     def test_says_why_a_draft_was_not_corrected(self):
         for results, ai, words in (([AIError("使えない", kind="limit")], True, "いま答えられません"), (["すみません"], True, "読み取れません"), ([], False, "使えません")):

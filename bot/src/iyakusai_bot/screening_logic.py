@@ -811,6 +811,19 @@ def strip_source_tail(description: str) -> str:
     return (description or "").split(SOURCE_TAIL, 1)[0].strip()
 
 
+# 差し戻しの依頼を、資料を自分で調べられる AI に渡すときに、前に添える(2027-01-01)
+REVISION_LOOK_UP = """\
+# 調べるとよいこと
+- 差し戻しのコメントが、くわしくすること・確かめること(手順、資料の置き場、決まった日時や担当、いまの状況など)を求めていて、
+  根拠とコメントだけでは足りないとき
+- タイトル・期限・担当・部局・分け方・RACI を直すだけのコメントなら、調べなくてよい。コメントが触れていない部分は今のまま残す
+- 下の「根拠とコメントに無いことを作らない」は、調べて確かめた事実には当てはめない。書くときは「12/3 の企画課の発言」「◯◯マニュアル」の
+  ように、何で確かめたかを短く添える
+- 見つからなければ推測で埋めず、note に「◯◯は、△△を調べましたが見つかりませんでした」と書く
+
+"""
+
+
 def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: datetime,
                           calendar_note: str = "", raci_block: str = "") -> str:
     """raci_block は RACI の案の名簿と書き方(screening_raci の prompt_block と revision_rules)。空なら案を書かせない。"""

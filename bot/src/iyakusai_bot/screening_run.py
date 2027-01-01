@@ -36,7 +36,7 @@ from .screening_logic import (
     JST, Candidate, KnownTask, Limits, Message, NameBook, ReturnItem, Route, SourceRules, advance_cursor,
     _mail_body, build_prompt, build_revision_prompt, chunk_inventory, chunk_returns, clip_long, decide, extract_json,
     extract_json_object, parse_revisions, parse_ts,
-    read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
+    read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate, REVISION_LOOK_UP,
 )
 from .screening_raci import (
     LIST_ROLES, ROLES, ReturnComment, TaskPeople, discord_id, inherit_raci, parse_raci, people_note, person_refs,
@@ -49,8 +49,9 @@ log = logging.getLogger("iyakusai.screening")
 
 # 純テキスト生成なのでツールは全部止める。禁止リストは ai_provider.ONESHOT_DENIED_TOOLS の 1 か所(2026-11-03)。
 from .ai_provider import (  # noqa: E402
-    ONESHOT_DENIED_TOOLS as DENIED_TOOLS, STRICT_MCP_ARGS, _used_model, child_env,
+    ONESHOT_DENIED_TOOLS as DENIED_TOOLS, STRICT_MCP_ARGS, _used_model, agent_args, child_env,
 )
+from .research import build_task  # noqa: E402
 from .usage_log import WEEK_FILE, plain_answer, record_cli_call  # noqa: E402
 STATUS_LABELS = {"todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
 STATE_LABELS = {"new": "未投稿", "publishing": "投稿中", "posted": "承認待ち", "creating": "起票中",
@@ -62,6 +63,8 @@ ACTION_LABELS = {"auto": "自動起票", "ok": "起票", "ng": "不要", "return
 DONE_LABEL = "完了済み"
 DECISIONS_FILE = "判定記録.tsv"
 SOURCE_TEXT_MAX = 10_000   # 根拠の本文を台帳に残す長さ(差し戻しの修正で AI に見せる)
+AGENT_MAX_TURNS = 40       # 差し戻しの修正で、資料を調べるときに AI が動ける回数(/ask の agent_max_turns と同じ)
+ONESHOT_RESERVE_SEC = 240  # 調べられなかったときに、根拠とコメントだけで直す分として残す時間
 RUN_LOCK_WAIT_SEC = 300   # 抽出が差し戻しの処理の終わりを待つ上限(service の TimeoutStartSec 1200 の内側)
 
 
@@ -173,21 +176,27 @@ def keep_raci(store: ScreeningStore, cid: int | None, raci: dict | None) -> None
         log.warning("RACI の案を残せませんでした: %s", type(e).__name__)
 
 
-def ask_claude(prompt: str, conf: dict) -> str:
+def ask_claude(prompt: str, conf: dict, *, mirror: Path | None = None, timeout: int | None = None) -> str:
+    """mirror を渡すと、その中(検索ミラー)を自分で調べながら答えさせる(道具は /ask と同じで、読むだけ)。"""
     exe = shutil.which(conf.get("command", "claude"))
     if not exe:
         raise RuntimeError("Claude Code CLI が見つかりません")
-    args = [exe, "-p", "--model", conf.get("model", "opus"), "--output-format", "json",
-            "--disallowedTools", DENIED_TOOLS, *(STRICT_MCP_ARGS if conf.get("strict_mcp_config", True) else ())]
-    if conf.get("effort"):
-        args += ["--effort", conf["effort"]]
     usage_file = Path(conf["usage_file"]).expanduser() if conf.get("usage_file") else None
-    if usage_file:
-        args.append("--verbose")   # 答えに、契約の 1 週間の枠も付く(plain_answer が控える)
-    # 空の作業ディレクトリで動かす(CLAUDE.md 等を読み込ませない)
-    with tempfile.TemporaryDirectory(prefix="iyk-screen-") as cwd:
-        proc = subprocess.run(args, input=prompt.encode("utf-8"), capture_output=True, cwd=cwd,
-                              timeout=int(conf.get("timeout_sec", 900)), env=child_env())
+    strict = conf.get("strict_mcp_config", True)
+    if mirror is not None:
+        args = agent_args(exe, conf.get("model", "opus"), max_turns=AGENT_MAX_TURNS, effort=conf.get("effort") or "",
+                          verbose=usage_file is not None, strict_mcp=strict)
+    else:
+        args = [exe, "-p", "--model", conf.get("model", "opus"), "--output-format", "json",
+                "--disallowedTools", DENIED_TOOLS, *(STRICT_MCP_ARGS if strict else ())]
+        if conf.get("effort"):
+            args += ["--effort", conf["effort"]]
+        if usage_file:
+            args.append("--verbose")   # 答えに、契約の 1 週間の枠も付く(plain_answer が控える)
+    # 調べないときは、空の作業ディレクトリで動かす(CLAUDE.md 等を読み込ませない)
+    with tempfile.TemporaryDirectory(prefix="iyk-screen-") as empty:
+        proc = subprocess.run(args, input=prompt.encode("utf-8"), capture_output=True, cwd=mirror or empty,
+                              timeout=timeout or int(conf.get("timeout_sec", 900)), env=child_env())
     raw = plain_answer(proc.stdout.decode("utf-8", "replace").strip(), usage_file and usage_file.with_name(WEEK_FILE))
     if proc.returncode != 0:
         raise RuntimeError(f"CLI 異常終了 (code={proc.returncode}): {raw[:300] or proc.stderr[:300]!r}")
@@ -201,6 +210,24 @@ def ask_claude(prompt: str, conf: dict) -> str:
     if outer.get("is_error") or outer.get("subtype") not in (None, "success"):
         raise RuntimeError(f"CLI がエラーを返しました: {str(outer.get('result'))[:300]}")
     return str(outer.get("result") or "")
+
+
+def ask_about_returns(prompt: str, cfg: dict) -> dict:
+    """差し戻しの修正版を AI に作らせる。設定に mirror_dir があれば、/ask と同じ資料を調べながら直させる(2027-01-01)。
+
+    調べる方ができなければ、渡した根拠とコメントだけで直させる。合わせて timeout_sec に収める。
+    """
+    conf = cfg.get("claude", {})
+    mirror = Path(cfg["mirror_dir"]) if cfg.get("mirror_dir") else None
+    if mirror is None or not (mirror / "CLAUDE.md").is_file():
+        return extract_json_revisions(ask_claude(prompt, conf))
+    started, limit = time.monotonic(), int(conf.get("timeout_sec", 900))
+    try:
+        return extract_json_revisions(ask_claude(build_task(REVISION_LOOK_UP + prompt), conf, mirror=mirror,
+                                                 timeout=max(60, limit - ONESHOT_RESERVE_SEC)))
+    except Exception as e:  # noqa: BLE001  調べられなくても、差し戻しは直す
+        log.warning("差し戻し: 資料を調べられず、根拠とコメントだけで直します: %s", str(e)[:200])
+    return extract_json_revisions(ask_claude(prompt, conf, timeout=max(60, limit - int(time.monotonic() - started))))
 
 
 def source_json(c: Candidate) -> str:
@@ -340,9 +367,7 @@ def _revise_batch(cfg: dict, store: ScreeningStore, routes: list[Route], book: N
     block = prompt_block(roster, activity, [m for it in items for m in it.refs], tasks,
                          known=task_lines(tasks, roster, {t for it in items for t in it.tags})) + revision_rules(roster)
     try:
-        data = extract_json_revisions(ask_claude(
-            build_revision_prompt(items, routes, now, cfg.get("calendar_note", ""), raci_block=block),
-            cfg.get("claude", {})))
+        data = ask_about_returns(build_revision_prompt(items, routes, now, cfg.get("calendar_note", ""), raci_block=block), cfg)
         result = parse_revisions(data, items, routes, book, now)
     except Exception as e:  # noqa: BLE001  直せなかった候補は差し戻しのまま残し、次回やり直す
         log.error("差し戻しの修正版づくりに失敗: %s", e)

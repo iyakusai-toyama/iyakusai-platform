@@ -72,7 +72,7 @@ const CURSOR = 'board_candidates_cursor';
 
 /** The Bot asks every 30 seconds: one not taken for this long is not going to be. */
 const WAIT_MS = 3 * 60_000;
-/** Four rounds of the AI and the reading fit in here. */
+/** Four rounds of the AI and the reading fit in here, and so does looking things up for a draft. */
 const RUN_MS = 20 * 60_000;
 /** A search, or a draft given back, is given again when the Bot comes back without an answer (it was restarted), up to this many times. */
 const ATTEMPTS = 3;
@@ -198,8 +198,9 @@ export interface BoardReviseOrder {
   comment: string;
   /** The user id of who gave it back (the route tells the Bot the name). */
   by: string;
-  /** The comments it was corrected by before, oldest first. */
+  /** The comments it was corrected by before, oldest first, and what the Bot said to each. */
   earlier: string[];
+  earlierNotes: (string | null)[];
   draft: BoardCandidateDraft;
   departments: string[];
 }
@@ -431,9 +432,9 @@ export class BoardCandidates {
         else if (Number(r.attempts) >= ATTEMPTS) this.endReturn(r.id, 'failed', { problem: 'Bot が書き直しの途中で止まりました。' });
         else {
           this.board.db.prepare("UPDATE board_returns SET state='running', given_at=?, attempts=attempts+1 WHERE id=?").run(this.clock(), r.id);
-          const earlier = (this.board.db.prepare("SELECT comment FROM board_returns WHERE candidate_id=? AND id<? AND state='done' ORDER BY id").all(c.id, r.id) as { comment: string }[]).map((e) => e.comment);
+          const earlier = this.board.db.prepare("SELECT comment, note FROM board_returns WHERE candidate_id=? AND id<? AND state='done' ORDER BY id").all(c.id, r.id) as { comment: string; note: string | null }[];
           const { title, body, important, departments: to, endsOn, reason, sources } = c;
-          return { id: Number(r.id), comment: r.comment, by: r.requested_by, earlier, draft: { title, body, important, departments: to, endsOn, reason, sources }, departments };
+          return { id: Number(r.id), comment: r.comment, by: r.requested_by, earlier: earlier.map((e) => e.comment), earlierNotes: earlier.map((e) => e.note), draft: { title, body, important, departments: to, endsOn, reason, sources }, departments };
         }
       }
       return null;
@@ -474,7 +475,7 @@ export class BoardCandidates {
   /** What the Bot wrote, within what a notice may hold. Null: there is no title or nothing it is from. */
   private cleaned(item: BoardCandidateDraft, departments: string[]): BoardCandidateDraft | null {
     const title = line(item.title, BOARD_CANDIDATE_LIMITS.title);
-    const sources = item.sources.slice(0, BOARD_CANDIDATE_LIMITS.sources).map((s) => ({ ...s, label: line(s.label, 120), author: line(s.author, 60), excerpt: block(s.excerpt, BOARD_CANDIDATE_LIMITS.excerpt) }));
+    const sources = item.sources.slice(0, BOARD_CANDIDATE_LIMITS.sources).map((s) => ({ ...s, label: line(s.label, 400), author: line(s.author, 60), excerpt: block(s.excerpt, BOARD_CANDIDATE_LIMITS.excerpt) }));
     if (!title || sources.length === 0) return null;
     return {
       title,

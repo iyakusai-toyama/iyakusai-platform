@@ -14,13 +14,16 @@ from zoneinfo import ZoneInfo
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import discord  # noqa: E402
 
 from iyakusai_bot import documents as D  # noqa: E402
 from iyakusai_bot import mail_style as S  # noqa: E402
 from iyakusai_bot import mail_review as R  # noqa: E402
-from iyakusai_bot.ai_provider import AIResult  # noqa: E402
+from iyakusai_bot.ai_provider import AIError, AIResult  # noqa: E402
+
+from fake_research import FakeResearch  # noqa: E402
 
 APP_REVIEW_TS = Path(__file__).resolve().parents[2] / "app" / "src" / "shared" / "mailReview.ts"
 RULE = "ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー"
@@ -145,6 +148,8 @@ class PromptTests(unittest.TestCase):
         note = R.sources_note(["a.md", "b.md", "c.md", "d.md", "x" * 60], searched=True)
         self.assertTrue(note.startswith("-# 照らした資料: a.md、b.md、c.md ほか 2 件"))
         self.assertIn("x" * 49 + "…", R.sources_note(["x" * 60], searched=True))
+        self.assertEqual(R.sources_note(["a.md"], searched=True, looked=True), "-# 調べた資料: a.md")
+        self.assertIn("資料は開いていません", R.sources_note([], searched=True, looked=True))
 
     def test_normalize(self):
         self.assertEqual(R.normalize("## 結果\n**・[誤り]** 「ご確認」\n\n\n\n```\n"), "結果\n・[誤り] 「ご確認」\n")
@@ -196,14 +201,14 @@ class RecordingItx:
 class DocTests(unittest.TestCase):
     """アプリの校閲は /doc の「自由」として来る。1 行目で見分けて校閲の指示で頼む。"""
 
-    def run_doc(self, content, provider=None, kb=None):
+    def run_doc(self, content, provider=None, kb=None, research=None, look=True):
         provider = provider or FakeProvider()
         kb = kb or FakeKB()
         itx = RecordingItx()
-        docs = D.Documents(SimpleNamespace(), kb, provider, None, 160.0)
+        docs = D.Documents(SimpleNamespace(), kb, provider, None, 160.0, research=research)
         kind = discord.app_commands.Choice(name="自由", value="自由形式")
         fmt = discord.app_commands.Choice(name="txt", value="txt")
-        asyncio.run(docs.doc.callback(docs, itx, kind, content, fmt, True, None))
+        asyncio.run(docs.doc.callback(docs, itx, kind, content, fmt, look, None))
         return itx, provider, kb
 
     def test_review_uses_the_review_prompt_and_searches_with_the_mail(self):
@@ -228,6 +233,32 @@ class DocTests(unittest.TestCase):
         itx, provider, _ = self.run_doc("委員向けのお知らせ", DraftProvider())
         self.assertEqual(provider.prompts, [("自由形式", "委員向けのお知らせ")])
         self.assertTrue(itx.sent[0][0].startswith("📄 **お知らせ**(たたき台・自由)\n"))
+
+    def test_looks_things_up_itself_and_says_what_it_read(self):
+        opened = ["fulltext/text/2026医薬祭/渉外課/返金.pdf.txt", "mail/raw/mail_2026-12.txt"]
+        for content, answer, asked, head in (
+            (NEW, "・[誤り] 9,900円 → 9,800円\n", "校閲係", "🔎 **メールの校閲**(件名「返金のご報告」)\n-# 調べた資料: 返金.pdf、委員会メール 2026年12月\n"),
+            ("委員向けのお知らせ", "# お知らせ\n\n本文", "委員向けのお知らせ", "📄 **お知らせ**(たたき台・自由)\n-# 調べた資料: 返金.pdf、委員会メール 2026年12月\n"),
+        ):
+            research = FakeResearch(answer, opened)
+            itx, provider, kb = self.run_doc(content, research=research)
+            self.assertEqual((provider.prompts, kb.queries), ([], []))     # 抜粋を渡す書き方は通らない
+            self.assertTrue(research.tasks[0].startswith("# 調べるとよいこと\n"))
+            self.assertIn(asked, research.tasks[0])
+            self.assertTrue(itx.sent[0][0].startswith(head), itx.sent[0][0])
+
+    def test_writes_from_excerpts_when_it_cannot_look_things_up(self):
+        itx, provider, kb = self.run_doc(NEW, research=FakeResearch(AIError("混雑", kind="busy")))
+        self.assertIn("返金 9,900円", provider.prompts[0])
+        lines = itx.sent[0][0].splitlines()
+        self.assertEqual(lines[1], D._EXCERPTS_ONLY_NOTE)
+        self.assertIn("照らした資料: 2026医薬祭/渉外課/返金.md", lines[2])
+
+    def test_reads_nothing_when_asked_not_to(self):
+        research = FakeResearch("使われない")
+        itx, provider, kb = self.run_doc(NEW, research=research, look=False)
+        self.assertEqual((research.tasks, kb.queries, len(provider.prompts)), ([], [], 1))
+        self.assertNotIn(D._EXCERPTS_ONLY_NOTE, itx.sent[0][0])
 
 
 if __name__ == "__main__":

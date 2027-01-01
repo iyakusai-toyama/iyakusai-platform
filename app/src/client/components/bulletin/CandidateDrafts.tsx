@@ -14,6 +14,7 @@ import {
   type BoardCandidateSource,
   type BoardSearchStatus,
 } from '../../../shared/board-candidates';
+import { dateLabel, jstDate } from '../../../shared/calendar';
 import { bulletinAudienceLabel, bulletinPeriodLabel, defaultBulletinEndsOn, type BulletinDetailResponse } from '../../../shared/bulletin';
 import { fmtListDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -24,7 +25,7 @@ import { boardPostHref, bulletinApi } from './bulletinApi';
 
 // お知らせの候補 (2026-12-28, ../../../../docs/bulletin.md): the drafts the Bot found in the committee's Discord and mail. A
 // member makes a notice of one (the form of a new notice, filled in), gives it back with a comment for the Bot to correct
-// (差し戻し: the draft changes where it is), or marks it 不要. A row that was dealt with stays where it is, with the way back
+// (差し戻し: the draft changes where it is, with what the Bot looked up), or marks it 不要. A row that was dealt with stays where it is, with the way back
 // on it, until the list is read again.
 
 /** Between two looks at a search, or a draft given back, that is waiting or running. */
@@ -65,9 +66,9 @@ export function returnLine(r: BoardCandidateReturn): string {
   const when = fmtListDate(r.at);
   switch (r.state) {
     case 'waiting':
-      return `${r.byName}さんが差し戻しました。Bot が書き直すまで、1〜2 分お待ちください。この画面を離れても続きます。`;
+      return `${r.byName}さんが差し戻しました。Bot が資料を調べて書き直すまで、数分お待ちください。この画面を離れても続きます。`;
     case 'running':
-      return `${r.byName}さんの差し戻しで、Bot が書き直しています。この画面を離れても続きます。`;
+      return `${r.byName}さんの差し戻しで、Bot が資料を調べながら書き直しています。数分かかります。この画面を離れても続きます。`;
     case 'stalled':
       return `${r.byName}さんの差し戻し（${when}）が進んでいません。もう一度差し戻しても続くときは、システム課に連絡してください。`;
     case 'failed':
@@ -281,7 +282,7 @@ function Draft({ candidate: c, canReturn, onChanged }: { candidate: BoardCandida
           <label htmlFor={`${id}-comment`}>どう直してほしいか</label>
           <textarea id={`${id}-comment`} rows={3} autoFocus value={comment} onChange={(e) => setComment(e.target.value)} aria-describedby={`${id}-hint`} data-testid="candidate-comment" />
           <p className="hint" id={`${id}-hint`}>
-            例：開始は19時に直す。対象は会計課だけ。もっと短く。用件ごとに分ける。書かなかったところは、今の下書きのままです。
+            例：手順と、マニュアルの置き場も書く。開始は19時に直す。対象は会計課だけ。もっと短く。足りないことは、Bot が共有ドライブ・Discord・メールなどを調べて書きます。書かなかったところは、今の下書きのままです。
           </p>
           {error && (
             <p className="status error" role="alert">
@@ -420,16 +421,14 @@ function Sources({ sources, open = false }: { sources: BoardCandidateSource[]; o
           <li key={i}>
             <span className="facts-line">
               <span>{s.label}</span>
-              <span>
-                {s.author}・{fmtListDate(s.at)}
-              </span>
+              {s.at && <span>{s.kind === 'file' ? `${dateLabel(jstDate(new Date(s.at)))} 更新` : `${s.author}・${fmtListDate(s.at)}`}</span>}
               {s.url && (
                 <a href={s.url} target="_blank" rel="noopener noreferrer">
-                  Discord で開く
+                  {s.kind === 'file' ? 'Google ドライブで開く' : 'Discord で開く'}
                 </a>
               )}
             </span>
-            <p>{s.excerpt}</p>
+            {s.excerpt && <p>{s.excerpt}</p>}
           </li>
         ))}
       </ul>

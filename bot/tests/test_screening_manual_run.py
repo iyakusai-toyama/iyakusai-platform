@@ -188,6 +188,32 @@ class ScreeningRunTests(unittest.TestCase):
         self.assertEqual(store.latest_run()["status"], "error")
         self.assertEqual(store.get_meta(S.BACKLOG_META)["messages"], 2)
 
+    def test_a_returned_candidate_is_corrected_by_looking_things_up(self):
+        mirror = self.dir / "mirror"
+        mirror.mkdir()
+        calls = []
+
+        def ask(prompt, conf, **options):
+            calls.append((prompt, options))
+            if options.get("mirror") and fail:
+                raise RuntimeError("ターン上限")
+            return '{"revisions": []}'
+
+        with mock.patch.object(R, "ask_claude", side_effect=ask):
+            fail = False
+            R.ask_about_returns("直して", self.cfg)                                         # 設定に無ければ、これまでどおり
+            R.ask_about_returns("直して", {**self.cfg, "mirror_dir": str(mirror)})            # まだ写しが無い
+            (mirror / "CLAUDE.md").write_text("掟", encoding="utf-8")
+            R.ask_about_returns("直して", {**self.cfg, "mirror_dir": str(mirror)})
+            fail = True
+            with self.assertLogs("iyakusai.screening", level="WARNING"):
+                R.ask_about_returns("直して", {**self.cfg, "mirror_dir": str(mirror)})
+        self.assertEqual([p == "直して" for p, _ in calls], [True, True, False, False, True])
+        self.assertEqual([o.get("mirror") for _, o in calls], [None, None, mirror, mirror, None])
+        self.assertTrue(calls[2][0].endswith("直して"))
+        self.assertIn("# 調べるとよいこと", calls[2][0])
+        self.assertLessEqual(calls[2][1]["timeout"] + R.ONESHOT_RESERVE_SEC, 900)
+
     def test_busy_lock_is_recorded_as_skipped(self):
         lock_path = Path(self.cfg["store_path"]).with_suffix(".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)

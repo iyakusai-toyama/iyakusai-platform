@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import discord  # noqa: E402
 
@@ -30,6 +31,8 @@ from iyakusai_bot import images as IM  # noqa: E402
 from iyakusai_bot.ai_provider import AIError, AIResult  # noqa: E402
 from iyakusai_bot.config import ImageSettings  # noqa: E402
 from iyakusai_bot.web_interaction import WebInteraction  # noqa: E402
+
+from fake_research import FakeResearch  # noqa: E402
 
 GUILD, CHANNEL, ACTOR = 1000000000000000101, 1000000000000000102, 1000000000000000001
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -64,8 +67,8 @@ class FakeProvider:
 class FakeMaker(IM.ImageMaker):
     """変換だけ偽物(resvg を使わない)。"""
 
-    def __init__(self, provider, settings, png=PNG, fail=None):
-        super().__init__(provider, settings)
+    def __init__(self, provider, settings, png=PNG, fail=None, research=None):
+        super().__init__(provider, settings, research=research)
         self.png, self.fail, self.rendered = png, fail, []
 
     async def render(self, svg, width, height):
@@ -170,6 +173,23 @@ class MakerTests(Case):
             asyncio.run(maker.make("看板", "1:1", "opus"))
         self.assertEqual(len(error.exception.results), 1)
 
+    def test_looks_things_up_only_while_there_is_time_for_it(self):
+        research = FakeResearch(GOOD_SVG, ["fulltext/text/2026医薬祭/企画課/会場図.pdf.txt"])
+        provider = FakeProvider(GOOD_SVG)
+        maker = FakeMaker(provider, self.settings(effort="low"), research=research)
+        out = asyncio.run(maker.make("総会の案内", "1:1", "opus", deadline=1e9))
+        self.assertEqual((out.sources, provider.prompts), (["会場図.pdf"], []))
+        self.assertIn("<<<\n総会の案内\n>>>", research.tasks[0])
+        self.assertEqual((research.options[0]["model"], research.options[0]["effort"]), ("opus", "low"))
+        self.assertEqual(asyncio.run(maker.make("総会の案内", "1:1", "opus")).sources, [])     # 締切を渡さないときは調べない
+        self.assertEqual(len(provider.prompts), 1)
+
+    def test_draws_from_the_request_when_it_cannot_look_things_up(self):
+        provider = FakeProvider(GOOD_SVG)
+        maker = FakeMaker(provider, self.settings(), research=FakeResearch(AIError("混雑", kind="busy")))
+        out = asyncio.run(maker.make("総会の案内", "1:1", "opus", deadline=1e9))
+        self.assertEqual((out.png, out.sources, len(provider.prompts)), (PNG, [], 1))
+
     def test_self_check_needs_the_japanese_face(self):
         maker = FakeMaker(FakeProvider(), self.settings())
         self.assertIn("Noto Sans JP", asyncio.run(maker.self_check()))
@@ -257,6 +277,13 @@ class CogTests(Case):
         self.assertEqual([f.name for f in itx.files], ["【AI】image.png", "【AI】image.svg"])
         self.assertEqual(cog.usage_log.records, [("/image", "テスト委員", "opus")])
         self.assertEqual(maker.rendered[0][1:], (900, 1600))
+
+    def test_says_what_it_looked_up(self):
+        channel = FakeChannel()
+        research = FakeResearch(GOOD_SVG, ["fulltext/text/2026医薬祭/企画課/会場図.pdf.txt"])
+        cog = self.cog(FakeMaker(FakeProvider(), self.settings(), research=research))
+        asyncio.run(cog.image.callback(cog, self.itx(channel), "総会の案内", None))
+        self.assertIn("\n-# 調べた資料: 会場図.pdf\n", channel.sent[-1].content)
 
     def test_daily_limit_counts_successes_and_refunds_failures(self):
         channel = FakeChannel()
