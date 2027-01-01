@@ -20,6 +20,9 @@ export function NewKey({ name, property, value, warning, onClose, testid }: { na
       <p>
         Apps Script の「プロジェクトの設定 › スクリプト プロパティ」に、<code>{property}</code> という名前で保存します。{warning}コードやシートには書かないでください。
       </p>
+      <p>
+        <strong>保存したキーは、その Apps Script を編集できる人も見られます。</strong>シートから開いた Apps Script なら、シートを編集できる人全員です。編集できる人を、キーを知ってよい人だけにしてください。
+      </p>
       <p className="hint">なくしたときは、「キーを再発行」で新しいキーを発行します。</p>
       <button type="button" className="secondary" onClick={onClose}>
         閉じる

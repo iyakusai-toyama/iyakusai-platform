@@ -120,20 +120,25 @@ export class GasIntegrations implements BatchOrigin {
       mine: row.owner_id === user.id,
       active: owner !== null,
       mayTakeOver: !owner && row.owner_id !== user.id && own?.automatic === true,
+      mayDelete: this.mayDelete(user, row),
       reason: !owner ? STOPPED : row.mode === 'automatic' && !owner.account.automatic ? NEEDS_APPROVAL : null,
       createdAt: row.created_at,
       waiting: this.data.waitingOf(row.id),
-      recent: this.data.recent(row.id, RECENT_SHOWN).map((r) => ({ at: r.created_at, to: r.recipient, ...this.outcome(r) })),
+      recent: row.owner_id === user.id || this.mayDecide(user, row) ? this.data.recent(row.id, RECENT_SHOWN).map((r) => ({ at: r.created_at, to: r.recipient, ...this.outcome(r) })) : null,
     };
   }
 
+  private mayDelete(user: User, row: ConnectionRow): boolean {
+    return row.owner_id === user.id || (!user.disabled && user.canManageAccess);
+  }
+
   /**
-   * A person's own connections, and those whose person in charge may no longer send: for the ones who may go on with
-   * them (they send from it without an approval), and for those who give that right.
+   * A person's own connections; all of them for those who give the rights, who can stop one whose key got out; and those
+   * whose person in charge may no longer send, for the ones who may go on with them (they send from it without an approval).
    */
   settings(user: User): GasSettings {
     const accounts = this.accounts(user);
-    const theirs = (row: ConnectionRow) => row.owner_id === user.id || (!this.owner(row) && ((user.canManageAccess && !user.disabled) || accounts.some((a) => a.automatic && a.kind === row.kind && a.id === row.account_id)));
+    const theirs = (row: ConnectionRow) => this.mayDelete(user, row) || (!this.owner(row) && accounts.some((a) => a.automatic && a.kind === row.kind && a.id === row.account_id));
     return { accounts, connections: this.data.connections().filter(theirs).map((row) => this.view(user, row)) };
   }
 
@@ -177,7 +182,8 @@ export class GasIntegrations implements BatchOrigin {
 
   /** What still waits stays with the people who may send it; what was going out by itself comes back to them. */
   remove(user: User, id: string): GasSaved {
-    this.mine(user, id);
+    const row = this.data.connection(id);
+    if (!row || !this.mayDelete(user, row)) throw notFound();
     this.data.changeConnection(id, { deleted_at: this.at() });
     return { connection: null };
   }

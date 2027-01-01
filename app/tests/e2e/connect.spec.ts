@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import type { BatchDetail } from '../../src/shared/connect.js';
+import type { GasSettings } from '../../src/shared/gasConnect.js';
 import type { BroadcastOptionsResponse } from '../../src/shared/line.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
@@ -336,6 +337,34 @@ test('a connection is made, its key is shown once, and what the program asks for
   await mine.getByTestId('gas-discard-yes').click();
   await expect(mine).toHaveCount(0);
   await expect(page.getByTestId('gas-told')).toContainText('破棄しました');
+});
+
+test('who gives the rights sees the connection of another, not to whom it writes, and stops it', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  // The demo has one member with mail who gives the rights: their own connection stands for another's. What the server
+  // tells whom is in tests/connect/gas.test.ts.
+  await page.route('**/api/connect/integrations', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as GasSettings;
+    await route.fulfill({ response, json: { ...body, connections: body.connections.map((c) => ({ ...c, mine: false, ownerName: '合成 担当', recent: null })) } });
+  });
+  await page.goto('/#/settings/connect');
+  const settings = page.getByTestId('gas-settings');
+  const theirs = settings.getByTestId('gas-connection');
+  await expect(theirs).toHaveCount(1);
+  await expect(settings).toContainText('権限を付与できる人には、ほかの人の連携も表示します。');
+  await expect(theirs).toContainText('依頼が届いたとき');
+  await expect(theirs).not.toContainText('@');
+  await expect(theirs.getByTestId('gas-rotate')).toHaveCount(0);
+  await theirs.getByTestId('gas-delete').click();
+  await expect(theirs).toContainText('担当は 合成 担当 さんです。');
+  await page.screenshot({ path: '.tmp/connect-others-1280.png', fullPage: true });
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: '.tmp/connect-others-375.png', fullPage: true });
+  await theirs.getByTestId('gas-step-yes').click();
+  await expect(theirs).toHaveCount(0);
+  await expect(settings).toContainText('を削除しました。');
 });
 
 // GAS に知らせる (2027-01-01): the web app behind the address is a stand-in of the demo, nothing leaves it.
