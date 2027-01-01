@@ -39,9 +39,9 @@ import { ClaudeTokenPanel } from './ClaudeTokenPanel';
 import { PushPanel } from './PushPanel';
 import { ThemeChoices } from './ThemeChoices';
 import './payments/payments.css';
-import { SettingsNav, type SettingsGroup } from './SettingsNav';
+import { SettingsNav } from './SettingsNav';
 import { partHelp } from './settingsHelp';
-import { parseSettingsSection, type SettingsSection } from './settingsSections';
+import { parseSettingsSection, type SettingsGroup, type SettingsSection } from './settingsSections';
 
 export { parseSettingsSection, SETTINGS_SECTIONS, type SettingsSection } from './settingsSections';
 

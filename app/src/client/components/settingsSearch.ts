@@ -1,5 +1,4 @@
-import type { NavPart, SettingsGroup } from './SettingsNav';
-import type { SettingsSection } from './settingsSections';
+import type { NavPart, SettingsGroup, SettingsSection } from './settingsSections.js';
 
 /**
  * The search of the settings' list (2027-01-01), for the parts in closed groups. Names first; a part whose text (the

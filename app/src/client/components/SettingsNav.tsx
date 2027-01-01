@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { HelpText, useHelp } from './Help';
 import { findParts } from './settingsSearch';
-import type { SettingsSection } from './settingsSections';
+import type { NavPart, SettingsGroup, SettingsSection } from './settingsSections';
 import './settings-nav.css';
 
 /**
@@ -11,7 +11,6 @@ import './settings-nav.css';
  * parts: nothing folds and there is no search (../docs/ui-guidelines.md §6).
  */
 
-export type SettingsGroup = 'self' | 'grants' | 'members' | 'ops' | 'system';
 const GROUPS: readonly { key: SettingsGroup; label: string }[] = [
   { key: 'self', label: '自分の設定' },
   { key: 'grants', label: '権限' },
@@ -19,14 +18,6 @@ const GROUPS: readonly { key: SettingsGroup; label: string }[] = [
   { key: 'ops', label: '運営と連携' },
   { key: 'system', label: 'システム' },
 ];
-
-export interface NavPart {
-  key: SettingsSection;
-  group: SettingsGroup;
-  label: string;
-  /** What the part is for (settingsHelp.ts), opened with the ? beside it and read by the search. */
-  help?: string;
-}
 
 // The groups a person opened or closed by hand, kept only in this browser as the theme is (theme.ts). A group opened
 // because a link led into it is not kept: kept, every group would be open again after a few weeks.

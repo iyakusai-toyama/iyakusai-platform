@@ -10,6 +10,18 @@
 export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'notifications', 'theme', 'signature', 'availability', 'mcp', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'assignments', 'roles', 'names', 'registration', 'loginmail', 'mfaadmin', 'login', 'oidc', 'features', 'featureconfig', 'dayof', 'connect', 'bank', 'rollover', 'system', 'watch', 'update', 'claude', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
+/** The groups of the list, in its order; their names are in SettingsNav.tsx. */
+export type SettingsGroup = 'self' | 'grants' | 'members' | 'ops' | 'system';
+
+/** One item of the list. */
+export interface NavPart {
+  key: SettingsSection;
+  group: SettingsGroup;
+  label: string;
+  /** What the part is for (settingsHelp.ts), opened with the ? beside it and read by the search. */
+  help?: string;
+}
+
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
   return SETTINGS_SECTIONS.find((section) => section === value) ?? null;
 }

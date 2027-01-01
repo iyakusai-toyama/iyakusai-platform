@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findParts } from '../../src/client/components/settingsSearch.js';
-import type { NavPart, SettingsGroup } from '../../src/client/components/SettingsNav.js';
+import type { NavPart, SettingsGroup } from '../../src/client/components/settingsSections.js';
 
 // The search of the settings' list (2027-01-01): names first, then a group's name, then the text of the ? beside a part.
 
