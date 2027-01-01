@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DemoMailStatusResponse, MailApprovalDetail, MailApprovalsResponse, MailSendOptions, MailSentResponse } from '../../src/shared/mailbox.js';
 import { APPROVAL_NEEDED } from '../../src/shared/mailbox.js';
 import type { GasQueueResponse } from '../../src/shared/gasConnect.js';
+import type { GasListenersResponse } from '../../src/shared/gasEvents.js';
 import type { MailDraftsResponse } from '../../src/shared/mailDrafts.js';
 import { loadConfig } from '../../src/server/config.js';
 import { DEMO_MAIL_DIR, FULL_USER_ID } from '../../src/server/demo-extras/context.js';
@@ -188,6 +189,23 @@ describe('the demo sending (full data)', () => {
       await runtime.app.close();
     }
   });
+
+  it('tells a web app of what is sent, without anything leaving it', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const runtime = await start('full');
+    try {
+      const listeners = async () => (await call(runtime, FULL_USER_ID, 'GET', '/api/connect/listeners')).json<GasListenersResponse>();
+      expect(await listeners()).toMatchObject({ listeners: [], events: ['mail.received', 'mail.sent'] });
+      const url = 'https://script.google.com/macros/s/AKfycbSYNTHETIC-0001/exec';
+      expect((await call(runtime, FULL_USER_ID, 'POST', '/api/connect/listeners', { name: '見本の記録', url, events: ['mail.sent'], mailboxId: null, detail: 'headers' })).status).toBe(201);
+      expect((await post(runtime, FULL_USER_ID, '/api/mail/send', mail('mbx-billing', '知らせる件名'))).status).toBeLessThan(300);
+      await vi.waitFor(async () => expect((await listeners()).listeners[0]!.recent).toMatchObject([{ kind: 'mail.sent', title: '知らせる件名', state: 'sent' }]), { timeout: 12_000, interval: 200 });
+      expect((await call(runtime, 'u-admin', 'GET', '/api/connect/listeners')).status).toBe(404);
+    } finally {
+      await runtime.app.close();
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  }, 20_000);
 
   it('adds the seed once across starts, and the sample reset puts it back while the signature stays', async () => {
     let runtime = await start('full');

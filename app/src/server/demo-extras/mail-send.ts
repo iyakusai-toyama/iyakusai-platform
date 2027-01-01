@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import type { DemoMailStatusResponse, MailSendRequest } from '../../shared/mailbox.js';
 import type { MailDraftContent } from '../../shared/mailDrafts.js';
+import { MailEvents } from '../connect/event-sources.js';
 import { openConnect, withBatches, type ConnectRuntime } from '../connect/runtime.js';
 import { SAMPLE_MAILBOXES } from '../connector/fixtures.js';
 import { SYSTEM_ACTOR } from '../domain/seed.js';
@@ -336,6 +337,9 @@ export function registerDemoMailSend(app: FastifyInstance, rt: DemoMailSend, dep
       // 模擬送信なので、間はほとんど空けない（進み具合は見える）。
       mail: { store: rt.store, addresses: rt.addresses, service: rt.service, sender: rt.sender, maxAttachmentBytes: rt.sendConfig.maxAttachmentBytes, gapMs: 300 },
       notifier: null,
+      standing: () => Promise.resolve('member'),
+      // GAS にも何も出さない。どの URL も、受け取ったことにする。
+      events: { sources: [new MailEvents(rt.store, rt.addresses, (user) => !user.disabled && deps.isMember(user), () => null)], mailboxes: rt.addresses.mailboxes, fetch: null },
       reader: (request) => reader(request),
       maySend: (user) => sending.optionsFor(user).from.length > 0 || deps.mayReplyLine(user),
       parse: deps.parse,
