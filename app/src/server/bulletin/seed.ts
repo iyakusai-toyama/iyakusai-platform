@@ -79,9 +79,14 @@ export function seedCandidatesDemo(candidates: BoardCandidates, actorId: string,
   if (order) candidates.take({ search: order.id, outcome: 'done', items: drafts.map((d) => ({ ...d, replaces: null })), cursor: {}, messages: 42, backlog: 0, reason: null }, []);
   const last = candidates.list('open').at(-1);
   if (!last) return;
-  candidates.giveBack(last.id, '何をすればよいのかが件名で分かるようにしてください。本文にも、書くことを入れてください。', actorId);
+  candidates.giveBack(last.id, '何をすればよいのかが件名で分かるようにしてください。本文には、手順と、貸出の表の置き場も入れてください。', actorId);
   const revise = candidates.nextReturn([]);
   if (!revise) return;
-  const corrected = { ...revise.draft, title: '備品を借りるときは、先に貸出の表へ書いてください', body: '合成データです。\n備品を持ち出すときは、先に貸出の表へ名前と返す日を書いてください。' };
-  candidates.takeReturn({ revise: revise.id, outcome: 'done', items: [corrected], note: '件名を、することが分かる形にしました。本文に、表へ書くこと（名前と返す日）を入れました。', reason: null }, []);
+  const corrected: BoardCandidateDraft = {
+    ...revise.draft,
+    title: '備品を借りるときは、先に貸出の表へ書いてください',
+    body: '合成データです。\n備品を持ち出すときは、先に貸出の表へ書いてください。\n1. 貸出の表を開く（共有ドライブの「合成の物品 › 貸出 › 備品の貸出の表」）\n2. 名前・持ち出す物・返す日を書く\n3. 返したら、同じ行に返した日を書く',
+    sources: [...revise.draft.sources, { kind: 'file', label: '合成の物品/貸出/備品の貸出の表の使い方.pdf', author: '', at: ago(240), excerpt: '合成データです。借りるときは、名前・持ち出す物・返す日を書きます。返したら、同じ行に返した日を書きます。', url: null }],
+  };
+  candidates.takeReturn({ revise: revise.id, outcome: 'done', items: [corrected], note: '件名を、することが分かる形にしました。手順と表の置き場は「備品の貸出の表の使い方」で確かめて、本文に入れました。', reason: null }, []);
 }

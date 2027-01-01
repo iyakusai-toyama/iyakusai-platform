@@ -167,17 +167,25 @@ def search_text(review: dict) -> str:
     return re.sub(r"\s+", " ", text.replace(MASK, " ")).strip()
 
 
-def sources_note(sources: list[str], *, searched: bool, failed: bool = False, shown: int = 3) -> str:
-    """結果の見出しに出す 1 行: AI に渡した資料の名前。事実をどこまで照らせたかを、使う人が判断できるように。"""
+def names(sources: list[str], shown: int = 3) -> str:
+    """資料の名前を並べた文(見出し用)。"""
+    rest = f" ほか {len(sources) - shown} 件" if len(sources) > shown else ""
+    return "、".join(s if len(s) <= 50 else s[:49] + "…" for s in sources[:shown]) + rest
+
+
+def sources_note(sources: list[str], *, searched: bool, failed: bool = False, looked: bool = False) -> str:
+    """結果の見出しに出す 1 行: AI に渡した資料の名前。事実をどこまで照らせたかを、使う人が判断できるように。
+    looked は、AI が自分で資料を探して開いたとき(research.py)。"""
     if failed:
         return "-# ⚠ 共有ドライブの応答が遅く、資料と照らさずに確かめました(日付・金額などの事実は照らしていません)。"
+    if looked:
+        return f"-# 調べた資料: {names(sources)}" if sources else \
+            "-# 資料は開いていません(本文に照らす事実が無いか、関係する資料が見つかりませんでした)。"
     if not searched:
         return "-# 資料は使わずに確かめました(日付・金額などの事実は照らしていません)。"
     if not sources:
         return "-# 関係しそうな資料が見つからず、資料とは照らしていません。"
-    names = "、".join(s if len(s) <= 50 else s[:49] + "…" for s in sources[:shown])
-    rest = f" ほか {len(sources) - shown} 件" if len(sources) > shown else ""
-    return f"-# 照らした資料: {names}{rest}(このメールに関係する資料とは限りません)"
+    return f"-# 照らした資料: {names(sources)}(このメールに関係する資料とは限りません)"
 
 
 def build_prompt(review: dict, context: str, now: datetime | None = None) -> str:

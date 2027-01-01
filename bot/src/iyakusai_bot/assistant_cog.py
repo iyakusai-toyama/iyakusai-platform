@@ -47,10 +47,12 @@ from . import remind_logic as rl
 from . import taskdraft_logic as TD
 from . import write_guard
 from .assistant_store import AssistantStore, Job
-from .ai_provider import AIError
+from .ai_provider import DEFER_BUDGET_SEC, AIError
 from .config import AssistantSettings
 from .notify import routed_channel_id
+from .progress import ProgressReporter
 from .reminders import _fmt_item
+from .research import label_of
 from .storage import ReminderStore
 from .usage_log import UsageLog, usage_snapshot
 from .web_interaction import WebInteraction
@@ -768,6 +770,28 @@ class Assistant(commands.Cog):
                    for e in excerpts[:4]]
         return context, sources
 
+    async def _taskdraft_look_up(self, documents, inp: dict, prompt: str, progress):
+        """/ask と同じ検索で、AI が資料を調べながら下書きを作る(2027-01-01)。できなければ None(抜粋を渡して作らせる)。"""
+        research = getattr(documents, "research", None)
+        query = inp["overview"][:TASKDRAFT_SEARCH_CHARS]
+        if research is None or not research.ready(query):
+            return None
+
+        async def show(content: str, **_kwargs) -> None:
+            await progress("search", content.split("\n", 1)[0])   # 画面には「何をしているか・経過」の 1 行だけ出す
+
+        reporter = ProgressReporter(show, mirror_root=research.mirror) if research.stream else None
+        if reporter is not None:
+            reporter.start()
+        try:
+            return await research.run(TD.LOOK_UP + prompt, query, deadline=time.monotonic() + DEFER_BUDGET_SEC, progress=reporter)
+        except AIError as error:
+            log.warning("タスクの下書き: 資料を調べられず、抜粋を渡す作り方に切り替え(kind=%s)", error.kind)
+            return None
+        finally:
+            if reporter is not None:
+                await reporter.claim_for_answer()   # 進捗の書き込みを止める(下書きは _run が書く)
+
     async def _do_taskdraft(self, job: Job) -> tuple[dict, str | None]:
         documents, provider = self._taskdraft_ai()
         if provider is None:
@@ -777,19 +801,29 @@ class Assistant(commands.Cog):
         async def progress(phase: str, text: str) -> None:
             await asyncio.to_thread(self.store.set_progress, job.id, {"phase": phase, "text": text})
 
-        context, sources = "", []
+        now = rl.now_jst()
+
+        def prompt(context: str = "") -> str:
+            return TD.build_prompt(inp, now=now, actor_id=job.actor_id, actor_name=job.actor_name, context=context)
+
+        found, context, sources = None, "", []
         if inp.get("useSources"):
             await progress("search", "委員会の資料から手がかりを探しています…")
-            context, sources = await self._taskdraft_sources(documents, inp["overview"])
-        await progress("think", "Bot がタスクの分け方と担当の案を考えています…")
-        now = rl.now_jst()
-        prompt = TD.build_prompt(inp, now=now, actor_id=job.actor_id, actor_name=job.actor_name, context=context)
+            found = await self._taskdraft_look_up(documents, inp, prompt(), progress)
+            if found is not None:
+                sources = [{"label": label, "excerpt": ""} for label in dict.fromkeys(map(label_of, found.opened))]
+            else:
+                context, sources = await self._taskdraft_sources(documents, inp["overview"])
         model = provider.choose_model(inp["overview"])
-        try:
-            res = await provider.complete(prompt, model)
-        except AIError as error:
-            log.warning("依頼 %s のタスクの下書きで AI が失敗: %s", job.id, getattr(error, "kind", "unknown"))
-            raise JobError("AI_ERROR", TASKDRAFT_UNAVAILABLE) from None
+        if found is not None:
+            res = found.res
+        else:
+            await progress("think", "Bot がタスクの分け方と担当の案を考えています…")
+            try:
+                res = await provider.complete(prompt(context), model)
+            except AIError as error:
+                log.warning("依頼 %s のタスクの下書きで AI が失敗: %s", job.id, getattr(error, "kind", "unknown"))
+                raise JobError("AI_ERROR", TASKDRAFT_UNAVAILABLE) from None
         usage_log = getattr(documents, "usage_log", None)
         if usage_log is not None:
             try:   # 記帳は落ちてよい・下書きは落とさない(/doc と同じ)

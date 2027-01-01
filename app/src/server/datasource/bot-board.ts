@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { BOARD_CANDIDATE_ID, BOARD_CANDIDATE_LIMITS, type BoardCandidateSource } from '../../shared/board-candidates.js';
+import { BOARD_CANDIDATE_ID, BOARD_CANDIDATE_LIMITS, BOARD_CANDIDATE_SOURCE_KINDS, type BoardCandidateSource } from '../../shared/board-candidates.js';
 import { BULLETIN_LIMITS } from '../../shared/bulletin.js';
 import type { BoardCandidates, BoardReviseAnswer, BoardReviseOrder, BoardSearchAnswer, BoardSearchOrder } from '../bulletin/candidates.js';
 import type { BotRequestVerifier } from './bot-datasource.js';
@@ -19,7 +19,9 @@ export const BOT_BOARD_PATH = '/v1/bot/board';
 export const BOT_BOARD_MAX_BYTES = 16 * 1024 * 1024;
 const CURSOR_KEYS_MAX = 3000;
 const CURSOR_KEY = /^(mail|\d{15,25})$/;
+/** What a source may link to: a message of Discord; for a file, Google Drive. */
 const DISCORD_URL = /^https:\/\/discord\.com\/channels\/\d{1,25}\/\d{1,25}\/\d{1,25}$/;
+const DRIVE_URL = /^https:\/\/(?:drive|docs)\.google\.com\/[\w\-./?=&%]+$/;
 const REJECTED = { error: 'rejected' };
 
 const { items, title, body, reason, sources, excerpt, note } = BOARD_CANDIDATE_LIMITS;
@@ -36,6 +38,8 @@ export interface BotBoardResponse {
   /** The search to make now. */
   search: BoardSearchOrder | null;
   limits: typeof LIMITS;
+  /** What a source may be. The Bot hands in a file it looked up only where it is named here. */
+  sourceKinds: typeof BOARD_CANDIDATE_SOURCE_KINDS;
 }
 
 const keys = (o: object) => Object.keys(o).sort().join();
@@ -49,9 +53,17 @@ const time = (v: unknown): string => (typeof v === 'string' && v.length <= 40 &&
 
 function parseSource(value: unknown): BoardCandidateSource {
   const o = object(value);
-  if (keys(o) !== 'at,author,excerpt,kind,label,url' || (o.kind !== 'discord' && o.kind !== 'mail')) return no();
+  const kind = BOARD_CANDIDATE_SOURCE_KINDS.find((k) => k === o.kind) ?? no();
+  if (keys(o) !== 'at,author,excerpt,kind,label,url') return no();
   const url = o.url === null ? null : text(o.url, 200);
-  return { kind: o.kind, label: text(o.label, 400), author: text(o.author, 400), at: time(o.at), excerpt: text(o.excerpt, 10_000), url: url !== null && DISCORD_URL.test(url) ? url : null };
+  return {
+    kind,
+    label: text(o.label, 400),
+    author: text(o.author, 400),
+    at: kind === 'file' && o.at === null ? null : time(o.at),
+    excerpt: text(o.excerpt, 10_000),
+    url: url !== null && (kind === 'file' ? DRIVE_URL : DISCORD_URL).test(url) ? url : null,
+  };
 }
 
 function parseItem(value: unknown): BoardSearchAnswer['items'][number] {
@@ -131,6 +143,7 @@ export function attachBotBoard(scope: FastifyInstance, deps: BotBoardDeps & { ve
       revise: revise && { ...revise, by: deps.nameOf(revise.by) },
       search: answer || revise ? null : deps.candidates.next(departments),
       limits: LIMITS,
+      sourceKinds: BOARD_CANDIDATE_SOURCE_KINDS,
     };
     // The path is not under /api/, so the app's no-store rule does not cover it.
     return reply.header('Cache-Control', 'no-store').send(response);

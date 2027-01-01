@@ -265,7 +265,7 @@ export function TaskDraftPanel({
         )}
         {job.state === 'running' && (
           <p className="status loading" role="status" data-testid="task-draft-progress">
-            {job.progress?.text || 'Bot がタスクの分け方と担当の案を考えています…'}（ふつう 1〜2 分）
+            {job.progress?.text || 'Bot がタスクの分け方と担当の案を考えています…'}（数分かかることがあります）
           </p>
         )}
         {job.state === 'failed' && (
@@ -346,7 +346,7 @@ export function TaskDraftPanel({
           <span>
             <input type="checkbox" checked={useSources} disabled={sending} onChange={(e) => setUseSources(e.target.checked)} /> 委員会の資料も参考にする
           </span>
-          <span className="hint">過去の年度の段取りを手がかりにします。少し時間が延びます。</span>
+          <span className="hint">Bot が共有ドライブ・Discord・メールなどを調べて、前の年度の段取りや決まったことを参考にします。数分かかります。</span>
         </label>
         {tagging && (
           <div className="field-wide">
@@ -601,7 +601,7 @@ function DraftReview({
             {draft.sources.map((s) => (
               <li key={s.label}>
                 <span>{s.label}</span>
-                <span className="hint">{s.excerpt}</span>
+                {s.excerpt && <span className="hint">{s.excerpt}</span>}
               </li>
             ))}
           </ul>

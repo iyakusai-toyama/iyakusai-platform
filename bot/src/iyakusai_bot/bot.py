@@ -54,6 +54,7 @@ class IyakusaiBot(commands.Bot):
         from .ai_provider import make_provider
         from .documents import Documents
         from .persona import PersonaStore, load_host_presets
+        from .research import Research
         from .usage_log import UsageLog
         provider = make_provider(self.cfg)
         usage_log = UsageLog(self.cfg.data_dir)
@@ -81,17 +82,21 @@ class IyakusaiBot(commands.Bot):
                 vector_topk=self.cfg.kn_vector_topk,
                 mirror_dir=self.cfg.mirror_dir,
             )
+        # /ask と同じ検索を、ほかの機能も使うための部品(2027-01-01)。同時に走る数は /ask と分け合う。お知らせの候補と
+        # アプリのタスクの下書きは、Documents の provider と一緒にここから受け取る
+        research = Research(provider, kb, self.cfg.mirror_dir, mode=str(self.cfg.ai_agentic), stream=self.cfg.ai_progress)
+        if kb is not None:
             await self.add_cog(Knowledge(self, kb, provider, usage_log, self.cfg.ai_usd_jpy,
-                                         persona, self.cfg.neta_dir))
+                                         persona, self.cfg.neta_dir, research=research))
             log.info("ナレッジ検索を有効化 (provider=%s, model=%s)", self.cfg.ai_provider, self.cfg.ai_model)
         else:
             log.info("knowledge_dir 未設定のため /ask は無効")
-        await self.add_cog(Documents(self, kb, provider, usage_log, self.cfg.ai_usd_jpy))
+        await self.add_cog(Documents(self, kb, provider, usage_log, self.cfg.ai_usd_jpy, research=research))
         # /image(Claude が SVG を書き、Pi で PNG にする・2026-10-14)。[image] enabled かつ AI が有効なときだけ。
         # 変換の部品・書体の点検は Cog が裏で行い、通るまでは「使えない」と返す(Bot の起動は止めない)。
         if self.cfg.image.enabled and provider is not None:
             from .images import Images
-            await self.add_cog(Images(self, self.cfg.image, provider, usage_log, self.cfg.ai_usd_jpy))
+            await self.add_cog(Images(self, self.cfg.image, provider, usage_log, self.cfg.ai_usd_jpy, research=research))
         from .usage import Usage
         await self.add_cog(Usage(self, usage_log))
         if provider is not None:

@@ -114,7 +114,7 @@ describe('the Bot', () => {
   it('is given the search a member asked for, and what it hands in waits for a member', async () => {
     await buildForBot();
     const idle = await bot();
-    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, revise: null, search: null, limits: { items: 1000, title: 80, body: 4000, reason: 120, sources: 100, excerpt: 4000, note: 4000 } } });
+    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, revise: null, search: null, limits: { items: 1000, title: 80, body: 4000, reason: 120, sources: 100, excerpt: 4000, note: 4000 }, sourceKinds: ['discord', 'mail', 'file'] } });
     candidates.request(MEMBER);
     expect((await bot()).json.search).toEqual({ id: 1, cursor: {}, departments: [], known: [] });
     // Another search asked for meanwhile is not lost in the answer to this one.
@@ -169,6 +169,7 @@ describe('the Bot', () => {
       answer({ items: [{ ...ITEM, extra: 1 }] }),
       answer({ items: [{ ...ITEM, replaces: 'bb_0123456789abcdef' }] }),
       answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], kind: 'line' }] }] }),
+      answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], at: null }] }] }),
     ]) expect((await bot(bad)).status, JSON.stringify(bad)).toBe(401);
     await app.close();
     await buildForBot({ candidates: false });
@@ -178,10 +179,16 @@ describe('the Bot', () => {
     expect((await bot()).status).toBe(404);
   });
 
-  it('cannot place a link that is not a message of Discord', () => {
-    const url = (value: string) => parseBotBoard(JSON.stringify({ answer: answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], url: value }] }] }) }))!.items[0]!.sources[0]!.url;
-    expect(url('https://discord.com/channels/1/2/3')).toBe('https://discord.com/channels/1/2/3');
-    for (const bad of ['https://discord.com.example.invalid/channels/1/2/3', 'javascript:alert(1)', 'https://discord.com/channels/1/2/3?x=1']) expect(url(bad), bad).toBeNull();
+  it('cannot place a link that is not a message of Discord, or for a file one of Google Drive', () => {
+    const source = (over: object) => parseBotBoard(JSON.stringify({ answer: answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], ...over }] }] }) }))!.items[0]!.sources[0]!;
+    const message = 'https://discord.com/channels/1/2/3';
+    const file = 'https://drive.google.com/open?id=synthetic_1-a';
+    expect(source({ url: message }).url).toBe(message);
+    for (const bad of [file, 'https://discord.com.example.invalid/channels/1/2/3', 'javascript:alert(1)', `${message}?x=1`]) expect(source({ url: bad }).url, bad).toBeNull();
+    for (const good of [file, 'https://docs.google.com/spreadsheets/d/synthetic/edit?gid=0']) expect(source({ kind: 'file', url: good }).url).toBe(good);
+    for (const bad of [message, 'https://drive.google.com.example.invalid/open?id=a', 'https://drive.google.com@example.invalid/a', 'http://drive.google.com/open?id=a']) expect(source({ kind: 'file', url: bad }).url, bad).toBeNull();
+    // The day of a file may not be known, and no passage of it may have been copied.
+    expect(source({ kind: 'file', author: '', at: null, excerpt: '', url: null })).toEqual({ kind: 'file', label: '#全体連絡', author: '', at: null, excerpt: '', url: null });
   });
 });
 

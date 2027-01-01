@@ -2,7 +2,8 @@
 // should be told, as a draft of a notice. Someone presses 今すぐ抽出する, the Bot reads what came in since the last time and
 // hands the drafts in; a member corrects one and puts it on the board, or marks it as not needed. Nothing goes on the
 // board by itself. A member may also give a draft back with a comment: the Bot then corrects it by what the comment says,
-// in its place on the list. Shared by the server and the screen.
+// in its place on the list. Both times the Bot may look things up in the committee's files, as /ask does (2027-01-01).
+// Shared by the server and the screen.
 
 export const BOARD_CANDIDATE_ID = /^bc_[0-9a-f]{16}$/;
 export const BOARD_CANDIDATES_HREF = '#/board/candidates';
@@ -36,14 +37,20 @@ export const BOARD_CANDIDATE_LISTS = ['open', 'handled'] as const;
 export type BoardCandidateList = (typeof BOARD_CANDIDATE_LISTS)[number];
 export const BOARD_CANDIDATE_LIST_LABELS: Record<BoardCandidateList, string> = { open: '未処理', handled: '処理済み' };
 
+/** file: a document of the shared drive (or another record) the Bot looked up for the draft (2027-01-01). */
+export const BOARD_CANDIDATE_SOURCE_KINDS = ['discord', 'mail', 'file'] as const;
+
 export interface BoardCandidateSource {
-  kind: 'discord' | 'mail';
-  /** The channel (`#…`), or 委員会メール. */
+  kind: (typeof BOARD_CANDIDATE_SOURCE_KINDS)[number];
+  /** The channel (`#…`), 委員会メール, or where the file is in the shared drive. */
   label: string;
+  /** Empty for a file. */
   author: string;
-  at: string;
+  /** When it was written; for a file, the day it was last changed, null when that is not known. */
+  at: string | null;
+  /** Empty for a file of which no single passage was copied. */
   excerpt: string;
-  /** The message in Discord; null for a mail. */
+  /** The message in Discord, or the file in Google Drive; null for a mail. */
   url: string | null;
 }
 

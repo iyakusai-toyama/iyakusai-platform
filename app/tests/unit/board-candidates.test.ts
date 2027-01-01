@@ -178,7 +178,7 @@ describe('a draft', () => {
     expect(candidates.giveBack(one!.id, '場所も\n入れて', 'u-a')).toMatchObject({ id: one!.id });
     expect(candidates.giveBack(one!.id, '短くして', 'u-b')).toBe('pending');
 
-    expect(candidates.nextReturn(DEPARTMENTS)).toEqual({ id: 1, comment: '場所も\n入れて', by: 'u-a', earlier: [], departments: DEPARTMENTS, draft: { ...draft(), replaces: undefined } });
+    expect(candidates.nextReturn(DEPARTMENTS)).toEqual({ id: 1, comment: '場所も\n入れて', by: 'u-a', earlier: [], earlierNotes: [], departments: DEPARTMENTS, draft: { ...draft(), replaces: undefined } });
     expect(candidates.returned(one!.id)!.state).toBe('running');
     now += MINUTE;
     const corrected = draft({ title: '合成の会議は集会室です', departments: ['会計課'] });
@@ -191,7 +191,7 @@ describe('a draft', () => {
 
     // The next one is told of the comment before it. Nothing changed: there is no draft from before to show.
     candidates.giveBack(one!.id, '電話番号も入れて', 'u-b');
-    expect(candidates.nextReturn(DEPARTMENTS)).toMatchObject({ id: 2, earlier: ['場所も\n入れて'] });
+    expect(candidates.nextReturn(DEPARTMENTS)).toMatchObject({ id: 2, earlier: ['場所も\n入れて'], earlierNotes: ['場所を入れました。'] });
     candidates.takeReturn({ revise: 2, outcome: 'done', items: [], note: '電話番号は載せられません。', reason: null }, DEPARTMENTS);
     expect(candidates.returned(one!.id)).toMatchObject({ state: 'done', by: 'u-b', note: '電話番号は載せられません。', before: null });
     expect(candidates.get(one!.id)!.title).toBe('合成の会議は集会室です');

@@ -91,6 +91,18 @@ def _short_date(value: str | None) -> str:
     return f"{d.month}/{d.day}"
 
 
+# 資料を自分で調べられる AI に渡すとき、依頼の前に添える(2027-01-01)
+LOOK_UP = """\
+# 調べるとよいこと
+- 【概略】の仕事を、前の年度や似た行事でどう進めたか(段取り・必要な届け出や連絡・かかった期間)。抜けている作業を見つけるために使い、
+  過去の日付や数量を今年のものとして書き写さない
+- この件で、もう決まっていること・すでに済んでいること・動いている人(Discord・議事録・委員会メール・kiban/tasks.md)
+- 下の「概略に無い事実を作らない」は、調べて確かめた今年度の事実には当てはめない。それを purpose などに書くときは「11/5 の役員会で
+  決定」のように、いつ・どこで決まったかを添える。確かめられなかったことは questions に書く
+
+"""
+
+
 def build_prompt(inp: dict, *, now: datetime, actor_id: str, actor_name: str, context: str = "") -> str:
     today = now.astimezone(JST)
     roster = inp.get("roster") or []

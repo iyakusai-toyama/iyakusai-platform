@@ -541,6 +541,34 @@ AGENT_RESUME_PROMPT = """\
 """
 
 
+# 意味検索(bge-m3)の種。エージェントに許したツールは Read/Glob/Grep だけで
+# **字句一致しかできない**ため、質問者の言葉と文書の言葉が違うと永遠に引けない。
+# ホスト側で意味検索を1回だけ回した上位数件を「入口」として渡す(2026-08-12)。
+# ★これを**根拠**として扱わせないことがこのブロックの主目的: 種は原文をマスクした
+#   断片で、前後関係も年度も切れている。「候補に載っていた」だけで断定させると、
+#   要約の層で細部が落ちて壊れた回答と同じものを、
+#   今度は種の層で作ることになる。必ず本文を開かせる。
+def build_seed_block(seed_note: str) -> str:
+    """意味検索の種(research.build_seed_note)を、プロンプトの 1 ブロックにする。種が無ければ空。"""
+    if not seed_note:
+        return ""
+    return (
+        "# 意味検索(bge-m3)による候補 ※**確定した根拠ではない・入口として使うこと**\n"
+        "質問と意味が近い文書の断片を機械が並べただけのもの。Grep(字句一致)では届かない"
+        "言い換えを拾うための手掛かりであり、**これ自体を根拠にして答えてはいけない**。\n"
+        "- **必ず本文を自分で開いて確認してから使うこと。**パスは _目録 からの相対で、"
+        "このフォルダ内の実体は `fulltext/text/<パス>.txt`(原文)または "
+        "`fulltext/summaries/perdoc/<パス>.md`(要約)。\n"
+        "- **ここに無いパスもある**(過去アーカイブの原文はこのフォルダに同期していない)。"
+        "開けないときは探し回らず、断片だけで断定しないこと"
+        "(触れるなら「意味検索の断片のみ・原本未確認」と明記する)。\n"
+        "- 断片は前後が切れている。CLAUDE.md の掟(過去年度の資料を現行の根拠にしない・"
+        "出典を示す・機微を書かない)はこの候補にもそのまま適用する。\n"
+        "- ここに載っていない資料のほうが適切なこともある。**通常の Grep 探索は省略しない。**\n"
+        f"{seed_note}\n\n"
+    )
+
+
 def build_agent_prompt(question: str, persona_style: str | None = None,
                        neta_lines: list[str] | None = None,
                        fields_note: str = "", seed_note: str = "",
@@ -567,30 +595,6 @@ def build_agent_prompt(question: str, persona_style: str | None = None,
             "ミラーの raw は author 実名化済み。この条件は grep の author/\"ts\" フィルタに"
             "そのまま使える。\n\n"
         )
-    # 意味検索(bge-m3)の種。エージェントに許したツールは Read/Glob/Grep だけで
-    # **字句一致しかできない**ため、質問者の言葉と文書の言葉が違うと永遠に引けない。
-    # ホスト側で意味検索を1回だけ回した上位数件を「入口」として渡す(2026-08-12)。
-    # ★これを**根拠**として扱わせないことがこのブロックの主目的: 種は原文をマスクした
-    #   断片で、前後関係も年度も切れている。「候補に載っていた」だけで断定させると、
-    #   要約の層で細部が落ちて壊れた回答と同じものを、
-    #   今度は種の層で作ることになる。必ず本文を開かせる。
-    seed = ""
-    if seed_note:
-        seed = (
-            "# 意味検索(bge-m3)による候補 ※**確定した根拠ではない・入口として使うこと**\n"
-            "質問と意味が近い文書の断片を機械が並べただけのもの。Grep(字句一致)では届かない"
-            "言い換えを拾うための手掛かりであり、**これ自体を根拠にして答えてはいけない**。\n"
-            "- **必ず本文を自分で開いて確認してから使うこと。**パスは _目録 からの相対で、"
-            "このフォルダ内の実体は `fulltext/text/<パス>.txt`(原文)または "
-            "`fulltext/summaries/perdoc/<パス>.md`(要約)。\n"
-            "- **ここに無いパスもある**(過去アーカイブの原文はこのフォルダに同期していない)。"
-            "開けないときは探し回らず、断片だけで断定しないこと"
-            "(触れるなら「意味検索の断片のみ・原本未確認」と明記する)。\n"
-            "- 断片は前後が切れている。CLAUDE.md の掟(過去年度の資料を現行の根拠にしない・"
-            "出典を示す・機微を書かない)はこの候補にもそのまま適用する。\n"
-            "- ここに載っていない資料のほうが適切なこともある。**通常の Grep 探索は省略しない。**\n"
-            f"{seed_note}\n\n"
-        )
     # 床(coverage_note)は seed と同じ「ホストが前もって渡す材料」だが、種と違って
     # **本文そのもの**(digest の節を原文のまま)なので根拠にしてよい。ただし要約層である
     # ことに変わりはないので、最終言及日の確認を INVENTORY_GUARD 側で要求している。
@@ -598,7 +602,7 @@ def build_agent_prompt(question: str, persona_style: str | None = None,
     return (f"{AGENT_INSTRUCTIONS if short else AGENT_INSTRUCTIONS_APP}\n{persona}{build_neta_block(neta_lines)}"
             f"{SUBJECT_GUARD if subject_guard else ''}"
             f"{INVENTORY_GUARD if inventory_guard else ''}"
-            f"{cond}{seed}{cover}# 質問\n{question}\n")
+            f"{cond}{build_seed_block(seed_note)}{cover}# 質問\n{question}\n")
 
 
 # エージェントに許すツール(読み取り系のみ・Read はミラー配下にパススコープ)。
@@ -653,6 +657,22 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 # /ask の「考える深さ」(実行時の上書き)が取りうる値。config._EFFORT_LEVELS と同じ並び。
 # 2026-10-09
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def agent_args(exe: str, model: str, *, max_turns: int, effort: str = "", stream: bool = False,
+               verbose: bool = False, strict_mcp: bool = True) -> list[str]:
+    """ミラーを検索するエージェントの CLI の引数。許すのは作業フォルダ(ミラー)の中を読むことだけ。
+
+    /ask・/doc などの Bot の中の機能と、別プロセスのタスク候補の差し戻し(screening_run)が使う。"""
+    args = [exe, "-p", "--model", model, "--output-format", "stream-json" if stream else "json"]
+    if stream or verbose:
+        args.append("--verbose")   # -p で stream-json を使うときは必須。json では答えに利用枠も付く
+    args += ["--max-turns", str(max_turns),
+             "--allowedTools", _AGENT_ALLOWED_TOOLS, "--disallowedTools", _AGENT_DENIED_TOOLS,
+             *(STRICT_MCP_ARGS if strict_mcp else ())]
+    if effort:
+        args += ["--effort", effort]
+    return ["cmd", "/c", *args] if exe.lower().endswith((".cmd", ".bat")) else args
 
 
 def _notify(on_progress, ev: dict) -> None:
@@ -827,13 +847,26 @@ class ClaudeCLIProvider:
                              deadline: float | None = None,
                              effort: str | None = None,
                              on_progress=None, short: bool = True) -> AIResult:
-        """ミラーを検索空間にしたエージェント実行(/ask の heavy 質問用)。
+        """ミラーを検索空間にしたエージェント実行(/ask 用)。プロンプトを作って run_agent に渡す。"""
+        # seed_note(意味検索の種)は knowledge Cog がホスト側で1回だけ取り、**マスク済み**
+        # で渡してくる(research.build_seed_note が mirror._transform_doc_text を通す)。ここでは
+        # 中身を作らない = 未マスクの原文がこの経路に入る余地を残さないため。2026-08-12
+        prompt = build_agent_prompt(question, persona_style, neta_lines, fields_note,
+                                    seed_note, subject_guard,
+                                    inventory_guard, coverage_note, short)
+        return await self.run_agent(prompt, mirror_dir, model=model, deadline=deadline,
+                                    effort=effort, on_progress=on_progress)
+
+    async def run_agent(self, prompt: str, mirror_dir: Path, *, model: str | None = None,
+                        deadline: float | None = None, effort: str | None = None,
+                        on_progress=None, resume_prompt: str = AGENT_RESUME_PROMPT) -> AIResult:
+        """ミラーの中を自分で検索できるエージェントを 1 回走らせる(/ask と research.Research が使う)。
 
         cwd=ミラーにすることでミラー直下の CLAUDE.md(検索動線・掟)が読み込まれる。
         ツールは読み取り系のみ許可(_AGENT_ALLOWED/DENIED_TOOLS)。失敗は AIError で
-        呼び出し側が one-shot 検索へフォールバックする。
+        呼び出し側が one-shot へフォールバックする。
 
-        deadline は **/ask 全体の締切**で、**time.monotonic() 基準**の絶対時刻。
+        deadline は **依頼全体の締切**(/ask なら defer からの 780 秒)で、**time.monotonic() 基準**の絶対時刻。
         壁時計(time.time())の値を渡してはいけない——桁が違うため残り時間が事実上
         無限になり、あらゆる予算ガードが素通りする。
         ここでの経過時間ではなく defer からの残りで予算を切るのは、セマフォ待ちが
@@ -852,27 +885,9 @@ class ClaudeCLIProvider:
         #   1行ずつ流す。None なら**従来どおり json 出力**(= [ai] progress=false のキルスイッチで
         #   ストリーム解析ごと従来経路に戻せる)。2026-10-09
         eff = self._effort_or(effort, self.agent_effort)
-        stream = on_progress is not None
-        args = [exe, "-p", "--model", model,
-                "--output-format", "stream-json" if stream else "json"]
-        if stream or self.week_file:
-            args.append("--verbose")   # -p で stream-json を使うときは必須。json では答えに利用枠も付く
-        args += [
-            "--max-turns", str(self.agent_max_turns),
-            "--allowedTools", _AGENT_ALLOWED_TOOLS,
-            "--disallowedTools", _AGENT_DENIED_TOOLS,
-            *(STRICT_MCP_ARGS if self.strict_mcp else ()),
-        ]
-        if eff:
-            args += ["--effort", eff]
-        if exe.lower().endswith((".cmd", ".bat")):
-            args = ["cmd", "/c"] + args
-        # seed_note(意味検索の種)は knowledge Cog がホスト側で1回だけ取り、**マスク済み**
-        # で渡してくる(build_seed_note が mirror._transform_doc_text を通す)。ここでは
-        # 中身を作らない = 未マスクの原文がこの経路に入る余地を残さないため。2026-08-12
-        prompt = build_agent_prompt(question, persona_style, neta_lines, fields_note,
-                                    seed_note, subject_guard,
-                                    inventory_guard, coverage_note, short)
+        args = agent_args(exe, model, max_turns=self.agent_max_turns, effort=eff,
+                          stream=on_progress is not None, verbose=bool(self.week_file),
+                          strict_mcp=self.strict_mcp)
         stage_end = (agent_stage_deadline(deadline) if deadline is not None
                      else time.monotonic() + self.agent_timeout)
         budget = run_budget_sec(stage_end - time.monotonic(), cap=self.agent_timeout,
@@ -897,7 +912,7 @@ class ClaudeCLIProvider:
                 raise
             if e.session_id:
                 retry_args = args + ["--resume", e.session_id]
-                how, retry_prompt = f"--resume {e.session_id[:8]}…", AGENT_RESUME_PROMPT
+                how, retry_prompt = f"--resume {e.session_id[:8]}…", resume_prompt
             else:
                 retry_args, how, retry_prompt = args, "素の再実行(session_id不明)", prompt
             log.warning("max-turns到達 → %s で継続(1/1回・timeout=%d秒)", how, retry)

@@ -5,8 +5,8 @@ Claude は画像(ピクセル)そのものを出力できないので、SVG(図�
 (画像の生成も文章と同じ Claude で行う)。得意なのはポスター・案内図・看板・
 値段表・図解など、文字と図形の組み合わせ。写真風・写実的なイラストは作れない(説明と回答にそう書く)。
 
-流れ: 依頼文 → claude -p(one-shot・ツールは全部無効)→ SVG を取り出す → 無害化(image_logic)
-      → 子プロセスで PNG に変換(svg_render.py)→ PNG と SVG(編集用)を添付して返す。
+流れ: 依頼文 → claude -p(必要なら /ask と同じ検索で資料を調べる=research.py・2027-01-01。できなければ道具なし)
+      → SVG を取り出す → 無害化(image_logic)→ 子プロセスで PNG に変換(svg_render.py)→ PNG と SVG(編集用)を添付して返す。
 読めない SVG が返ったら、理由を添えて 1 回だけ書き直してもらう。
 統合アプリの「画像」は assistant_cog がこの image コマンドの本体を WebInteraction 越しに呼ぶ
 (Discord と同じ処理)。1 人 1 日の枚数の上限は、設定([image] daily_limit_per_user)に書いたときだけ付く。
@@ -34,16 +34,18 @@ from . import image_logic as IL
 from . import access_check
 from . import remind_logic as rl
 from . import write_guard
-from .ai_provider import AIError, AIResult, child_env, elapsed_note
+from .ai_provider import DEFER_BUDGET_SEC, AIError, AIResult, child_env, elapsed_note
 from .config import ImageSettings
-from .knowledge import safe_send
+from .knowledge import end_progress, safe_send, start_progress
+from .mail_review import names
+from .research import source_names
 
 log = logging.getLogger("iyakusai.images")
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_PNG_BYTES = 20 * 1024 * 1024
 # 順番待ちの上限。最悪の合計 = 待ち 300 + AI 180 秒([ai] timeout_sec)×2 回 + 変換 60×2 = 780 秒で、
-# Discord の応答期限(defer から 15 分)の内側に収める
+# Discord の応答期限(defer から 15 分)の内側に収める。資料を調べるのは、この合計の残りで足りるときだけ(make の deadline)
 QUEUE_WAIT_SEC = 300
 ATTEMPTS = 2                   # 読めない SVG のときの書き直しは 1 回だけ
 _SELF_CHECK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
@@ -71,13 +73,15 @@ class ImageOutput:
     model: str
     removed: int
     results: list[AIResult] = field(default_factory=list)   # 使用量の記帳用(書き直した分も含む)
+    sources: list[str] = field(default_factory=list)        # AI が調べた資料の名前
 
 
 class ImageMaker:
     """AI に SVG を書かせ、無害化して PNG にする(Discord に触らない部分)。"""
 
-    def __init__(self, provider, settings: ImageSettings, *, script: Path | None = None):
+    def __init__(self, provider, settings: ImageSettings, *, script: Path | None = None, research=None):
         self.provider = provider
+        self.research = research   # /ask と同じ検索(research.Research)。None なら依頼文だけで描く
         self.settings = settings
         self.script = Path(script) if script else Path(__file__).with_name("svg_render.py")
         self.python = settings.render_python or sys.executable
@@ -122,15 +126,32 @@ class ImageMaker:
             raise ImageFailure("TOO_LARGE", "画像が大きすぎました(20 MB まで)。もっと簡単な絵で試してください。")
         return out
 
-    async def make(self, request: str, aspect: str, model: str) -> ImageOutput:
+    def looks_up(self, request: str) -> bool:
+        """この依頼で、資料を調べながら描けるか。"""
+        return self.research is not None and self.research.ready(request)
+
+    async def _ask(self, prompt: str, request: str, model: str, deadline: float | None, progress) -> tuple[AIResult, list[str]]:
+        """AI に描かせる。必要なら資料を調べさせ、できなければ依頼文だけで描かせる。戻り値: (答え, 調べた資料の名前)。"""
+        if deadline is not None and self.looks_up(request):
+            try:
+                found = await self.research.run(IL.LOOK_UP + prompt, request, deadline=deadline, model=model,
+                                                effort=self.settings.effort, progress=progress)
+                return found.res, source_names(found.opened)
+            except AIError as error:
+                log.warning("/image 資料を調べられず、依頼文だけで描く(kind=%s)", error.kind)
+        # effort は "" なら provider が [ai] effort を使う
+        return await self.provider.complete(prompt, model, effort=self.settings.effort), []
+
+    async def make(self, request: str, aspect: str, model: str, *, deadline: float | None = None, progress=None) -> ImageOutput:
+        """deadline(monotonic の時刻)を渡すと、その中に収まる範囲で資料を調べてから描く。"""
         width, height = IL.size_for(aspect)
         prompt = IL.build_image_prompt(request, aspect)
         results: list[AIResult] = []
         reason = ""
         for attempt in range(1, ATTEMPTS + 1):
-            # effort は "" なら provider が [ai] effort を使う。AIError は呼び出し側へ(記帳は済ませる)
+            # AIError は呼び出し側へ(記帳は済ませる)
             try:
-                res = await self.provider.complete(prompt, model, effort=self.settings.effort)
+                res, sources = await self._ask(prompt, request, model, deadline, progress)
             except AIError as error:
                 error.results = results   # 1 回目の分の記帳を失わない
                 raise
@@ -148,7 +169,7 @@ class ImageMaker:
                 error.results = results   # AI は使ったので記帳は残す
                 raise
             return ImageOutput(png=png, svg=clean.svg, title=IL.title_for(clean, request), model=model,
-                               removed=clean.removed, results=results)
+                               removed=clean.removed, results=results, sources=sources)
         failure = ImageFailure("BAD_SVG", f"Claude の出力を画像にできませんでした({reason})。"
                                           "依頼を短くして、もう一度試してください。")
         failure.results = results
@@ -171,13 +192,13 @@ class ImageMaker:
 
 class Images(commands.Cog):
     def __init__(self, bot: commands.Bot, settings: ImageSettings, provider, usage_log=None,
-                 usd_jpy: float = 160.0, *, maker: ImageMaker | None = None, today=None):
+                 usd_jpy: float = 160.0, *, maker: ImageMaker | None = None, today=None, research=None):
         self.bot = bot
         self.settings = settings
         self.provider = provider
         self.usage_log = usage_log
         self.usd_jpy = usd_jpy
-        self.maker = maker or (ImageMaker(provider, settings) if provider is not None else None)
+        self.maker = maker or (ImageMaker(provider, settings, research=research) if provider is not None else None)
         self.ready = False   # 起動時の点検が通るまで使わない(capabilities にも出さない)
         self._sem = asyncio.Semaphore(settings.max_concurrent)
         self._counts: dict[tuple[str, int], int] = {}
@@ -256,7 +277,10 @@ class Images(commands.Cog):
     ):
         # 完了・失敗を監査に残す（失敗の分岐は _image の中で rec.fail() を呼ぶ）
         with access_check.audited("image", itx) as rec:
-            await self._image(itx, 説明, 縦横比, rec)
+            try:
+                await self._image(itx, 説明, 縦横比, rec)
+            finally:
+                await end_progress(itx)
 
     async def _image(self, itx: discord.Interaction, 説明: str, 縦横比, rec: access_check.Outcome):
         # モデル・考える深さは選ばせない([image] の設定どおり)。アプリと同じ動きにし、Pi での実測
@@ -288,6 +312,7 @@ class Images(commands.Cog):
             return
         await itx.response.defer(thinking=True)
         t0 = time.time()
+        deadline = time.monotonic() + DEFER_BUDGET_SEC
         out = None
         try:
             try:
@@ -298,7 +323,8 @@ class Images(commands.Cog):
                                      f"(同時に作れるのは {self.settings.max_concurrent} 枚です)。もう一度依頼してください。")
                 return
             try:
-                out = await self.maker.make(request, aspect, model)
+                progress = start_progress(self.bot, itx, model, self.settings.effort) if self.maker.looks_up(request) else None
+                out = await self.maker.make(request, aspect, model, deadline=deadline, progress=progress)
             finally:
                 self._sem.release()
         except AIError as error:
@@ -322,6 +348,7 @@ class Images(commands.Cog):
                  len(out.png) // 1024, time.time() - t0, itx.user)
         note = (
             f"🎨 **{out.title}**({IL.ASPECT_LABELS[aspect]}・Claude が描いた図)\n"
+            + (f"-# 調べた資料: {names(out.sources)}\n" if out.sources else "")
             + ("-# 安全のため、外部を読み込む部分などを取り除いて描きました。\n" if out.removed else "")
             + "-# 写真風・写実的な絵は作れません。文字・数字・日付は使う前に必ず確認してください。"
               "編集用の SVG も付けています。\n"

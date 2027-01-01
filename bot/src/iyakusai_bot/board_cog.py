@@ -114,13 +114,26 @@ class BoardCandidatesCog(commands.Cog):
         try:
             now = datetime.now(timezone.utc)
             batch = await asyncio.to_thread(B.read_origin, self.discord_dir, self.mail_dir, order["draft"]["sources"], now, self.guild_id, self._own_id())
-            text, problem = await self._complete(B.build_revise_prompt(batch, order, limits, now), "(お知らせの候補の差し戻し)")
-            if text is None:
-                return B.revised(order, "failed", reason=problem)
+            label = "(お知らせの候補の差し戻し)"
+            draft = order["draft"]
+            query = f"{order['comment']}\n{draft['title']}\n{draft['body']}"
+            research = self._research(query)
+            found = None
+            if research is not None:
+                found = await self._look_up(research, B.build_revise_prompt(batch, order, limits, now, look=True), query, label,
+                                            time.monotonic() + B.REVISE_BUDGET_SEC)
+            if found is not None:
+                text = found.res.text
+            else:
+                text, problem = await self._complete(B.build_revise_prompt(batch, order, limits, now), label)
+                if text is None:
+                    return B.revised(order, "failed", reason=problem)
             try:
-                items, note = B.parse_revision(text, batch, order, limits, now)
+                items, note = await asyncio.to_thread(B.parse_revision, text, batch, order, limits, now, found, self.mail_dir, self.guild_id)
             except ValueError:
                 return B.revised(order, "failed", reason=UNREADABLE)
+            if research is not None and found is None:
+                note = f"{B.NOT_LOOKED_UP}{note}"[:limits["note"]]
             return B.revised(order, "done", items=items, note=note)
         except Exception as e:  # noqa: BLE001  答えないと、アプリは「書き直しています」のまま待つ
             log.error("お知らせの候補の書き直しに失敗", exc_info=True)
@@ -133,6 +146,7 @@ class BoardCandidatesCog(commands.Cog):
         if self._ai()[0] is None:
             return B.answer(search, "failed", reason=NO_AI)
         now = datetime.now(timezone.utc)
+        deadline = time.monotonic() + B.SEARCH_BUDGET_SEC
         cursor = search["cursor"]
         messages = await asyncio.to_thread(B.read_discord, self.discord_dir, cursor, now, self.guild_id, self._own_id())
         messages += await asyncio.to_thread(B.read_mail, self.mail_dir, cursor, now)
@@ -160,7 +174,25 @@ class BoardCandidatesCog(commands.Cog):
             read += fresh
         if problem is not None and read == 0:
             return B.answer(search, "failed", backlog=backlog, reason=problem)
+        items = await self._fill(items, limits, now, deadline)
         return B.answer(search, "done", items=items, cursor=cursor, messages=read, backlog=backlog)
+
+    async def _fill(self, items: list[dict], limits: dict, now: datetime, deadline: float) -> list[dict]:
+        """選んだ下書きに足りないこと(手順・置き場など)を、資料を調べて補う。できなければ、そのまま返す。"""
+        query = "\n".join(x["title"] for x in items)
+        research = self._research(query) if items else None
+        if research is None:
+            return items
+        found = await self._look_up(research, B.build_fill_prompt(items, limits, now), query, "(お知らせの候補の下調べ)", deadline)
+        if found is None:
+            return items
+        try:
+            filled = await asyncio.to_thread(B.parse_fill, items, found, self.mail_dir, self.guild_id, now, limits)
+        except ValueError:
+            log.warning("お知らせの候補: 調べて補った下書きを読み取れず、補わずに渡します")
+            return items
+        log.info("お知らせの候補: %d 件のうち %d 件を、資料を調べて補いました", len(items), sum(a is not b for a, b in zip(items, filled)))
+        return filled
 
     async def _ask(self, batch, search, limits, known, now) -> tuple[list[dict] | None, str | None]:
         """AI に 1 回聞く。戻り値: (候補, None) か (None, 画面に出す理由)。"""
@@ -177,9 +209,24 @@ class BoardCandidatesCog(commands.Cog):
         documents = self.bot.get_cog("Documents")
         return getattr(documents, "provider", None), getattr(documents, "usage_log", None)
 
+    def _research(self, query: str):
+        """/ask と同じ検索(Documents の research)。いま使えない設定なら None。"""
+        research = getattr(self.bot.get_cog("Documents"), "research", None)
+        return research if research is not None and research.ready(query) else None
+
+    async def _look_up(self, research, prompt: str, query: str, label: str, deadline: float):
+        """資料を調べながら書かせて記帳する。できなければ None(呼び出し側が、渡した記録だけで続ける)。"""
+        try:
+            found = await research.run(prompt, query, deadline=deadline)
+        except AIError as e:
+            log.warning("お知らせの候補: 資料を調べられません(kind=%s): %s", e.kind, e)
+            return None
+        await self._record(label, found.res)
+        return found
+
     async def _complete(self, prompt: str, label: str) -> tuple[str | None, str | None]:
         """AI を 1 回呼んで記帳する。戻り値: (答え, None) か (None, 画面に出す理由)。"""
-        provider, usage_log = self._ai()
+        provider = self._ai()[0]
         if provider is None:
             return None, NO_AI
         try:
@@ -188,12 +235,17 @@ class BoardCandidatesCog(commands.Cog):
             if ai_health.classify(e) == "timeout":
                 return None, "Bot の AI が時間内に答えませんでした。"
             return None, "Bot の AI が、いま答えられません。"
-        if usage_log is not None:
-            try:        # 記帳は落ちてよい(/doc と同じ)
-                await asyncio.to_thread(usage_log.record, "board", label, res)
-            except Exception as e:  # noqa: BLE001
-                log.warning("使用量の記帳に失敗(候補は渡す): %s", type(e).__name__)
+        await self._record(label, res)
         return res.text, None
+
+    async def _record(self, label: str, res) -> None:
+        usage_log = self._ai()[1]
+        if usage_log is None:
+            return
+        try:        # 記帳は落ちてよい(/doc と同じ)
+            await asyncio.to_thread(usage_log.record, "board", label, res)
+        except Exception as e:  # noqa: BLE001
+            log.warning("使用量の記帳に失敗(候補は渡す): %s", type(e).__name__)
 
     @loop.error
     async def loop_error(self, exc: Exception):
