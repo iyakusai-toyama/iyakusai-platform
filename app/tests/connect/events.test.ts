@@ -417,6 +417,17 @@ describe('a web app that is told of mail', () => {
     expect(told()[0]!.mail!.from).toEqual({ name: '合成商店', address: 'shop@partner.example' });
   });
 
+  it('gets a sender whose address could not be read as written, with no address (2027-01-01)', async () => {
+    await make(member, { events: ['mail.received'] });
+    const written = 'office@committee.example <shop@partner.example>';
+    await receive({ subject: '読み取れない差出人', from: written, to: 'Desk@Festival <sponsorship@committee.example>, sponsorship@committee.example' });
+    await receive({ subject: '読み取れない元の差出人', from: `"'合成商店' via 協賛" <sponsorship@committee.example>`, to: 'sponsorship@committee.example', headers: [`X-Original-From: ${written}`] });
+    await eventually(() => expect(subjects()).toEqual(['読み取れない差出人', '読み取れない元の差出人']));
+    expect(told()[0]!.mail!.from).toEqual({ name: written, address: '' });
+    expect(told()[0]!.mail!.to).toEqual([{ name: 'Desk@Festival <sponsorship@committee.example>', address: '' }, { name: null, address: 'sponsorship@committee.example' }]);
+    expect(told()[1]!.mail!.from).toEqual({ name: "'合成商店' via 協賛", address: 'sponsorship@committee.example' });
+  });
+
   it('is not told of a notice about a mail in 個人情報送信モード', async () => {
     await make(member, { detail: 'body' });
     await receive({ subject: '配信できませんでした', from: 'mailer-daemon@mail.example', text: `${PRIVATE_NOTICE}（届かなかった、または遅れているという知らせ）。\n\n件名：名簿` });

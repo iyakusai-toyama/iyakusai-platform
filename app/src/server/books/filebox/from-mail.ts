@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ReceiptView } from '../../../shared/api.js';
 import { BOOKS_LIMITS, receiptName, sniffReceiptType } from '../../../shared/books.js';
 import { FILEBOX_FEATURE, type FileboxFields, type MailFileboxSent, type MailFileboxSentResponse, type MailFileboxView } from '../../../shared/books-filebox.js';
+import { namesAddress } from '../../../shared/mailAddress.js';
 import { DomainError, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { fileboxPdfPages } from './pdf.js';
@@ -44,10 +45,11 @@ const SENDER_MAX = 200;
 
 /**
  * 「件名」（差出人） of the mail, whole (one longer than any real one ends with 「…」). The address is left out: the memo is
- * read by more people than the mail.
+ * read by more people than the mail. So is a sender whose address could not be read: its name holds the address as written.
  */
 export function mailMemo(mail: Pick<ReceiptView, 'subject' | 'from' | 'originalFrom'>): string {
-  const sender = cut((mail.originalFrom ?? mail.from).name ?? '', SENDER_MAX);
+  const author = mail.originalFrom ?? mail.from;
+  const sender = author.address === '' && namesAddress(author.name ?? '') ? '' : cut(author.name ?? '', SENDER_MAX);
   return `メール「${cut(mail.subject, SUBJECT_MAX)}」${sender ? `（${sender}）` : ''}の添付`;
 }
 

@@ -7,7 +7,7 @@ import { APPROVAL_SCHEMA } from './approval-store.js';
 import { DUE_SCHEMA, dueFilterSql, nearestDueSql } from './due.js';
 import type { ParsedMail } from './parse.js';
 import { PRIVATE_NOTICE, PRIVATE_SEND_SCHEMA, writePrivateFacts, type PrivateSendFacts } from './private-send.js';
-import { isSignInMail } from './restricted.js';
+import { domainsOfSender, isSignInMail } from './restricted.js';
 import { openWal, truncateWal } from '../sqlite-wal.js';
 
 // The committee mailbox: one SQLite file (mail.sqlite3) and the attachment files, stored once per
@@ -243,7 +243,7 @@ export class MailboxStore {
     openWal(this.db, { busyTimeoutMs: BUSY_TIMEOUT_MS, foreignKeys: true, secureDelete: true });
     // Decided when read, not stored: a changed rule or sender list applies to the mail already kept. Not deterministic
     // since 2026-12-11: the sender list may change while the app runs (setSignInSenders); nothing indexes on it.
-    this.db.function('sign_in_mail', (subject, from, text) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders) ? 1 : 0));
+    this.db.function('sign_in_mail', (subject, from, text, name) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders, name === null ? null : String(name)) ? 1 : 0));
     this.db.exec(SCHEMA + DUE_SCHEMA + APPROVAL_SCHEMA + PRIVATE_SEND_SCHEMA);
     const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
     if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
@@ -269,8 +269,10 @@ export class MailboxStore {
 
   /** Messages kept from `domain` or its subdomains (lower case), for the screen that adds a sender. */
   countFromDomain(domain: string): number {
-    const rows = this.db.prepare("SELECT lower(substr(from_address, instr(from_address, '@') + 1)) AS d, count(*) AS n FROM messages GROUP BY d").all() as { d: string | null; n: number | bigint }[];
-    return rows.reduce((sum, r) => sum + (r.d !== null && (r.d === domain || r.d.endsWith(`.${domain}`)) ? Number(r.n) : 0), 0);
+    const on = (d: string) => d === domain || d.endsWith(`.${domain}`);
+    const rows = this.db.prepare("SELECT lower(substr(from_address, instr(from_address, '@') + 1)) AS d, count(*) AS n FROM messages WHERE from_address <> '' GROUP BY d").all() as { d: string; n: number | bigint }[];
+    const unread = this.db.prepare("SELECT from_name FROM messages WHERE from_address = ''").all() as { from_name: string | null }[];
+    return rows.reduce((sum, r) => sum + (on(r.d) ? Number(r.n) : 0), 0) + unread.filter((r) => domainsOfSender('', r.from_name).some(on)).length;
   }
 
   /** Runs `fn` in one write transaction; any error rolls everything back. */
@@ -424,7 +426,7 @@ export class MailboxStore {
 
   /** Whether others than its readers may be told of it: no sign-in mail, and no notice about a mail in 個人情報送信モード. */
   mayBeTold(id: string): boolean {
-    return this.db.prepare('SELECT 1 FROM messages WHERE id=? AND substr(text,1,?)<>? AND sign_in_mail(subject, from_address, text)=0').get(id, PRIVATE_NOTICE.length, PRIVATE_NOTICE) !== undefined;
+    return this.db.prepare('SELECT 1 FROM messages WHERE id=? AND substr(text,1,?)<>? AND sign_in_mail(subject, from_address, text, from_name)=0').get(id, PRIVATE_NOTICE.length, PRIVATE_NOTICE) !== undefined;
   }
 
   /** When the collector (GAS) last brought a message in; a backfill does not count (設定 › 期限と見張り, 2026-12-11). */
@@ -481,7 +483,7 @@ export class MailboxStore {
         params.push(t);
       }
       // Otherwise a search for a guessed code would tell whether a hidden message holds it.
-      if (f.terms.length > 0 && f.termsSkipSignIn) parts.push(`sign_in_mail(${alias}.subject, ${alias}.from_address, ${alias}.text) = 0`);
+      if (f.terms.length > 0 && f.termsSkipSignIn) parts.push(`sign_in_mail(${alias}.subject, ${alias}.from_address, ${alias}.text, ${alias}.from_name) = 0`);
     }
     return { sql: parts.join(' AND '), params };
   }
@@ -521,8 +523,8 @@ export class MailboxStore {
     return (this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as unknown as MessageRow | undefined) ?? null;
   }
 
-  isSignInMail(row: Pick<MessageRow, 'subject' | 'from_address' | 'text'>): boolean {
-    return isSignInMail(row.subject, row.from_address, row.text, this.signInSenders);
+  isSignInMail(row: Pick<MessageRow, 'subject' | 'from_name' | 'from_address' | 'text'>): boolean {
+    return isSignInMail(row.subject, row.from_address, row.text, this.signInSenders, row.from_name);
   }
 
   /** Mailbox links of these messages. */
@@ -558,7 +560,8 @@ export class MailboxStore {
 
   /**
    * Read-only: the newest `limit` messages in these mailboxes (received, newest first) with their handling
-   * state, notes and mailbox links. Only the columns above are selected, so addresses and bodies cannot leak.
+   * state, notes and mailbox links. Only the columns above are selected, so addresses and bodies cannot leak (nor the
+   * name of a sender whose address could not be read: it holds the address as written).
    */
   handlingOverview(mailboxIds: string[], limit: number): { messages: HandlingRow[]; notes: Map<string, HandlingNote[]>; links: Map<string, string[]> } {
     const where = this.scope('m', { mailboxIds, terms: [] }, false);
@@ -567,9 +570,10 @@ export class MailboxStore {
     const params = [...where.params, limit];
     const messages = this.db
       .prepare(
-        `SELECT m.id, m.thread_id, m.subject, m.from_name, m.sent_at, m.received_at, m.status, m.assignee_id, m.labels_json,
+        `SELECT m.id, m.thread_id, m.subject, CASE WHEN m.from_address = '' AND (instr(m.from_name, '@') > 0 OR instr(m.from_name, '＠') > 0) THEN NULL ELSE m.from_name END AS from_name,
+                m.sent_at, m.received_at, m.status, m.assignee_id, m.labels_json,
                 (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachments,
-                sign_in_mail(m.subject, m.from_address, m.text) AS sign_in
+                sign_in_mail(m.subject, m.from_address, m.text, m.from_name) AS sign_in
          FROM messages m WHERE ${where.sql} ${order} LIMIT ?`,
       )
       .all(...params) as unknown as HandlingRow[];
@@ -770,7 +774,7 @@ export class MailboxStore {
       parts.push('instr(m.search_text, ?) > 0');
       params.push(t);
     }
-    if (terms.length > 0 && termsSkipSignIn) parts.push('sign_in_mail(m.subject, m.from_address, m.text) = 0');
+    if (terms.length > 0 && termsSkipSignIn) parts.push('sign_in_mail(m.subject, m.from_address, m.text, m.from_name) = 0');
     return this.db
       .prepare(
         `SELECT m.id, m.from_address, m.from_name, m.received_at,

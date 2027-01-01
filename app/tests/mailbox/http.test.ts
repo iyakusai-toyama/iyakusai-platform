@@ -194,6 +194,28 @@ describe('reading and handling mail', () => {
     expect(direct.replyTo).toBeUndefined();
   });
 
+  it('shows a sender whose address could not be read as written, and keeps a listed sender hidden (2027-01-01)', async () => {
+    await app.close();
+    mail.close();
+    await build({ restrictedSenderDomains: ['bank.example'] });
+    const member = await signIn(MEMBER, '21000002');
+    const written = `office@committee.example <${OUTSIDE}>`;
+    await put(rawMail({ messageId: 'unread@partner.example', from: written, to: `Desk@Festival <${SPONSOR}>`, subject: '読み取れない差出人' }));
+    await put(rawMail({ messageId: 'bank@bank.example', from: 'info@bank.example <notice@bank.example>', to: SPONSOR, subject: '入出金のお知らせ' }));
+    const items = (await call('GET', '/api/inbox', { cookie: member.cookie })).json.items as { threadId: string; subject: string; senders: string[]; mailboxes: { id: string }[] }[];
+    const unread = items.find((t) => t.subject === '読み取れない差出人')!;
+    expect(unread.senders).toEqual([`アドレス不明：${written}`]);
+    expect(unread.mailboxes.map((m) => m.id)).toEqual(['sponsorship', 'adm']);
+    expect((await call('GET', `/api/threads/${unread.threadId}`, { cookie: member.cookie })).json.receipts[0]).toMatchObject({ from: { name: written, address: '' }, to: [{ name: `Desk@Festival <${SPONSOR}>`, address: '' }], viaGroup: false });
+    // Found by the address written in it; the bank's mail is not read by members, in the list or in a search.
+    expect((await call('GET', `/api/inbox?q=${encodeURIComponent(OUTSIDE)}`, { cookie: member.cookie })).json.total).toBe(1);
+    expect(items.find((t) => t.threadId !== unread.threadId)!.subject).toBe('（認証メールのため非表示）');
+    expect((await call('GET', `/api/inbox?q=${encodeURIComponent('入出金')}`, { cookie: member.cookie })).json.total).toBe(0);
+    expect(mail.countFromDomain('bank.example')).toBe(1);
+    expect(mail.countFromDomain('partner.example')).toBe(1);
+    expect(mail.countFromDomain('other.example')).toBe(0);
+  });
+
   it('gives the people of the mail with every chosen label, as a reply would address them (2026-12-06)', async () => {
     const member = await signIn(MEMBER, '21000002');
     const base = Date.parse('2026-10-13T01:00:00.000Z');

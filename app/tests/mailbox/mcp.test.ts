@@ -1319,6 +1319,23 @@ describe('MCP: the tools, as the member', () => {
     });
   }
 
+  it('says that an address could not be read, and leaves To of the reply empty (2027-01-01)', async () => {
+    const { session } = await withMail();
+    const at = ctx.clock.now;
+    const written = `office@committee.example <${OUTSIDE}>`;
+    expect((await ingest(app, key, TEST_HOST, rawMail({ from: written, to: CONTACT, subject: '読み取れない差出人', messageId: '<m2@partner.example>', deliveredTo: CONTACT }), { id: 'm2', at, now: at })).status).toBe(200);
+    const client = await mcpClient((await connect(session)).access_token);
+    const found = jsonOf(await client.callTool({ name: 'mail_search_threads', arguments: { query: '読み取れない差出人' } }));
+    const message = jsonOf(await client.callTool({ name: 'mail_get_thread', arguments: { threadId: found.threads[0].threadId } })).messages[0];
+    expect(message.from).toBe(written);
+    expect(message.unreadAddresses).toEqual([`差出人：${written}`]);
+    expect(message.unreadNotice).toContain('アドレスを読み取れませんでした');
+    const made = jsonOf(await client.callTool({ name: 'mail_create_draft', arguments: { body: '返信です。', replyTo: { receiptId: message.receiptId } } }));
+    expect(made).toMatchObject({ to: '', isReply: true, unreadAddresses: [`差出人：${written}`] });
+    expect(made.notice).toContain('宛先に相手のアドレスを入力してください。');
+    await client.close();
+  });
+
   it('creates and updates tasks through the Task service itself, and a call sent again makes no second task', async () => {
     const service = await TaskService.open({ store: new MemoryStore(), faults: new FaultInjector() });
     await build({ tasks: { client: new InProcessTaskBackend(service), bridge: { taskUserFor: () => 'user-member-a1', taskUsers: () => ['user-member-a1'] }, links: new TaskLinkStore(emptyLinkState(), null) } });
