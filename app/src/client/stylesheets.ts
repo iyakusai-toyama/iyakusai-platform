@@ -8,6 +8,7 @@ import './components/mfa.css';
 import './components/dayof/dayof.css';
 import './components/tasks/people.css';
 import './components/help.css';
+import './components/settings-nav.css';
 import './components/department-roles.css';
 import './components/member-names.css';
 import './components/registration-settings.css';

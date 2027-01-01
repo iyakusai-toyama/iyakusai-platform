@@ -102,6 +102,7 @@ test('PC: the ? beside an item opens what it is for, without opening the part', 
 test('phone: the ? is a separate target in the row, and the list stays on the screen', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await open(page, '/#/settings');
+  await page.getByTestId('settings-group-grants').click();
   const help = nav(page).getByRole('button', { name: '「メールの権限」の説明' });
   const box = await help.boundingBox();
   expect(box!.width).toBeGreaterThanOrEqual(44);

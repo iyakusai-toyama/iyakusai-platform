@@ -39,22 +39,16 @@ import { ClaudeTokenPanel } from './ClaudeTokenPanel';
 import { PushPanel } from './PushPanel';
 import { ThemeChoices } from './ThemeChoices';
 import './payments/payments.css';
-import { HelpText, useHelp } from './Help';
+import { SettingsNav } from './SettingsNav';
 import { partHelp } from './settingsHelp';
-import { parseSettingsSection, type SettingsSection } from './settingsSections';
+import { parseSettingsSection, type SettingsGroup, type SettingsSection } from './settingsSections';
 
 export { parseSettingsSection, SETTINGS_SECTIONS, type SettingsSection } from './settingsSections';
 
-type Group = 'self' | 'grants' | 'ops';
-const GROUPS: { key: Group; label: string }[] = [
-  { key: 'self', label: '自分の設定' },
-  { key: 'grants', label: '権限' },
-  { key: 'ops', label: '委員会の運営' },
-];
-
 interface Part {
   key: SettingsSection;
-  group: Group;
+  /** The group of the list it is under (SettingsNav.tsx); inside a group, the order of `parts` below. */
+  group: SettingsGroup;
   label: string;
   body: ReactNode;
   /** Listed only once its panel has said it can be used (the bank: most members are not allowed to see it). */
@@ -135,20 +129,18 @@ export function SettingsView({
     { key: 'account', group: 'self', label: 'アカウント', body: <AccountSection session={session} user={user} tasks={tasks} onChanged={onChanged} /> },
     // 2段階認証 (2026-12-12): committee members with the Discord login; temporary staff and a server from before are answered 403/404 and it leaves the list.
     ...(discord ? [{ key: 'mfa', group: 'self', label: '2段階認証', body: <MfaPanel onChanged={onChanged} onAvailable={report('mfa')} />, listedWhenKnown: true } as Part] : []),
-    // AI の接続 (MCP, 2026-12-18): listed once the server says it is on (mcp.json); the Discord login only.
-    ...(discord ? [{ key: 'mcp', group: 'self', label: 'AI の接続', body: <McpConnectionsPanel onAvailable={report('mcp')} />, listedWhenKnown: true } as Part] : []),
     // The card login messages and the card writer say 「設定 → 委員カード」: the same name here.
     ...(discord ? [{ key: 'card', group: 'self', label: '委員カード', body: <CardSettingsPanel admin={admin} onChanged={onChanged} /> } as Part] : []),
-    { key: 'theme', group: 'self', label: '画面の色', body: <ThemeSection /> },
     // Push notifications (2026-12-04): listed once the server says they are on for this person (push.json).
     ...(discord ? [{ key: 'notifications', group: 'self', label: '通知', body: <PushPanel onAvailable={report('notifications')} />, listedWhenKnown: true } as Part] : []),
+    { key: 'theme', group: 'self', label: '画面の色', body: <ThemeSection /> },
     // The mail and official LINE signature (2026-11-10): with the committee mailbox only (the panel answers 404 otherwise).
     // The demo's sending (2026-12-16) has its own signatures (the demo's mail folder).
     ...(committeeMail || demoMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
     // Free/busy (2026-11-20): listed once the server says the feature is on (availability.json), so it never flashes.
     { key: 'availability', group: 'self', label: 'スケジュールの共有', body: <AvailabilityPanel onAvailable={report('availability')} />, listedWhenKnown: true },
-    // 外部との連携 (2027-01-01): those who may send from a mailbox or the official LINE, on a server with connect.json (others are answered 403 or 404, or with nothing to connect).
-    ...(committeeMail || demoMail ? [{ key: 'connect', group: 'self', label: '外部との連携', body: <GasSettingsPanel onAvailable={report('connect')} />, listedWhenKnown: true } as Part] : []),
+    // AI の接続 (MCP, 2026-12-18): listed once the server says it is on (mcp.json); the Discord login only.
+    ...(discord ? [{ key: 'mcp', group: 'self', label: 'AI の接続', body: <McpConnectionsPanel onAvailable={report('mcp')} />, listedWhenKnown: true } as Part] : []),
     ...(admin
       ? ([
           ...(discord ? [{ key: 'managers', group: 'grants', label: '権限設定者', body: <AccessManagersPanel onChanged={onChanged} onAvailable={report('managers')} /> } as Part] : []),
@@ -179,6 +171,21 @@ export function SettingsView({
           ...(discord || session.demoAuthentication === true
             ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part]
             : []),
+          // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
+          { key: 'assignments', group: 'members', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} rolesListed={usable.roles === true} />, listedWhenKnown: true },
+          // ロールと部署 (2026-12-07): masters only, with the Discord login; others are answered 404 and never see it.
+          ...(discord ? [{ key: 'roles', group: 'members', label: 'ロールと部署', body: <DepartmentRolesPanel onAvailable={report('roles')} />, listedWhenKnown: true } as Part] : []),
+          // 委員の氏名 (2026-12-07): the same masters only (names are personal data); others are answered 404 and never see it.
+          ...(discord ? [{ key: 'names', group: 'members', label: '委員の氏名', body: <MemberNamesPanel onAvailable={report('names')} />, listedWhenKnown: true } as Part] : []),
+          // 登録と臨時スタッフ (2026-12-11): the same masters only; others are answered 404 and never see it.
+          ...(discord ? [{ key: 'registration', group: 'members', label: '登録と臨時スタッフ', body: <RegistrationSettingsPanel onAvailable={report('registration')} />, listedWhenKnown: true } as Part] : []),
+          // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
+          ...(discord ? [{ key: 'loginmail', group: 'members', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
+          // 2段階認証の解除 (2026-12-12): a lost second factor, removed once the request is made sure to be the person's own; a server from before answers 404.
+          ...(discord ? [{ key: 'mfaadmin', group: 'members', label: '2段階認証の解除', body: <MfaAdminPanel onAvailable={report('mfaadmin')} />, listedWhenKnown: true } as Part] : []),
+          ...(discord ? [{ key: 'login', group: 'members', label: 'ログインの記録', body: <LoginActivityPanel /> } as Part] : []),
+          // ほかのサイトのログイン (2026-12-12): masters only; others are answered 404 and never see it.
+          ...(discord ? [{ key: 'oidc', group: 'members', label: 'ほかのサイトのログイン', body: <OidcClientsPanel onAvailable={report('oidc')} />, listedWhenKnown: true } as Part] : []),
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
           // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.
@@ -186,40 +193,27 @@ export function SettingsView({
           ...(committeeMail || session.demoAuthentication === true
             ? [{ key: 'featureconfig', group: 'ops', label: '機能の設定', body: <FeatureSettingsPanel onAvailable={report('featureconfig')} demo={!committeeMail} />, listedWhenKnown: true } as Part]
             : []),
-          // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
-          { key: 'assignments', group: 'ops', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} rolesListed={usable.roles === true} />, listedWhenKnown: true },
-          // ロールと部署 (2026-12-07): masters only, with the Discord login; others are answered 404 and never see it.
-          ...(discord ? [{ key: 'roles', group: 'ops', label: 'ロールと部署', body: <DepartmentRolesPanel onAvailable={report('roles')} />, listedWhenKnown: true } as Part] : []),
-          // 委員の氏名 (2026-12-07): the same masters only (names are personal data); others are answered 404 and never see it.
-          ...(discord ? [{ key: 'names', group: 'ops', label: '委員の氏名', body: <MemberNamesPanel onAvailable={report('names')} />, listedWhenKnown: true } as Part] : []),
-          // 登録と臨時スタッフ (2026-12-11): the same masters only; others are answered 404 and never see it.
-          ...(discord ? [{ key: 'registration', group: 'ops', label: '登録と臨時スタッフ', body: <RegistrationSettingsPanel onAvailable={report('registration')} />, listedWhenKnown: true } as Part] : []),
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
-          // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
-          ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
-          // 2段階認証の解除 (2026-12-12): a lost second factor, removed once the request is made sure to be the person's own; a server from before answers 404.
-          ...(discord ? [{ key: 'mfaadmin', group: 'ops', label: '2段階認証の解除', body: <MfaAdminPanel onAvailable={report('mfaadmin')} />, listedWhenKnown: true } as Part] : []),
-          // ほかのサイトのログイン (2026-12-12): masters only; others are answered 404 and never see it.
-          ...(discord ? [{ key: 'oidc', group: 'ops', label: 'ほかのサイトのログイン', body: <OidcClientsPanel onAvailable={report('oidc')} />, listedWhenKnown: true } as Part] : []),
-          ...(discord ? [{ key: 'login', group: 'ops', label: 'ログインの記録', body: <LoginActivityPanel /> } as Part] : []),
         ] as Part[])
       : []),
-    // The server's state (2026-11-21): every member (temporary staff are answered 403). Listed once the server answers (a
-    // server from before it answers 404). It asks again only while it is the part opened.
-    { key: 'system', group: 'ops', label: 'サーバーの状態', body: <SystemStatusPanel active={section === 'system'} onAvailable={report('system')} />, listedWhenKnown: true },
-    // 期限と見張り (2026-12-11): access administrators (the server answers the others 404 and the part leaves the list).
-    ...(admin ? [{ key: 'watch', group: 'ops', label: '期限と見張り', body: <WatchPanel onAvailable={report('watch')} />, listedWhenKnown: true } as Part] : []),
-    // システムの更新 (2026-12-11): the master administrators only, with the Discord login; the others are answered 404 and never see it.
-    ...(admin && discord ? [{ key: 'update', group: 'ops', label: 'システムの更新', body: <AppUpdatePanel onAvailable={report('update')} />, listedWhenKnown: true } as Part] : []),
-    // Bot の AI（Claude）(2026-12-11): those who may replace the token (CLAUDE_TOKEN_EDITORS), with the Discord login, once
-    // the host tool is set up (host.json); the others are answered 404 and never see it.
-    ...(admin && discord ? [{ key: 'claude', group: 'ops', label: 'Bot の AI（Claude）', body: <ClaudeTokenPanel onAvailable={report('claude')} />, listedWhenKnown: true } as Part] : []),
+    // 外部との連携 (2027-01-01): those who may send from a mailbox or the official LINE, on a server with connect.json (others are answered 403 or 404, or with nothing to connect).
+    ...(committeeMail || demoMail ? [{ key: 'connect', group: 'ops', label: '外部との連携', body: <GasSettingsPanel onAvailable={report('connect')} />, listedWhenKnown: true } as Part] : []),
     // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else). The demo (2026-12-16)
     // has a mock bank with its full data only: listed once its server answers (the basic demo answers 404).
     ...(discord && committeeMail ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: !admin } as Part] : []),
     ...(session.demoAuthentication === true ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: true } as Part] : []),
     ...(admin ? [{ key: 'rollover', group: 'ops', label: '年度の切り替え', body: <RolloverPanel onAvailable={report('rollover')} /> } as Part] : []),
-    ...(account?.composition === 'mock' ? [{ key: 'directory', group: 'ops', label: '模擬ディレクトリ', body: <MockDirectory onChanged={onChanged} /> } as Part] : []),
+    // The server's state (2026-11-21): every member (temporary staff are answered 403). Listed once the server answers (a
+    // server from before it answers 404). It asks again only while it is the part opened.
+    { key: 'system', group: 'system', label: 'サーバーの状態', body: <SystemStatusPanel active={section === 'system'} onAvailable={report('system')} />, listedWhenKnown: true },
+    // 期限と見張り (2026-12-11): access administrators (the server answers the others 404 and the part leaves the list).
+    ...(admin ? [{ key: 'watch', group: 'system', label: '期限と見張り', body: <WatchPanel onAvailable={report('watch')} />, listedWhenKnown: true } as Part] : []),
+    // システムの更新 (2026-12-11): the master administrators only, with the Discord login; the others are answered 404 and never see it.
+    ...(admin && discord ? [{ key: 'update', group: 'system', label: 'システムの更新', body: <AppUpdatePanel onAvailable={report('update')} />, listedWhenKnown: true } as Part] : []),
+    // Bot の AI（Claude）(2026-12-11): those who may replace the token (CLAUDE_TOKEN_EDITORS), with the Discord login, once
+    // the host tool is set up (host.json); the others are answered 404 and never see it.
+    ...(admin && discord ? [{ key: 'claude', group: 'system', label: 'Bot の AI（Claude）', body: <ClaudeTokenPanel onAvailable={report('claude')} />, listedWhenKnown: true } as Part] : []),
+    ...(account?.composition === 'mock' ? [{ key: 'directory', group: 'system', label: '模擬ディレクトリ', body: <MockDirectory onChanged={onChanged} /> } as Part] : []),
   ];
   const listed = parts.filter((p) => usable[p.key] !== false && (!p.listedWhenKnown || usable[p.key] === true));
   // A part this person may have but whose server has not answered yet is opened (its own loading shows), so a link
@@ -260,24 +254,14 @@ export function SettingsView({
     <main className={`main settings ${section ? 'has-section' : 'no-section'}`} aria-labelledby="settings-title">
       <h2 id="settings-title">設定</h2>
       <div className="settings-body">
-        <nav ref={navRef} className="settings-nav" aria-label="設定の項目">
-          {GROUPS.map((group) => {
-            const items = listed.filter((p) => p.group === group.key);
-            if (items.length === 0) return null;
-            return (
-              <div key={group.key} className="settings-nav-group">
-                <p className="settings-nav-heading" id={`settings-group-${group.key}`}>
-                  {group.label}
-                </p>
-                <ul aria-labelledby={`settings-group-${group.key}`}>
-                  {items.map((p) => (
-                    <NavItem key={p.key} part={p} current={p.key === current} help={partHelp(p.key, { committeeMail })} onSelect={select} />
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-        </nav>
+        <SettingsNav
+          navRef={navRef}
+          parts={listed.map(({ key, group, label }) => ({ key, group, label, help: partHelp(key, { committeeMail }) }))}
+          current={current}
+          section={opened ? { key: opened.key, group: opened.group } : null}
+          folding={admin}
+          onSelect={select}
+        />
         <div ref={paneRef} className="settings-pane">
           <a className="settings-back" href="#/settings" onClick={select}>
             ← 設定の一覧
@@ -290,36 +274,6 @@ export function SettingsView({
         </div>
       </div>
     </main>
-  );
-}
-
-/**
- * One item of the list, with a ? that opens what the part is for under it (2026-12-04), so a name like 当日の欄 or
- * 権限設定者 can be understood before opening it (on a phone, opening and coming back is two taps and a change of
- * screen). The ? and its text are beside the link, not in it: the link keeps its name.
- */
-function NavItem({ part, current, help, onSelect }: { part: Part; current: boolean; help: string | undefined; onSelect: (event: MouseEvent<HTMLAnchorElement>) => void }) {
-  const { open, id, button } = useHelp(part.label);
-  const item = useRef<HTMLLIElement>(null);
-  // An item low in a long list opens its text below the screen (on a PC the list stays on the screen and scrolls by
-  // itself): the text is brought just into view, the list moving as little as it can.
-  useEffect(() => {
-    if (open) item.current?.querySelector('.help-text')?.scrollIntoView({ block: 'nearest' });
-  }, [open]);
-  return (
-    <li ref={item} className={help ? 'has-help' : undefined}>
-      <a href={`#/settings/${part.key}`} aria-current={current ? 'page' : undefined} onClick={onSelect} data-part={part.key} data-testid={`settings-section-${part.key}`}>
-        {part.label}
-      </a>
-      {help && (
-        <>
-          {button}
-          <HelpText id={id} open={open}>
-            <p>{help}</p>
-          </HelpText>
-        </>
-      )}
-    </li>
   );
 }
 
