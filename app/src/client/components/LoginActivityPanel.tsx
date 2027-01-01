@@ -29,6 +29,7 @@ const KIND: Record<LoginEventKind, string> = {
   mcp_connected: 'AI の接続を許可した',
   mcp_refused: 'AI の接続を断った',
   mcp_revoked: 'AI の接続を終えた',
+  screen_viewed: 'みんなの画面で見た',
 };
 
 const REASON: Record<string, string> = {
@@ -222,6 +223,7 @@ export function LoginActivityPanel() {
                         {KIND[e.kind] ?? e.kind}
                         {e.reason && <small>（{REASON[e.reason] ?? e.reason}）</small>}
                         {e.site && <small>（サイト：{e.site}）</small>}
+                        {e.target && <small>（見た相手：{`${e.target.name ?? ''} ${e.target.account}`.trim()}）</small>}
                       </td>
                       <td>{e.loginId ?? '—'}</td>
                       <td>{e.account ? `${e.name ?? ''} ${e.account}`.trim() : '—'}</td>

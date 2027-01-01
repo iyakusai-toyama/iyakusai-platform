@@ -275,7 +275,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
                 </button>
               )}
               {totp && (
-                <form className="account-form" onSubmit={finishTotp}>
+                <form className="account-form" onSubmit={finishTotp} data-live-private="認証アプリの登録">
                   <p className="hint">認証アプリ（Google Authenticator・Microsoft Authenticator など）で下の QR コードを読み取るか、キーを入力し、表示された 6 桁を入れてください。</p>
                   <TotpQr uri={totp.uri} />
                   <p className="mfa-secret">

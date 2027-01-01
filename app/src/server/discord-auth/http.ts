@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityEvent, LoginActivityEventsResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionStartup, SessionUser, SignInSummary } from '../../shared/api.js';
+import type { SessionLiveView } from '../../shared/live-view.js';
 import { LOGIN_EMAIL_MAX, normalizeLoginEmail } from '../../shared/login-email.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
@@ -82,6 +83,8 @@ interface Deps {
    * host). Not asked for temporary staff or a disabled account; null or a throw leaves it out of the answer.
    */
   sessionStartup?: (request: FastifyRequest, user: User) => SessionStartup | null;
+  /** 設定 › みんなの画面 (2027-01-01): whether this sign-in's pages take part, and may look. Null leaves it out. */
+  sessionLiveView?: (request: FastifyRequest, user: User) => SessionLiveView | null;
   /** Further signed server-to-server routes (no browser Origin), each verified by its own handler. */
   serverToServerPaths?: readonly string[];
   /**
@@ -440,6 +443,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   const sessionResponse = (request: FastifyRequest): DiscordSessionResponse => {
     const current = users.get(request);
     const startup = startupOf(request, current);
+    const liveView = current ? (deps.sessionLiveView?.(request, current.user) ?? null) : null;
     return {
       demoAuthentication: false,
       authMode: 'discord',
@@ -460,6 +464,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       sessionDays: rt.config.sessionDays,
       emailLogin: rt.service.emailLoginEnabled,
       ...(startup ? { startup } : {}),
+      ...(liveView ? { liveView } : {}),
     };
   };
 
@@ -751,6 +756,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     client: e.client,
     reason: e.reason ?? null,
     site: e.site ?? null,
+    target: e.target ? { account: e.target, name: nameOf.get(e.target) ?? null } : null,
   });
 
   // Access administrators look into sign-ins: every account's record and the sign-in log (no secrets).

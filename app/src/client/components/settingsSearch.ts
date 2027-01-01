@@ -23,6 +23,7 @@ const OTHER_NAMES: Partial<Record<SettingsSection, string>> = {
   mfaadmin: '二段階認証 リセット',
   oidc: 'OIDC SSO WGE WebGenEngine',
   login: 'ログイン履歴',
+  screens: '画面共有 モニター',
   system: 'CPU メモリ ディスク',
   watch: '監視 契約 ドメイン 証明書',
   update: 'アップデート バージョン',

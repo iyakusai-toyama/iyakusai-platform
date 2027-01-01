@@ -846,6 +846,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // Google Tag Manager (2026-12-11): on with tag-manager.json next to the mail configuration (tag-manager/config.ts).
     tagManager: config.mailbox?.tagManager ?? null,
     mcp,
+    // SMM_DEMO_LIVE_VIEW=on: 設定 › みんなの画面 in the demo too (its browser tests; docs/live-view.md).
+    demoLiveView: process.env.SMM_DEMO_LIVE_VIEW === 'on',
     ...(discord ? { discord } : {}),
     ...(account ? { account } : {}),
     ...(line ? { line } : {}),

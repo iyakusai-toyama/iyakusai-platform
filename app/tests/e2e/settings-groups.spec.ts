@@ -3,7 +3,7 @@ import { SETTINGS_SECTIONS } from '../../src/client/components/settingsSections.
 import { expect, test } from './fixtures.js';
 import { openFullSettings } from './settings-full.js';
 
-// 設定の一覧 (2027-01-01): the 32 parts of a master administrator are in five groups that fold, with a search above
+// 設定の一覧 (2027-01-01): the 33 parts of a master administrator are in five groups that fold, with a search above
 // them. One group is open at first; the group of a part opened from a link is never closed; what a person opened or
 // closed by hand is kept in the browser. A member with no administration has a short list: no folding, no search.
 // All data is synthetic (settings-full.ts).
@@ -27,7 +27,7 @@ async function expectOpen(page: Page, ...open: Group[]) {
 async function load(page: Page, hash: string) {
   await page.goto('about:blank');
   await page.goto(hash);
-  await expect(listed(page)).toHaveCount(32);
+  await expect(listed(page)).toHaveCount(33);
 }
 
 test.describe('on a PC', () => {
@@ -35,7 +35,7 @@ test.describe('on a PC', () => {
 
   test('every part is in one of five groups, and only 自分の設定 is open at first', async ({ page }) => {
     await openFullSettings(page, '/#/settings');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     // The order of the list is that of SETTINGS_SECTIONS (模擬ディレクトリ is on the trial server only).
     expect(await listed(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.part))).toEqual(SETTINGS_SECTIONS.filter((s) => s !== 'directory'));
     await expect(nav(page).getByRole('button', { expanded: true }).filter({ hasText: '設定' })).toHaveCount(1);
@@ -50,7 +50,7 @@ test.describe('on a PC', () => {
 
   test('a group opens beside the others, without moving the part on the right; what was opened is kept', async ({ page }) => {
     await openFullSettings(page, '/#/settings');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await group(page, 'system').scrollIntoViewIfNeeded();
     const before = await page.evaluate(() => scrollY);
     await group(page, 'system').click();
@@ -69,7 +69,7 @@ test.describe('on a PC', () => {
   for (const [key, where] of [['mail', 'grants'], ['loginmail', 'members'], ['bank', 'ops'], ['update', 'system']] as const) {
     test(`a link to ${key} opens its group and shows the part in the list`, async ({ page }) => {
       await openFullSettings(page, `/#/settings/${key}`);
-      await expect(listed(page)).toHaveCount(32);
+      await expect(listed(page)).toHaveCount(33);
       await expectOpen(page, where);
       await expect(item(page, key)).toHaveAttribute('aria-current', 'page');
       await expect(item(page, key)).toBeInViewport({ ratio: 1 });
@@ -90,18 +90,18 @@ test.describe('on a PC', () => {
 
   test('a part this server does not have opens アカウント, with its group open', async ({ page }) => {
     await openFullSettings(page, '/#/settings/directory');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await expect(item(page, 'account')).toHaveAttribute('aria-current', 'page');
     await expect(item(page, 'account')).toBeVisible();
   });
 
   test('the search finds parts in closed groups by name, other names and text; choosing one brings the list back', async ({ page }) => {
     await openFullSettings(page, '/#/settings');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await search(page).fill('ログイン');
-    await expect(nav(page).getByRole('link')).toHaveText(['委員カード', 'ログイン用メール', 'ログインの記録', 'ほかのサイトのログイン', 'アカウント', '2段階認証', '2段階認証の解除']);
-    await expect(nav(page).getByRole('list', { name: '説明に「ログイン」を含む項目' }).getByRole('link')).toHaveText(['アカウント', '2段階認証', '2段階認証の解除']);
-    await expect(page.getByTestId('settings-search-status')).toHaveText('7 件の項目が見つかりました。');
+    await expect(nav(page).getByRole('link')).toHaveText(['委員カード', 'ログイン用メール', 'ログインの記録', 'ほかのサイトのログイン', 'アカウント', '2段階認証', '2段階認証の解除', 'みんなの画面']);
+    await expect(nav(page).getByRole('list', { name: '説明に「ログイン」を含む項目' }).getByRole('link')).toHaveText(['アカウント', '2段階認証', '2段階認証の解除', 'みんなの画面']);
+    await expect(page.getByTestId('settings-search-status')).toHaveText('8 件の項目が見つかりました。');
 
     await search(page).fill('ほげ');
     await expect(nav(page).getByRole('link')).toHaveCount(0);
@@ -119,7 +119,7 @@ test.describe('on a PC', () => {
 
   test('a part chosen in the search has the focus in the list, and its group opens even if it is the part shown', async ({ page }) => {
     await openFullSettings(page, '/#/settings/bank');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     // Found by its text only: its row in the results goes with them.
     await search(page).fill('ログイン');
     await item(page, 'mfaadmin').press('Enter');
@@ -137,7 +137,7 @@ test.describe('on a PC', () => {
 
   test('the keyboard: Tab from the search to the groups, Enter and Space open and close, no stop in a closed group', async ({ page }) => {
     await openFullSettings(page, '/#/settings/update');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await search(page).focus();
     for (const key of ['self', 'grants', 'members', 'ops', 'system'] as const) {
       await page.keyboard.press('Tab');
@@ -162,9 +162,9 @@ test.describe('on a PC', () => {
 test('where the list is narrowest beside the part (901px), nothing goes over the side', async ({ page }) => {
   await page.setViewportSize({ width: 901, height: 720 });
   await openFullSettings(page, '/#/settings');
-  await expect(listed(page)).toHaveCount(32);
+  await expect(listed(page)).toHaveCount(33);
   for (const key of ['grants', 'members', 'ops', 'system'] as const) await group(page, key).click();
-  await expect(nav(page).getByRole('link')).toHaveCount(32);
+  await expect(nav(page).getByRole('link')).toHaveCount(33);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(901);
   expect(await nav(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 });
@@ -174,7 +174,7 @@ test.describe('on a phone', () => {
 
   test('a closed group names what it holds; coming back from a part lands on it', async ({ page }) => {
     await openFullSettings(page, '/#/settings');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await expectOpen(page, 'self');
     await expect(group(page, 'system')).toContainText('サーバーの状態、期限と見張り、システムの更新、Bot の AI（Claude）');
     await expect(group(page, 'system')).toHaveAccessibleName('システム');
@@ -194,7 +194,7 @@ test.describe('on a phone', () => {
 
   test('a part found by the search opens, and the way back shows it in its group', async ({ page }) => {
     await openFullSettings(page, '/#/settings');
-    await expect(listed(page)).toHaveCount(32);
+    await expect(listed(page)).toHaveCount(33);
     await search(page).fill('めーる'); // as typed, before the IME makes it katakana
     await expect(nav(page).getByRole('link').first()).toHaveText('メールの権限');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

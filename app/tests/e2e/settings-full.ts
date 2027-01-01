@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-// The settings with every part listed (2027-01-01): what a master administrator of the committee's server has, 32 parts.
+// The settings with every part listed (2027-01-01): what a master administrator of the committee's server has, 33 parts.
 // Only the list is under test, so a part with no answer of its own here is answered 500: its panel says it could not
 // read and stays listed (404 and 403 would take it off the list). All data is synthetic.
 
@@ -40,6 +40,7 @@ export async function openFullSettings(page: Page, hash: string, o: { admin?: bo
           degraded: false,
           passwordPolicy: { minLength: 12, maxLength: 128 },
           sessionDays: 14,
+          liveView: { watch: admin },
         });
       case '/api/mail/status':
         return respond({ enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 0 });

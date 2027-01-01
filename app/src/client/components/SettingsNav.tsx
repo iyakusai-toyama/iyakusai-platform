@@ -6,7 +6,7 @@ import './settings-nav.css';
 
 /**
  * The list of the settings (2026-11-06; in five groups that fold, with a search, since 2027-01-01). A master
- * administrator has 32 parts, a list of 1,500px on a PC and 2,000px on a phone: the groups of an administrator fold,
+ * administrator has 33 parts, a list of 1,500px on a PC and 2,000px on a phone: the groups of an administrator fold,
  * and start with one open, that of the part opened (自分の設定 with none). A member without administration has about ten
  * parts: nothing folds and there is no search (../docs/ui-guidelines.md §6).
  */

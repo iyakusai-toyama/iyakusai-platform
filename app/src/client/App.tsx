@@ -17,6 +17,8 @@ import { DemoEntrance } from './components/DemoEntrance';
 import { DiscordBar } from './components/DiscordBar';
 import { DiscordLogin } from './components/DiscordLogin';
 import { HeldUndo } from './components/HeldForms';
+import { LiveViewNotice } from './live-view/LiveViewNotice';
+import { useShareScreen } from './live-view/share';
 import { HomeView } from './components/HomeView';
 import { LoadStatus } from './components/LoadStatus';
 import { LineBroadcast } from './components/LineBroadcast';
@@ -387,6 +389,7 @@ export function App() {
     <ComposeDockRoot>
       <AppScreens />
       <HeldUndo />
+      <LiveViewNotice />
     </ComposeDockRoot>
   );
 }
@@ -411,6 +414,8 @@ function AppScreens() {
   );
   const session = useLoader(loadSession);
   const user = session.data?.user ?? null;
+  // 設定 › みんなの画面 (2027-01-01): this page's part in it.
+  useShareScreen(user && session.data && 'liveView' in session.data && session.data.liveView ? user.id : null);
   // Mock authentication is shown only when the session explicitly confirms demo mode. Trusted-proxy
   // mode is known from the session or a proxy rejection; anything else (loading, 5xx, network) is unknown.
   const demoMode = session.data?.demoAuthentication === true;

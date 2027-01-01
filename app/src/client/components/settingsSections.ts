@@ -7,7 +7,7 @@
  * a time, beside the list on a PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was
  * on one page, some 20,000px long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'notifications', 'theme', 'signature', 'availability', 'mcp', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'assignments', 'roles', 'names', 'registration', 'loginmail', 'mfaadmin', 'login', 'oidc', 'features', 'featureconfig', 'dayof', 'connect', 'bank', 'rollover', 'system', 'watch', 'update', 'claude', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'notifications', 'theme', 'signature', 'availability', 'mcp', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'assignments', 'roles', 'names', 'registration', 'loginmail', 'mfaadmin', 'login', 'screens', 'oidc', 'features', 'featureconfig', 'dayof', 'connect', 'bank', 'rollover', 'system', 'watch', 'update', 'claude', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** The groups of the list, in its order; their names are in SettingsNav.tsx. */

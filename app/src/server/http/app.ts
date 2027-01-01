@@ -104,6 +104,9 @@ import { registerSiteStatsRoutes } from '../site-stats/routes.js';
 import type { SiteStatsService } from '../site-stats/service.js';
 import type { TagManagerConfig } from '../tag-manager/config.js';
 import { registerTagManagerRoute, withTagManager } from '../tag-manager/routes.js';
+import type { SessionLiveView } from '../../shared/live-view.js';
+import type { LiveOwner } from '../live-view/pages.js';
+import { registerLiveViewRoutes } from '../live-view/routes.js';
 
 export const SESSION_COOKIE = 'smm_demo_persona';
 
@@ -236,6 +239,11 @@ export interface AppOptions {
    * Discord login only. Absent: /mcp and its sign-in do not exist (404).
    */
   mcp?: McpRuntime | null;
+  /**
+   * 設定 › みんなの画面 (2027-01-01, live-view/): on with the Discord login. The demo has it only when asked to (the browser
+   * tests, SMM_DEMO_LIVE_VIEW=on): its pages would keep a request open for nothing.
+   */
+  demoLiveView?: boolean;
 }
 
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -498,6 +506,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (options.mcp && auth.mode !== 'discord') throw new ConfigError('AI の接続（MCP）は discord モードでだけ使えます。');
   let accountApi: ReturnType<typeof installAccount> | null = null;
   let discordApi: ReturnType<typeof installDiscordAuth> | null = null;
+  // 設定 › みんなの画面's part of /api/session, set further down with its routes (it asks who a master administrator is).
+  let sessionLiveView: (request: FastifyRequest, user: User) => SessionLiveView | null = () => null;
   // The MCP routes (registered further down, with the other routes); the sign-out below reaches them when it runs.
   let mcpRoutes: McpRoutesHandle | null = null;
   // Refuse to start with a map that names unknown or inactive users.
@@ -616,7 +626,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         console.error(`「すべての端末からログアウト」で終えた AI の接続 ${ended.length} 件を、ログインの記録に残せませんでした。`);
       }
     };
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp ? mcpWriteRoutes(options.mcp.config.scopes) : [], onSignOutEverywhere });
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, sessionLiveView: (request, user) => sessionLiveView(request, user), serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp ? mcpWriteRoutes(options.mcp.config.scopes) : [], onSignOutEverywhere });
     const signIn = discordApi;
     installConfirmGate(app, {
       session: (request) => (signIn.inProcess(request) ? null : signIn.currentSession(request)),
@@ -905,6 +915,31 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
     return options.discord!.service.isMasterAccount(session.discordUserId);
   };
+  // 設定 › みんなの画面 (2027-01-01): every committee member's open pages, looked at by the same master administrators.
+  // Temporary staff use the rental screen only; a request of this process for an AI connection is no page.
+  const liveMember = (request: FastifyRequest, user: User): LiveOwner | null => {
+    if (!isBoardMember(user)) return null;
+    if (!discordApi) return { userId: user.id, signIn: user.id };
+    const session = discordApi.inProcess(request) ? null : discordApi.currentSession(request);
+    if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+    return { userId: user.id, signIn: session.signInKey };
+  };
+  const liveView = !!discordApi || (demo && options.demoLiveView === true);
+  sessionLiveView = (request, user) => (liveView && liveMember(request, user) ? { watch: isMasterManager(user, request) } : null);
+  if (liveView) {
+    registerLiveViewRoutes(app, {
+      member: (request) => liveMember(request, requireUser(request)),
+      mayWatch: (request) => isMasterManager(requireUser(request), request),
+      nameOf: (userId) => {
+        const user = discordApi ? discordApi.lookupUser(userId) : findUser(store.current, userId);
+        return user ? { name: user.displayName, role: user.roleLabel } : null;
+      },
+      onSeen: (request, viewer, seenUserId) =>
+        options.discord?.audit?.record({ at: Date.parse(clock()), kind: 'screen_viewed', loginId: null, account: viewer.userId, client: discordApi?.clientKey(request) ?? null, target: seenUserId }) ?? true,
+      now: () => Date.parse(clock()),
+      parse,
+    });
+  }
   // The order of departments (2026-12-11): 部署の割り振り's, kept up to date after every change; the built-in order
   // without it (set on every build, so an app built without it does not keep another app's order).
   const stopDepartmentOrder = followDepartmentOrder(options.assignments ?? null);
@@ -1268,7 +1303,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
     app.get('/api/session', async (request): Promise<SessionResponse> => {
       const user = currentUser(request);
-      return { demoAuthentication: true, user: user ? demoSessionUser(user) : null };
+      const live = user ? sessionLiveView(request, user) : null;
+      return { demoAuthentication: true, user: user ? demoSessionUser(user) : null, ...(live ? { liveView: live } : {}) };
     });
 
     app.post('/api/session', async (request, reply): Promise<SessionResponse> => {
@@ -1276,7 +1312,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const user = findUser(store.current, userId);
       if (!user) throw new DomainError('validation', '存在しないペルソナです。');
       reply.setCookie(SESSION_COOKIE, user.id, { path: '/', httpOnly: true, sameSite: 'strict' });
-      return { demoAuthentication: true, user: demoSessionUser(user) };
+      const live = sessionLiveView(request, user);
+      return { demoAuthentication: true, user: demoSessionUser(user), ...(live ? { liveView: live } : {}) };
     });
 
     app.delete('/api/session', async (_request, reply) => {

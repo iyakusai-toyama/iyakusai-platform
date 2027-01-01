@@ -78,7 +78,7 @@ export function SubscribePanel() {
         <p className="hint">{data.subscribed ? `取り込み用の URL を作成済みです（作成: ${fmtDate(data.createdAt ?? '')}、作り直し: ${fmtDate(data.rotatedAt ?? '')}）。URL を忘れたときは作り直してください。` : 'まだ取り込み用の URL はありません。'}</p>
       )}
       {issued && (
-        <div className="cal-url">
+        <div className="cal-url" data-live-private="カレンダーの取り込み用の URL">
           <label htmlFor="cal-url">取り込み用の URL（この画面を閉じると、もう表示できません）</label>
           <div className="cal-add-row">
             <input id="cal-url" readOnly value={issued.url} onFocus={(e) => e.currentTarget.select()} />

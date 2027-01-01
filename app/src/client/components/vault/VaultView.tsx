@@ -6,7 +6,7 @@ import { VaultPanel } from './VaultPanel';
 export function VaultView() {
   const [available, setAvailable] = useState<boolean | null>(null);
   return (
-    <main className="main vault-main" aria-label="パスワード帳">
+    <main className="main vault-main" aria-label="パスワード帳" data-live-private="パスワード帳">
       <VaultPanel active onAvailable={setAvailable} />
       {available === false && (
         <section className="vault-panel">

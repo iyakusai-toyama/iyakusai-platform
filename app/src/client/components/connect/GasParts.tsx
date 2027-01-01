@@ -9,7 +9,7 @@ import { intoView } from './intoView';
 /** The key just made, and where it goes. Gone once this is closed or the page is loaded again. */
 export function NewKey({ name, property, value, warning, onClose, testid }: { name: string; property: string; value: string; warning: string; onClose: () => void; testid: string }) {
   return (
-    <section className="status info gas-key" aria-label={`「${name}」のキー`} ref={intoView} tabIndex={-1} data-testid={testid}>
+    <section className="status info gas-key" aria-label={`「${name}」のキー`} ref={intoView} tabIndex={-1} data-testid={testid} data-live-private="連携のキー">
       <p>
         <strong>「{name}」のキー</strong>：この画面に 1 回だけ表示します。
       </p>

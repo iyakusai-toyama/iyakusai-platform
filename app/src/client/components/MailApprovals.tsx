@@ -41,6 +41,9 @@ import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './S
 // A mail in 個人情報送信モード (2026-12-31, docs/mail-private.md) is only sent at once, and its text and files are gone from here
 // once it is sent, withdrawn, or nobody knows whether it went out.
 
+// 設定 › みんなの画面 (2027-01-01) leaves out of another person's screen what such a mail does not leave in the committee's records either.
+const unseen = (privately: boolean) => (privately ? '個人情報送信モードのメールの中身' : undefined);
+
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 /** Why the words of a return or an approval are too long to keep; null when they fit. */
@@ -293,6 +296,7 @@ function EditForm({
   return (
     <form
       className="compose-form approval-edit"
+      data-live-private={unseen(!!m.privateSend)}
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
@@ -401,7 +405,7 @@ function Submitted({ detail }: { detail: MailApprovalDetail }) {
       </p>
       <details>
         <summary>依頼したときの内容を見る</summary>
-        <dl>
+        <dl data-live-private={unseen(!!before.privateSend)}>
           {detail.changedFields.map((f) => (
             <div key={f}>
               <dt>{MAIL_APPROVAL_FIELD_LABELS[f]}（依頼時）</dt>
@@ -677,7 +681,7 @@ export function MailApprovalDetailView({
               <>
                 <dt>添付</dt>
                 <dd>
-                  <ul className="approval-files">
+                  <ul className="approval-files" data-live-private={unseen(!!privately)}>
                     {detail.attachments.map((a) => (
                       <li key={a.idx}>
                         <a href={`/api/mail/approvals/${detail.id}/attachments/${a.idx}`} download={a.filename}>
@@ -729,7 +733,7 @@ export function MailApprovalDetailView({
               本文と添付は残していません。
             </p>
           ) : (
-            <pre className="mail-text compose-preview-body" data-testid="approval-body">
+            <pre className="mail-text compose-preview-body" data-testid="approval-body" data-live-private={unseen(!!privately)}>
               {m.body}
             </pre>
           )}
@@ -741,7 +745,7 @@ export function MailApprovalDetailView({
           <h3 className="section-label" id="approval-actions-title">
             校閲
           </h3>
-          <section className="compose-screen" aria-labelledby="approval-screen-title">
+          <section className="compose-screen" aria-labelledby="approval-screen-title" data-live-private={unseen(!!privately)}>
             <h5 id="approval-screen-title">送信前のチェック</h5>
             {findings.length === 0 ? (
               <p className="status ok">署名・宛名・書きかけ・添付・日付と曜日・宛先で、気になる点は見つかりませんでした。</p>

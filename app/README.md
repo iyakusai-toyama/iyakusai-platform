@@ -53,6 +53,7 @@ npm start
 | `SMM_LINE_MODE` | `demo`：`mock`、`trusted-proxy`：`off` | LINE の模擬。`off` か `mock` だけ |
 | `SMM_LINE_DATA_FILE` | `demo`：`SMM_DATA_FILE` と同じ場所の `*.line.json` | LINE の模擬の JSON。`trusted-proxy` で `mock` にするときは必須 |
 | `SMM_DEMO_DATA` | `npm start`・`npm run reset-data`：`full` | `demo` だけ。`full` は全権限のペルソナ（全権限デモ）と各機能の追加の合成データを入れ、タスクと物品貸出もデータのフォルダの横（`demo-tasks.json`・`demo-rental/`）で動かす。`basic` は追加なしの今までのデモ（ブラウザの試験はこちら）。ほかのモードでは指定できない |
+| `SMM_DEMO_LIVE_VIEW` | なし | `demo` だけ。`on` で 設定 › みんなの画面 を出す（手元とブラウザの試験で試すとき。[docs/live-view.md](docs/live-view.md)） |
 | `SMM_TASK_DATA_FILE` | `demo` の `full`：`SMM_DATA_FILE` と同じ場所の `demo-tasks.json`。ほかはなし | 同じプロセスにタスクを置いて試す（合成データ） |
 | `SMM_RENTAL_DATA_DIR` | `demo` の `full`：`SMM_DATA_FILE` と同じ場所の `demo-rental/`。ほかはなし | 物品の台帳と写真の保存先。設定すると物品貸出を使える（空にすると使わない） |
 
@@ -101,6 +102,7 @@ npm run test:e2e    # ブラウザの試験（Playwright の Chromium。ビル�
 - 事務 › News：[docs/news.md](docs/news.md)（基盤システムの変更を Bot が委員向けに書いて載せる）
 - パスワード帳：[docs/vault.md](docs/vault.md)（委員会のアカウントの ID とパスワード。区分ごとに部局と人で見られる人を決める・パスワードの入れ直し・記録・紙の控え）
 - 会計・連絡先を開くときの本人確認：[docs/confirm.md](docs/confirm.md)（12 時間ごとにパスワードかパスキー。メールの画面とパスワード帳もパスキーで開ける）
+- みんなの画面：[docs/live-view.md](docs/live-view.md)（マスター管理者が、いまアプリを開いている委員の画面を見る。秘密が出る所は映さない・本人の画面に見られていると出す・見たことを記録する）
 - 印刷：[docs/print.md](docs/print.md)（長いPDFを小分けに印刷・大判ポスターの分割（GATCHAN を `/gatchan/`）・封筒の宛名印刷（封筒印刷ツールを `/envelope/`）。どちらもログインした委員に配る。PDF と宛名はブラウザの中だけで扱う）
 - 白パス：[docs/pass-uses.md](docs/pass-uses.md)（特別駐車券の申請用紙・使用の報告・使用報告書。使用を委員が報告し、月末に大学の用紙へ読み込んで印刷する）
 - ロールと部署：[docs/department-roles.md](docs/department-roles.md)（Discord のロールをどの部署として扱うか。マスター管理者が画面で決める・保存前に部署が変わる委員を出す・前の版に戻すときの注意）。部署の割り振り（アプリの中の名簿）は [docs/assignments.md](docs/assignments.md)
