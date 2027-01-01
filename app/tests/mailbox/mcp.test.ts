@@ -2971,6 +2971,127 @@ describe('MCP: 組織と設定を読む（admin:read、2027-01-01）', () => {
   });
 });
 
+describe('MCP: 組織と設定の変更を用意する（confirm:prepare と admin:read、2027-01-01）', () => {
+  const TOOLS = ['org_prepare_assignment', 'settings_prepare_change', 'permissions_prepare_change'];
+  const BOX = 'contact';
+
+  /** The member as the master administrator, with a connection that prepares; `press` does what the home screen does. */
+  async function administering() {
+    await build({ admin: true, items: true, books: true, mcp: { scopes: ['mail:read', 'admin:read', 'confirm:prepare'] } });
+    const { session, memberId } = await people();
+    makeSetters(ctx);
+    ctx.store.transact((s) => {
+      s.accessManagers = { ...s.accessManagers!, masters: [CHAIR, MEMBER] };
+    });
+    const client = await mcpClient((await connect(session, ['admin:read', 'confirm:prepare'])).access_token);
+    const prepare = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const screen = async (url: string) => (await call('GET', url, { cookie: session })).json;
+    const waiting = async () => (await screen('/api/mcp/proposals')).proposals as McpProposalView[];
+    const press = async () => {
+      const [p] = await waiting();
+      const request = proposalRequest(p!);
+      const done = await call(request.method, request.url, { cookie: session, body: request.body });
+      expect(done.status, JSON.stringify(done.json)).toBe(200);
+      expect((await call('POST', `/api/mcp/proposals/${p!.id}/settle`, { cookie: session, body: { outcome: 'done' } })).status).toBeLessThan(300);
+    };
+    return { session, memberId, client, prepare, screen, waiting, press };
+  }
+
+  it('is offered only to a connection that reads 組織と設定, and prepares nothing for a member who is no administrator', async () => {
+    await build({ admin: true, mcp: { scopes: ['mail:read', 'admin:read', 'confirm:prepare'] } });
+    const { session } = await people();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name).filter((n) => TOOLS.includes(n));
+    expect(await names(['confirm:prepare'])).toEqual([]);
+    expect(await names(['admin:read'])).toEqual([]);
+    expect(await names(['admin:read', 'confirm:prepare'])).toEqual(TOOLS);
+    expect(mcpWriteRoutes(['admin:read', 'confirm:prepare'])).toEqual([]);
+    const client = await mcpClient((await connect(session, ['admin:read', 'confirm:prepare'])).access_token);
+    for (const [name, args] of [
+      ['org_prepare_assignment', { person: '合成 太郎', positions: [] }],
+      ['settings_prepare_change', { item: 'line_monthly_limit', value: 300 }],
+      ['permissions_prepare_change', { part: 'mail', person: '合成 太郎', permission: 'edit', on: true }],
+    ] as const) expect((await client.callTool({ name, arguments: args })).isError, name).toBe(true);
+    expect((await call('GET', '/api/mcp/proposals', { cookie: session })).json.proposals).toEqual([]);
+  });
+
+  it('prepares a member’s departments and posts by name; only the press changes them', async () => {
+    const { memberId, prepare, screen, press, waiting } = await administering();
+    const store = admin!.assignments;
+    const at = new Date(ctx.clock.now).toISOString();
+    const top = store.createUnit({ name: '合成部', parentId: null }, memberId, at, store.version());
+    const under = store.createUnit({ name: '合成課', parentId: top.id }, memberId, at, store.version());
+    const post = store.createPosition({ name: '合成部長', unitId: top.id }, memberId, at, store.version());
+    expect(textOf(await prepare('org_prepare_assignment', { person: '合成 太郎', departments: ['合成部'] }))).toContain('所属できる部署がありません。使える名前：合成課');
+    expect(textOf(await prepare('org_prepare_assignment', { person: 'いない 人', departments: [] }))).toContain('という委員がいません');
+    expect(textOf(await prepare('org_prepare_assignment', { person: '合成 太郎', positions: [] }))).toContain('もう、その状態です');
+    expect(jsonOf(await prepare('org_prepare_assignment', { person: '合成 太郎', departments: ['合成課'], positions: ['合成部長'] }))).toMatchObject({ state: '確認待ち', before: { departments: [], positions: [] }, after: { departments: ['合成課'], positions: ['合成部長'] } });
+    const of = async () => (await screen('/api/assignments')).people.find((p: { id: string }) => p.id === memberId);
+    expect(await of()).toMatchObject({ unitIds: [], positionIds: [] });
+    expect((await waiting())[0]!.body).toMatchObject({ kind: 'org_assignment', userId: memberId, unitIds: [under.id], positionIds: [post.id] });
+    await press();
+    expect(await of()).toMatchObject({ unitIds: [under.id], positionIds: [post.id] });
+  });
+
+  it('prepares one value of 機能の設定, refusing early what the screen would refuse', async () => {
+    const { prepare, screen, press } = await administering();
+    const settings = async () => screen('/api/feature-settings');
+    expect(textOf(await prepare('settings_prepare_change', { item: 'line_monthly_limit' }))).toContain('value を渡してください');
+    expect(textOf(await prepare('settings_prepare_change', { item: 'line_monthly_limit', value: 0 }))).toContain('通の整数で入力してください');
+    expect(textOf(await prepare('settings_prepare_change', { item: 'line_monthly_limit', value: 200 }))).toContain('もう、その状態です');
+    expect(textOf(await prepare('settings_prepare_change', { item: 'minutes_audio_days', value: 5 }))).toContain('このサーバーでは使っていません');
+    expect(jsonOf(await prepare('settings_prepare_change', { item: 'line_monthly_limit', value: 300 }))).toMatchObject({ setting: '公式LINE の月の送信の上限', before: 200, after: 300 });
+    expect((await settings()).line.monthlyLimit.value).toBe(200);
+    await press();
+    expect((await settings()).line.monthlyLimit).toMatchObject({ value: 300, updatedByName: '合成 太郎' });
+
+    expect(textOf(await prepare('settings_prepare_change', { item: 'restricted_sender', domain: 'gmail.com' }))).toContain('個人のメールにも使われる');
+    expect(textOf(await prepare('settings_prepare_change', { item: 'restricted_sender', domain: 'bank.example.jp', remove: true }))).toContain('画面からは外せません');
+    await prepare('settings_prepare_change', { item: 'restricted_sender', domain: '@News.Example.JP' });
+    await press();
+    expect((await settings()).restrictedSenders.added).toEqual(['news.example.jp']);
+    await prepare('settings_prepare_change', { item: 'restricted_sender', domain: 'news.example.jp', remove: true });
+    await press();
+    expect((await settings()).restrictedSenders.added).toEqual([]);
+    await prepare('settings_prepare_change', { item: 'line_group_sending', allow: true });
+    await press();
+    expect((await settings()).line.groups.allowed).toBe(true);
+  });
+
+  it('prepares one permission of the mail, 会計 and 物品, by name, and never who manages them', async () => {
+    const { session, memberId, client, prepare, screen, press, waiting } = await administering();
+    const change = (args: Record<string, unknown>) => prepare('permissions_prepare_change', args);
+    const mailbox = (await screen('/api/mail/admin/access')).mailboxes.find((m: { id: string }) => m.id === BOX);
+    expect(textOf(await change({ part: 'mail', permission: 'edit', on: true }))).toContain('person か department');
+    expect(textOf(await change({ part: 'mail', person: '合成 太郎', permission: 'edit', on: true }))).toContain('mailbox を渡してください');
+    expect(textOf(await change({ part: 'mail', person: '合成 太郎', permission: 'confirm', on: true, mailbox: mailbox.name }))).toContain('edit・send・review・approval');
+    expect(textOf(await change({ part: 'mail', department: 'いない部', permission: 'edit', on: true, mailbox: mailbox.name }))).toContain('という部局がありません');
+    expect(textOf(await change({ part: 'mail', person: '合成 太郎', permission: 'send', on: false, mailbox: mailbox.name }))).toContain('もう、その状態です');
+    expect(jsonOf(await change({ part: 'mail', person: '合成 太郎', permission: 'send', on: true, mailbox: mailbox.address }))).toMatchObject({ part: 'メールの受信箱', holder: '合成 太郎', before: `「${mailbox.name}」の送信：なし`, after: `「${mailbox.name}」の送信：あり` });
+    const sends = async () => ((await screen('/api/mail/admin/access')).sendGrants as { userId: string; mailboxId: string }[]).filter((g) => g.userId === memberId && g.mailboxId === BOX).length;
+    expect(await sends()).toBe(0);
+    await press();
+    expect(await sends()).toBe(1);
+
+    expect(textOf(await change({ part: 'books', person: '合成 太郎', permission: 'edit', on: true }))).toContain('view・confirm・filebox');
+    await change({ part: 'books', person: '合成 太郎', permission: 'view', on: true });
+    const older = (await waiting())[0]!;
+    await press();
+    expect((await screen('/api/payments/admin/access')).people.find((p: { id: string }) => p.id === memberId).stored).toEqual(['accounting.view']);
+    // The same press on a state that moved on is the route's to refuse.
+    const again = proposalRequest(older);
+    expect((await call(again.method, again.url, { cookie: session, body: again.body })).status).toBe(409);
+
+    expect(textOf(await change({ part: 'items', department: '合成部', level: 'loan' }))).toContain('委員ごと');
+    await change({ part: 'items', person: '合成 太郎', level: 'operator' });
+    await press();
+    expect((await screen('/api/rental/admin/access')).people.find((p: { id: string }) => p.id === memberId).storedPermissions.sort()).toEqual(['rental.issue', 'rental.loan']);
+
+    const { tools } = await client.listTools();
+    const schema = JSON.stringify(tools.find((t) => t.name === 'permissions_prepare_change')!.inputSchema);
+    expect(schema).not.toMatch(/manager|master|mfa/);
+  });
+});
+
 describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
   const SCOPES = ['mail:read', 'mail:outgoing', 'office:read', 'confirm:prepare'];
   const mine = async (cookie: string): Promise<McpProposalView[]> => (await call('GET', '/api/mcp/proposals', { cookie })).json.proposals;

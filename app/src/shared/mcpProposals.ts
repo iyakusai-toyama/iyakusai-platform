@@ -1,6 +1,8 @@
 import type { TxInput } from './books-ledger.js';
 import type { BulletinInput } from './bulletin.js';
-import type { InvoiceInput } from './payments.js';
+import type { FeatureSettingsItem } from './feature-settings.js';
+import { ACCOUNTING_PERMISSION_LABELS, type AccountingPermission, type InvoiceInput } from './payments.js';
+import type { RentalAccessPermission } from './rental-access.js';
 
 // AI からの確認待ち (2027-01-01, ../../docs/mcp.md §5.9): what an assistant prepared and only a person may finish. The
 // chair's decision (2026-12-31): the last press stays on the screen. A proposal is a note of what would be done; making
@@ -8,7 +10,7 @@ import type { InvoiceInput } from './payments.js';
 // press is their own browser's ordinary request to the route the screen always uses (proposalRequest), so the
 // permissions, the confirmations and the versions are that route's, and the server never acts on a proposal by itself.
 
-export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen', 'invoice_create', 'invoice_update', 'invoice_void', 'invoice_restore', 'invoice_unreceive', 'line_invoice', 'line_claims', 'line_item', 'line_planned', 'line_deposit', 'line_unlink'] as const;
+export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen', 'invoice_create', 'invoice_update', 'invoice_void', 'invoice_restore', 'invoice_unreceive', 'line_invoice', 'line_claims', 'line_item', 'line_planned', 'line_deposit', 'line_unlink', 'org_assignment', 'feature_setting', 'permission_change'] as const;
 export type McpProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
@@ -35,6 +37,9 @@ export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
   line_planned: '銀行の行を、支払予定と結び付ける',
   line_deposit: '確定済みの入金を、帳簿に記帳する',
   line_unlink: '銀行明細の結び付けの解除',
+  org_assignment: '委員の所属と役職の変更',
+  feature_setting: '機能の設定の変更',
+  permission_change: '権限の変更',
 };
 
 export type McpProposalBody =
@@ -68,7 +73,47 @@ export type McpProposalBody =
   | { kind: 'line_item'; line: McpLineRef; itemId: string; itemVersion: number }
   | { kind: 'line_planned'; line: McpLineRef; txId: string; txVersion: number }
   | { kind: 'line_deposit'; line: McpLineRef; depositId: string; categoryId: string; fee: boolean }
-  | { kind: 'line_unlink'; line: McpLineRef; reason: string };
+  | { kind: 'line_unlink'; line: McpLineRef; reason: string }
+  /** One member's departments and posts, whole. */
+  | { kind: 'org_assignment'; userId: string; unitIds: string[]; positionIds: string[]; expectedVersion: number }
+  | { kind: 'feature_setting'; change: McpSettingChange; expectedVersion: number }
+  | { kind: 'permission_change'; change: McpPermissionChange };
+
+/** One value of 機能の設定. `value` null: back to the server's file. */
+export type McpSettingChange =
+  | { item: Extract<FeatureSettingsItem, 'lineMonthlyLimit' | 'minutesAudioRetentionDays'>; value: number | null }
+  | { item: Extract<FeatureSettingsItem, 'lineGroupSending'>; stopped: boolean }
+  | { item: Extract<FeatureSettingsItem, 'restrictedSenderDomains'>; domain: string; add: boolean };
+
+/** Who has the permission: one member, or everyone of a department (now and later). */
+export type McpHolder = { userId: string } | { department: string };
+
+export const MAIL_GRANTS = ['edit', 'send', 'review', 'approval'] as const;
+export type McpMailGrant = (typeof MAIL_GRANTS)[number];
+export const MAIL_GRANT_LABELS: Record<McpMailGrant, string> = { edit: '編集', send: '送信', review: '校閲', approval: '承認必須' };
+
+/**
+ * One permission given or taken. 会計 and 物品 refuse a change made on an older state (`expectedRevision`); the mail's and
+ * the official LINE's have no such number: the screen shows what is there now. Not here: who manages permissions, the
+ * sign-in and 2 段階認証, and the roles read from Discord.
+ */
+export type McpPermissionChange =
+  | { part: 'books'; holder: McpHolder; permission: AccountingPermission; on: boolean; expectedRevision: number }
+  | { part: 'mail' | 'line'; holder: McpHolder; mailboxId: string; permission: McpMailGrant; on: boolean }
+  | { part: 'items'; userId: string; permissions: RentalAccessPermission[]; expectedRevision: number };
+
+/** 物品貸出's permissions as its settings name them (RentalAccessPanel.tsx). */
+export const RENTAL_LEVELS = {
+  none: { label: '利用なし', permissions: [] },
+  loan: { label: '貸出・返却', permissions: ['rental.loan'] },
+  issue: { label: '発行・台帳変更', permissions: ['rental.issue'] },
+  operator: { label: '貸出・返却・発行', permissions: ['rental.issue', 'rental.loan'] },
+  admin: { label: '物品管理者', permissions: ['rental.admin', 'rental.issue', 'rental.loan'] },
+} as const satisfies Record<string, { label: string; permissions: RentalAccessPermission[] }>;
+export type RentalLevel = keyof typeof RENTAL_LEVELS;
+export const rentalLevelOf = (p: readonly RentalAccessPermission[]): RentalLevel => (p.includes('rental.admin') ? 'admin' : p.includes('rental.loan') ? (p.includes('rental.issue') ? 'operator' : 'loan') : p.includes('rental.issue') ? 'issue' : 'none');
+
+export const permissionLabel = (c: Exclude<McpPermissionChange, { part: 'items' }>): string => (c.part === 'books' ? ACCOUNTING_PERMISSION_LABELS[c.permission] : MAIL_GRANT_LABELS[c.permission]);
 
 /** A line of the bank's statement. `accountId` and `date` only find it again for the screen; they are not sent. */
 export interface McpLineRef {
@@ -131,6 +176,9 @@ export type McpTxProposal = Extract<McpProposalBody, { kind: 'tx_update' | 'tx_v
 export type McpMonthProposal = Extract<McpProposalBody, { kind: 'month_close' | 'month_reopen' }>;
 export type McpInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_update' | 'invoice_void' | 'invoice_restore' }>;
 export type McpUnreceiveProposal = Extract<McpProposalBody, { kind: 'invoice_unreceive' }>;
+export type McpAssignmentProposal = Extract<McpProposalBody, { kind: 'org_assignment' }>;
+export type McpSettingProposal = Extract<McpProposalBody, { kind: 'feature_setting' }>;
+export type McpPermissionProposal = Extract<McpProposalBody, { kind: 'permission_change' }>;
 export type McpLineProposal = Extract<McpProposalBody, { line: McpLineRef }>;
 export type McpNewInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_create' }>;
 
@@ -166,11 +214,38 @@ export interface McpProposalsDismissed {
 export const PROPOSAL_OUTCOMES = ['done', 'dismissed'] as const;
 export type McpProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number];
 
+type PressRequest = { method: 'POST' | 'PUT'; url: string; body: Record<string, unknown> };
 const LINES = '/api/books/ledger/statements';
 const lineOf = (b: { line: McpLineRef }) => ({ lineId: b.line.lineId, expectedVersion: b.line.expectedVersion });
 
+function settingRequest(c: McpSettingChange, expectedVersion: number): PressRequest {
+  const url = '/api/feature-settings';
+  switch (c.item) {
+    case 'lineMonthlyLimit':
+      return { method: 'PUT', url: `${url}/line-monthly-limit`, body: { value: c.value, expectedVersion } };
+    case 'minutesAudioRetentionDays':
+      return { method: 'PUT', url: `${url}/minutes-retention`, body: { value: c.value, expectedVersion } };
+    case 'lineGroupSending':
+      return { method: 'PUT', url: `${url}/line-groups`, body: { stopped: c.stopped, expectedVersion } };
+    case 'restrictedSenderDomains':
+      return { method: 'POST', url: `${url}/restricted-senders${c.add ? '' : '/remove'}`, body: { domain: c.domain, expectedVersion } };
+  }
+}
+
+function permissionRequest(c: McpPermissionChange): PressRequest {
+  switch (c.part) {
+    case 'books':
+      return { method: 'PUT', url: '/api/payments/admin/access', body: { expectedRevision: c.expectedRevision, ...c.holder, permission: c.permission, on: c.on } };
+    case 'mail':
+    case 'line':
+      return { method: 'PUT', url: `/api/${c.part}/admin/access`, body: { ...c.holder, mailboxId: c.mailboxId, [c.permission]: c.on } };
+    case 'items':
+      return { method: 'PUT', url: '/api/rental/admin/access', body: { kind: 'account', userId: c.userId, permissions: c.permissions, expectedRevision: c.expectedRevision } };
+  }
+}
+
 /** The request the press sends: the screen's own route, with what was shown and nothing else. */
-export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { method: 'POST' | 'PUT'; url: string; body: Record<string, unknown> } {
+export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): PressRequest {
   const b = p.body;
   // The proposal's own: pressed twice, it is one notice, one invoice.
   const clientToken = `mcp-confirm-${p.id.slice(3)}`;
@@ -225,5 +300,11 @@ export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { meth
       return { method: 'POST', url: `${LINES}/match-deposit`, body: { ...lineOf(b), depositId: b.depositId, categoryId: b.categoryId, ...(b.fee ? { feeAsExpense: true } : {}) } };
     case 'line_unlink':
       return { method: 'POST', url: `${LINES}/unlink`, body: { ...lineOf(b), reason: b.reason } };
+    case 'org_assignment':
+      return { method: 'PUT', url: `/api/assignments/people/${encodeURIComponent(b.userId)}`, body: { unitIds: b.unitIds, positionIds: b.positionIds, expectedVersion: b.expectedVersion } };
+    case 'feature_setting':
+      return settingRequest(b.change, b.expectedVersion);
+    case 'permission_change':
+      return permissionRequest(b.change);
   }
 }

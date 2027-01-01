@@ -6,9 +6,11 @@ import { ACCOUNT_ID, CLAIM_ID } from '../../shared/books.js';
 import { ITEM_ID, TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
 import { STATEMENT_LINE_ID } from '../../shared/books-statements.js';
 import { MONTH } from '../../shared/books-month-close.js';
-import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
+import { ACCOUNTING_PERMISSIONS } from '../../shared/payments.js';
+import { MAIL_GRANTS, PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
 import { DomainError } from '../domain/types.js';
 import { writeFileDurable } from '../durable-file.js';
+import { RENTAL_PERMISSIONS } from '../rental/store.js';
 import { movedOn, type VersionOf } from './proposal-targets.js';
 
 // AI からの確認待ち (2027-01-01, ../../shared/mcpProposals.ts): mcp-proposals.json beside the account file. What an
@@ -30,6 +32,23 @@ const invoiceRef = { invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/), expectedV
 const invoice = z.strictObject({ orgId: z.string().regex(/^og_[0-9a-f]{16}$/), number: z.string(), amountYen: z.number().int().min(1), issuedOn: date, dueOn: date, payerKana: z.string(), memo: z.string() });
 const line = z.strictObject({ lineId: z.string().regex(STATEMENT_LINE_ID), expectedVersion: z.number().int().min(1), accountId: z.string().regex(ACCOUNT_ID), date: day });
 const depositId = z.string().regex(/^dp_[0-9a-f]{16}$/);
+const userId = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const revision = z.number().int().min(0);
+const holder = z.union([z.strictObject({ userId }), z.strictObject({ department: z.string().min(1).max(80) })]);
+const numberOrFile = z.number().int().min(0).nullable();
+const setting = z.discriminatedUnion('item', [
+  z.strictObject({ item: z.literal('lineMonthlyLimit'), value: numberOrFile }),
+  z.strictObject({ item: z.literal('minutesAudioRetentionDays'), value: numberOrFile }),
+  z.strictObject({ item: z.literal('lineGroupSending'), stopped: z.boolean() }),
+  z.strictObject({ item: z.literal('restrictedSenderDomains'), domain: z.string().min(1), add: z.boolean() }),
+]);
+const mailGrant = { holder, mailboxId: z.string().min(1).max(80), permission: z.enum(MAIL_GRANTS), on: z.boolean() };
+const permission = z.discriminatedUnion('part', [
+  z.strictObject({ part: z.literal('books'), holder, permission: z.enum(ACCOUNTING_PERMISSIONS), on: z.boolean(), expectedRevision: revision }),
+  z.strictObject({ part: z.literal('mail'), ...mailGrant }),
+  z.strictObject({ part: z.literal('line'), ...mailGrant }),
+  z.strictObject({ part: z.literal('items'), userId, permissions: z.array(z.enum(RENTAL_PERMISSIONS)), expectedRevision: revision }),
+]);
 const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('board_post'), notice: z.strictObject({ title: z.string().min(1), body: z.string(), important: z.boolean(), departments: z.array(z.string()), startsOn: date, endsOn: date }) }),
   z.strictObject({ kind: z.literal('mail_approve'), ...approval, sendAt: z.string().nullable() }),
@@ -67,6 +86,9 @@ const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('line_planned'), line, txId: z.string().regex(TX_ID), txVersion: z.number().int().min(1) }),
   z.strictObject({ kind: z.literal('line_deposit'), line, depositId, categoryId: z.string().regex(ACCOUNT_ID), fee: z.boolean() }),
   z.strictObject({ kind: z.literal('line_unlink'), line, reason: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('org_assignment'), userId, unitIds: z.array(z.string().min(1)), positionIds: z.array(z.string().min(1)), expectedVersion: revision }),
+  z.strictObject({ kind: z.literal('feature_setting'), change: setting, expectedVersion: revision }),
+  z.strictObject({ kind: z.literal('permission_change'), change: permission }),
 ]);
 const storedSchema = z.object({
   id: z.string().regex(PROPOSAL_ID),

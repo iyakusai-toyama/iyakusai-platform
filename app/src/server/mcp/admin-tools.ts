@@ -158,7 +158,7 @@ export function registerAdminTools({ server, run, read }: AdminToolDeps): void {
     'settings_features',
     {
       title: '機能の設定の値',
-      description: '画面で変えられる機能の設定の、今の値を返します：公式LINE の月の送信の上限とグループへの送信、議事録の録音を残す日数、権限管理者だけに表示する送信元。変更は画面で行います。読めるのは権限管理者だけです。',
+      description: '画面で変えられる機能の設定の、今の値を返します：公式LINE の月の送信の上限とグループへの送信、議事録の録音を残す日数、権限管理者だけに表示する送信元。変更は画面で行います（settings_prepare_change があれば、用意までできます）。読めるのは権限管理者だけです。',
       annotations: READ_ONLY,
     },
     async () =>
@@ -184,7 +184,7 @@ export function registerAdminTools({ server, run, read }: AdminToolDeps): void {
     'org_members',
     {
       title: '部署と役職の割り振り',
-      description: '部・局と課、役職、委員ごとの所属と役職を返します。unassigned は、どの部署にも割り振られていない委員です。割り振りは画面で行います。読めるのはマスター管理者だけです（部署のメンバーだけなら tasks_list_members）。',
+      description: '部・局と課、役職、委員ごとの所属と役職を返します。unassigned は、どの部署にも割り振られていない委員です。割り振りは画面で行います（org_prepare_assignment があれば、用意までできます）。読めるのはマスター管理者だけです（部署のメンバーだけなら tasks_list_members）。',
       inputSchema: z.object({ department: z.string().min(1).max(80).optional().describe('この部・局か課の委員だけにする（名前の一部でも可。部・局なら、その課の委員も）') }),
       annotations: READ_ONLY,
     },
@@ -211,7 +211,7 @@ export function registerAdminTools({ server, run, read }: AdminToolDeps): void {
     'org_permissions',
     {
       title: '権限の棚卸し',
-      description: 'だれ（またはどの部署）が、メールの受信箱・公式LINE・物品貸出などのどの権限を持っているかを返します。attention は、抜けた人や空の部署など、見直した方がよい持ち主です。付ける・外すのは画面で行います。読めるのは権限管理者だけです。',
+      description: 'だれ（またはどの部署）が、メールの受信箱・公式LINE・物品貸出などのどの権限を持っているかを返します。attention は、抜けた人や空の部署など、見直した方がよい持ち主です。付ける・外すのは画面で行います（permissions_prepare_change があれば、用意までできます）。読めるのは権限管理者だけです。',
       inputSchema: z.object({ attentionOnly: z.boolean().optional().describe('見直した方がよい持ち主だけにする') }),
       annotations: READ_ONLY,
     },

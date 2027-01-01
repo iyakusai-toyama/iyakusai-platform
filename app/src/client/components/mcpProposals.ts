@@ -11,7 +11,12 @@ import { CLOSE_STATE_LABELS, type MonthCloseView } from '../../shared/books-mont
 import { parseRecipient, type MailApprovalDetail } from '../../shared/mailbox.js';
 import { sendAtLabel } from '../../shared/mailSchedule.js';
 import { screenMail } from '../../shared/mailScreen.js';
-import { INVOICE_FIELDS, invoiceDraftOf, madeByLine, TX_FIELDS, txDraftOf, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpTxDraft, type McpTxProposal, type McpUnreceiveProposal } from '../../shared/mcpProposals.js';
+import { INVOICE_FIELDS, invoiceDraftOf, madeByLine, permissionLabel, RENTAL_LEVELS, rentalLevelOf, TX_FIELDS, txDraftOf, type McpAssignmentProposal, type McpHolder, type McpMailGrant, type McpPermissionProposal, type McpSettingProposal, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpTxDraft, type McpTxProposal, type McpUnreceiveProposal } from '../../shared/mcpProposals.js';
+import type { AssignmentsResponse } from '../../shared/assignments.js';
+import { FEATURE_SETTINGS_ITEM_LABELS, LINE_FREE_MONTHLY_MESSAGES, type FeatureSettingsResponse, type MinutesRetentionPreview, type RestrictedSenderPreview } from '../../shared/feature-settings.js';
+import type { MailAccessResponse } from '../../shared/mailbox.js';
+import type { AccountingAccessResponse } from '../../shared/payments.js';
+import type { RentalAccessResponse } from '../../shared/rental-access.js';
 import { daysToClaim, lateClaim, noReceiptText } from './books/claims/claimRule.js';
 
 // What the member reads before they press an AI からの確認待ち (2027-01-01, McpProposalsPanel.tsx): whom it reaches first,
@@ -461,4 +466,126 @@ export function shownLine(b: McpLineProposal, f: LineFacts): ShownProposal {
       };
     }
   }
+}
+
+const CHANGED_SETTINGS = '用意されたあとに、ほかの変更がありました。設定の画面で確かめるか、AI に用意し直すよう頼んでください。';
+const ALREADY = 'もう、その状態です。変わるところがありません。';
+
+export function shownAssignment(b: McpAssignmentProposal, a: AssignmentsResponse): ShownProposal {
+  const p = a.people.find((x) => x.id === b.userId);
+  const names = (ids: string[], list: { id: string; name: string }[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? '（見つかりません）').join('・') || 'なし';
+  const change = (label: string, before: string, after: string) => (before === after ? { label, value: `${after}（変わりません）` } : { label, value: `${before} → ${after}`, strong: true as const });
+  return {
+    rows: [
+      { label: '委員', value: p?.name ?? '（見つかりません）', strong: true },
+      change('所属', names(p?.unitIds ?? [], a.units), names(b.unitIds, a.units)),
+      change('役職', names(p?.positionIds ?? [], a.positions), names(b.positionIds, a.positions)),
+    ],
+    text: 'アプリの中の割り振りだけを変えます。Discord のロールと、ロールで決まる権限は変わりません。',
+    warnings: [],
+    blocked: !p ? 'この委員が見つかりません。' : a.version !== b.expectedVersion ? CHANGED_SETTINGS : null,
+    says: `${p?.name ?? ''} さんの所属と役職を、この内容に変えます。変えたことは履歴に残ります`,
+    press: '変更する',
+  };
+}
+
+/** `deleted`: recordings the shorter days would remove; `messages`: mail a sender's domain hides or shows. */
+export function shownSetting(b: McpSettingProposal, f: FeatureSettingsResponse, o: { deleted?: MinutesRetentionPreview['deleted']; sender?: RestrictedSenderPreview } = {}): ShownProposal {
+  const c = b.change;
+  const label = FEATURE_SETTINGS_ITEM_LABELS[c.item];
+  const stale = f.version !== b.expectedVersion ? CHANGED_SETTINGS : !f.canEdit ? '機能の設定を変更できる権限がありません。' : null;
+  const base = { text: '保存すると、すぐに効きます。変えたことは履歴に残ります。', press: '変更する' };
+  const absent = 'この設定は、このサーバーでは使っていません。';
+  const numbers = (now: { value: number; file: number } | undefined, value: number | null, unit: string, warnings: (after: number, before: number) => string[]): ShownProposal => {
+    const after = value ?? now?.file ?? 0;
+    return {
+      ...base,
+      rows: [{ label: '設定', value: label }, { label: '変更', value: `${now?.value.toLocaleString('ja-JP') ?? '？'} ${unit} → ${after.toLocaleString('ja-JP')} ${unit}${value === null ? '（サーバーの設定ファイルの値）' : ''}`, strong: true }],
+      warnings: now && !stale ? warnings(after, now.value) : [],
+      blocked: stale ?? (!now ? absent : now.value === after ? ALREADY : null),
+      says: `${label}を、${after.toLocaleString('ja-JP')} ${unit}に変えます`,
+    };
+  };
+  switch (c.item) {
+    case 'lineMonthlyLimit':
+      return numbers(f.line?.monthlyLimit, c.value, '通', (after) => (after > LINE_FREE_MONTHLY_MESSAGES ? [`LINE の無料の枠（月 ${LINE_FREE_MONTHLY_MESSAGES} 通）を超えて送れるようになります。契約の内容によっては、追加の料金がかかります。`] : []));
+    case 'minutesAudioRetentionDays':
+      return numbers(f.minutes?.retention, c.value, '日', (after, before) => (after < before ? [`残す日数を短くすると、確定から ${after} 日を過ぎた録音が、次の削除で消えます${o.deleted === undefined ? '' : `（いま ${o.deleted} 件）`}。消えた録音は戻せません。`] : []));
+    case 'lineGroupSending': {
+      const now = f.line?.groups.allowed;
+      const word = (allowed: boolean) => (allowed ? '送れる' : '止めている');
+      return {
+        ...base,
+        rows: [{ label: '設定', value: label }, { label: '変更', value: `${now === undefined ? '？' : word(now)} → ${word(!c.stopped)}`, strong: true }],
+        warnings: !stale && !c.stopped ? ['グループへの送信は、参加している人数の分だけ、月の通数を使います。'] : [],
+        blocked: stale ?? (now === undefined ? absent : now === !c.stopped ? ALREADY : null),
+        says: c.stopped ? '公式LINE から、グループとトークルームへ送れないようにします' : '公式LINE から、グループとトークルームへ送れるようにします',
+      };
+    }
+    case 'restrictedSenderDomains': {
+      const listed = f.restrictedSenders.added.includes(c.domain);
+      const count = o.sender ? `いま届いている ${o.sender.messages} 通` : '届いているメール';
+      return {
+        ...base,
+        rows: [{ label: '設定', value: label }, { label: '送信元', value: c.domain, strong: true }, { label: '変更', value: c.add ? '一覧に足す' : '一覧から外す', strong: true }],
+        warnings: stale ? [] : [c.add ? `${count}と、これから届くメールが、権限管理者のほかには見えなくなります。` : `${count}と、これから届くメールが、委員全員に見えるようになります。`],
+        blocked: stale ?? (c.add === listed ? ALREADY : c.add ? (o.sender?.problem ?? null) : null),
+        says: c.add ? `${c.domain} からのメールを、権限管理者だけに表示します` : `${c.domain} からのメールを、委員全員に表示します`,
+      };
+    }
+  }
+}
+
+/** What there is of the part's permissions now, as its settings screen reads it. */
+export type AccessNow = { part: 'books'; access: AccountingAccessResponse } | { part: 'mail' | 'line'; access: MailAccessResponse } | { part: 'items'; access: RentalAccessResponse };
+
+const PART_LABELS: Record<AccessNow['part'], string> = { books: '会計', mail: 'メールの受信箱', line: '公式LINE', items: '物品貸出' };
+
+/** `meaning`: what the permission lets one do, as its settings screen says it (settingsHelp.ts). */
+export function shownPermission(b: McpPermissionProposal, now: AccessNow, meaning: string): ShownProposal {
+  const c = b.change;
+  const holder = c.part === 'items' ? { userId: c.userId } : c.holder;
+  const person = 'userId' in holder ? now.access.people.find((p) => p.id === holder.userId) : undefined;
+  const who = 'department' in holder ? `${holder.department}（部局）` : person ? `${person.displayName}（${person.roleLabel}）` : '（見つかりません）';
+  const whose = 'department' in holder ? `${holder.department}の委員全員` : `${person?.displayName ?? ''} さん`;
+  const head: ShownProposal['rows'] = [
+    { label: '対象', value: who, strong: true },
+    { label: '機能', value: PART_LABELS[c.part] },
+  ];
+  const lost = 'userId' in holder && !person ? 'この委員が見つかりません。' : null;
+  const stale = (revision: number) => (revision !== ('revision' in now.access ? now.access.revision : revision) ? CHANGED_SETTINGS : null);
+  if (c.part === 'items') {
+    const before = now.part === 'items' ? RENTAL_LEVELS[rentalLevelOf(now.access.people.find((p) => p.id === c.userId)?.storedPermissions ?? [])].label : '？';
+    const after = RENTAL_LEVELS[rentalLevelOf(c.permissions)].label;
+    return {
+      rows: [...head, { label: '権限', value: `${before} → ${after}`, strong: true }],
+      text: meaning,
+      warnings: now.part === 'items' && now.access.allMembersAdmin ? ['全員設定がオンの間は、個別の設定に関わらず、全員が物品管理者です。'] : [],
+      blocked: lost ?? stale(c.expectedRevision) ?? (before === after ? ALREADY : null),
+      says: `${whose}の物品貸出の権限を「${after}」に変えます`,
+      press: '権限を変更する',
+    };
+  }
+  const label = permissionLabel(c);
+  const box = c.part === 'books' || now.part === 'books' || now.part === 'items' ? null : (now.access.mailboxes.find((m) => m.id === c.mailboxId) ?? null);
+  const has =
+    c.part === 'books'
+      ? now.part === 'books' && ('userId' in holder ? (now.access.people.find((p) => p.id === holder.userId)?.stored.includes(c.permission) ?? false) : now.access.departmentGrants.some((g) => g.department === holder.department && g.permission === c.permission))
+      : now.part !== 'books' && now.part !== 'items' && mailGrantOn(now.access, holder, c.mailboxId, c.permission);
+  // The mark holds mail back; every other one lets its holder do more.
+  const more = c.on === (c.permission !== 'approval');
+  return {
+    rows: [...head, ...(box ? [{ label: c.part === 'line' ? 'アカウント' : '受信箱', value: `${box.name}（${box.address}）`, strong: true as const }] : []), { label: '権限', value: label, strong: true }, { label: '変更', value: `${has ? 'あり' : 'なし'} → ${c.on ? 'あり' : 'なし'}`, strong: true }],
+    text: meaning,
+    warnings: [...('department' in holder && c.on ? [`${holder.department}の委員全員と、あとから入った人も、この権限を持ちます。`] : []), ...(more ? ['できることが増える変更です。相手と、権限の中身を確かめてください。'] : [])],
+    blocked: lost ?? (c.part === 'books' ? stale(c.expectedRevision) : box ? null : 'この受信箱が見つかりません。') ?? (has === c.on ? ALREADY : null),
+    says: `${whose}の${box ? `「${box.name}」の` : ''}「${label}」を${c.on ? '付けます' : '外します'}`,
+    press: c.on ? '権限を付ける' : '権限を外す',
+  };
+}
+
+function mailGrantOn(a: MailAccessResponse, holder: McpHolder, mailboxId: string, kind: McpMailGrant): boolean {
+  if ('department' in holder) return a.departmentGrants.some((g) => g.department === holder.department && g.mailboxId === mailboxId && g.kind === kind);
+  const list = { edit: a.grants, send: a.sendGrants, review: a.reviewGrants ?? [], approval: a.approvalRequired ?? [] }[kind];
+  return list.some((g) => g.userId === holder.userId && g.mailboxId === mailboxId);
 }

@@ -5,14 +5,18 @@ import type { InvoiceBookedResponse } from '../../shared/books-invoices';
 import type { TxDetailResponse } from '../../shared/books-ledger-tx';
 import type { StatementCandidatesResponse, StatementLinesResponse } from '../../shared/books-statements';
 import type { MonthCloseView } from '../../shared/books-month-close';
-import type { MailApprovalDetail } from '../../shared/mailbox';
-import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpUnreceiveProposal, type McpProposalView, type McpProposalsDismissed, type McpProposalsResponse } from '../../shared/mcpProposals';
+import type { AssignmentsResponse } from '../../shared/assignments';
+import type { FeatureSettingsResponse, MinutesRetentionPreview, RestrictedSenderPreview } from '../../shared/feature-settings';
+import type { MailAccessResponse, MailApprovalDetail } from '../../shared/mailbox';
+import type { RentalAccessResponse } from '../../shared/rental-access';
+import { PROPOSAL_KIND_LABELS, proposalRequest, rentalLevelOf, type McpPermissionChange, type McpAssignmentProposal, type McpPermissionProposal, type McpSettingProposal, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpUnreceiveProposal, type McpProposalView, type McpProposalsDismissed, type McpProposalsResponse } from '../../shared/mcpProposals';
 import type { OrgDetailResponse } from '../../shared/organizations';
-import type { InvoiceDetailResponse, OrgPaymentStatus } from '../../shared/payments';
+import type { AccountingAccessResponse, InvoiceDetailResponse, OrgPaymentStatus } from '../../shared/payments';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
-import { shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts, type ShownProposal } from './mcpProposals';
+import { ACCOUNTING_TERM_TEXT, LINE_TERM_TEXT, MAIL_TERM_TEXT, RENTAL_ROLE_TEXT } from './settingsHelp';
+import { shownAssignment, shownPermission, shownSetting, type AccessNow, shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts, type ShownProposal } from './mcpProposals';
 
 /** More than this many are one line with their kinds, until the member opens the list: the home screen has other parts. */
 const LISTED = 3;
@@ -141,6 +145,9 @@ const DONE: Record<McpProposalView['body']['kind'], string> = {
   line_planned: '取引の日付を直して、銀行の行と結び付けました。',
   line_deposit: '入金を帳簿に記帳しました。',
   line_unlink: '結び付けを解除して、行を未処理に戻しました。',
+  org_assignment: '所属と役職を変えました。',
+  feature_setting: '機能の設定を変えました。',
+  permission_change: '権限を変えました。',
 };
 
 function Proposal({ proposal, onOpen, onSettled }: { proposal: McpProposalView; onOpen: () => void; onSettled: (text: string) => void }) {
@@ -311,6 +318,12 @@ function Body({ body, busy, onPress }: BodyProps<McpProposalView['body']>) {
     case 'line_deposit':
     case 'line_unlink':
       return <LineProposal body={body} busy={busy} onPress={onPress} />;
+    case 'org_assignment':
+      return <AssignmentProposal body={body} busy={busy} onPress={onPress} />;
+    case 'feature_setting':
+      return <SettingProposal body={body} busy={busy} onPress={onPress} />;
+    case 'permission_change':
+      return <PermissionProposal body={body} busy={busy} onPress={onPress} />;
   }
 }
 
@@ -480,6 +493,68 @@ function LineProposal({ body, busy, onPress }: BodyProps<McpLineProposal>) {
       <p className="hint">
         <a href="#/books/statements">銀行明細の画面で開く</a>
       </p>
+    </>
+  );
+}
+
+function AssignmentProposal({ body, busy, onPress }: BodyProps<McpAssignmentProposal>) {
+  const load = useCallback((signal: AbortSignal) => api<AssignmentsResponse>('GET', '/api/assignments', undefined, signal), []);
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="部署の割り振り" compact />
+      {loader.data && <Shown shown={shownAssignment(body, loader.data)} busy={busy} onPress={onPress} />}
+    </>
+  );
+}
+
+function SettingProposal({ body, busy, onPress }: BodyProps<McpSettingProposal>) {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const url = '/api/feature-settings';
+      const now = await api<FeatureSettingsResponse>('GET', url, undefined, signal);
+      const c = body.change;
+      // What it would remove or hide, when the server can say; the change itself is judged without it.
+      if (c.item === 'minutesAudioRetentionDays' && now.minutes) {
+        const days = c.value ?? now.minutes.retention.file;
+        const preview = await api<MinutesRetentionPreview>('GET', `${url}/minutes-retention/preview?days=${days}`, undefined, signal).catch(() => null);
+        return { now, more: preview ? { deleted: preview.deleted } : {} };
+      }
+      if (c.item === 'restrictedSenderDomains') return { now, more: { sender: await api<RestrictedSenderPreview>('GET', `${url}/restricted-senders/preview?domain=${encodeURIComponent(c.domain)}`, undefined, signal) } };
+      return { now, more: {} };
+    },
+    [body],
+  );
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="機能の設定" compact />
+      {loader.data && <Shown shown={shownSetting(body, loader.data.now, loader.data.more)} busy={busy} onPress={onPress} />}
+    </>
+  );
+}
+
+function permissionMeaning(c: McpPermissionChange): string {
+  if (c.part === 'items') return RENTAL_ROLE_TEXT[rentalLevelOf(c.permissions)] ?? '';
+  return (c.part === 'books' ? ACCOUNTING_TERM_TEXT[c.permission] : (c.part === 'line' ? LINE_TERM_TEXT : MAIL_TERM_TEXT)[c.permission]) ?? '';
+}
+
+function PermissionProposal({ body, busy, onPress }: BodyProps<McpPermissionProposal>) {
+  const { part } = body.change;
+  const load = useCallback(
+    async (signal: AbortSignal): Promise<AccessNow> => {
+      const get = <T,>(url: string) => api<T>('GET', url, undefined, signal);
+      if (part === 'books') return { part, access: await get<AccountingAccessResponse>('/api/payments/admin/access') };
+      if (part === 'items') return { part, access: await get<RentalAccessResponse>('/api/rental/admin/access') };
+      return { part, access: await get<MailAccessResponse>(`/api/${part}/admin/access`) };
+    },
+    [part],
+  );
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="権限" compact />
+      {loader.data && <Shown shown={shownPermission(body, loader.data, permissionMeaning(body.change))} busy={busy} onPress={onPress} />}
     </>
   );
 }
