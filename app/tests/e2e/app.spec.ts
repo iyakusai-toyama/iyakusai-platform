@@ -389,7 +389,7 @@ test('common tabs and the home screen; on a phone the list and the opened thread
   // Same tabs in the same order on every screen; the current one is marked. 掲示板・印刷・ログ・
   // パスワード帳 share 事務 (2026-12-28); the rental tab is a separate page.
   const tabs = page.getByRole('navigation', { name: '機能' });
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', 'Bot', '事務', '設定']);
   await expect(tabs.getByRole('link', { name: 'メール', exact: true })).toHaveAttribute('aria-current', 'page');
   await tabs.getByRole('link', { name: 'ホーム' }).click();
   await expect(page).toHaveTitle('ホーム｜医薬祭 委員会アプリ');

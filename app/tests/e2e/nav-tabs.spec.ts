@@ -19,7 +19,7 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await loginAs(page, 'u-editor-a');
 }
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', 'Bot', '事務', '設定'];
 const OFFICE = ['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳'];
 /** The links of the row of 事務 by their names (without their counts). */
 const officeRow = (page: Page) => page.locator('.office-nav a').evaluateAll((els) => els.map((el) => el.firstChild!.textContent));
@@ -120,7 +120,7 @@ test('by keyboard: the tabs in their order, each opened with Enter, the focus dr
   await start(page);
   await page.goto('/#/home');
   await page.getByTestId('nav-inbox').focus();
-  for (const key of ['line', 'contacts', 'site', 'books', 'rental', 'office', 'bot', 'settings']) {
+  for (const key of ['line', 'contacts', 'site', 'books', 'rental', 'bot', 'office', 'settings']) {
     await page.keyboard.press('Tab');
     await expect(page.getByTestId(`nav-${key}`)).toBeFocused();
   }
@@ -385,7 +385,7 @@ test('rental stopped and no password book: their links go and the rest keep thei
   await page.route('**/api/rental/me', (route) => route.fulfill({ json: { enabled: false, permissions: [] } }));
   await loginAs(page, 'u-editor-a');
   await page.goto('/#/home');
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', 'Bot', '事務', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
   await page.getByTestId('nav-office').click();
   // The demo's member reads no chat logs either.
