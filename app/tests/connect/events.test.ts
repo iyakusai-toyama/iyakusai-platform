@@ -106,6 +106,13 @@ const open = async (options: ConstructorParameters<typeof Harness>[0] = {}) => {
 const eventually = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 3000, interval: 10 });
 /** Long enough for several looks (one every 15 ms here). */
 const looks = () => new Promise((done) => setTimeout(done, 90));
+/** After this step the program is asked (a POST, and its answer), however slow the computer is just then. */
+const asked = async (step: () => unknown) => {
+  const before = requests.length;
+  await step();
+  await eventually(() => expect(requests.length).toBeGreaterThan(before + 1));
+  await looks();
+};
 const input = (changes: Record<string, unknown> = {}) => ({ name: '受付の一覧', url: URL_A, events: ['mail.received'], mailboxId: null, detail: 'headers', ...changes });
 const make = async (who: Person, changes: Record<string, unknown> = {}): Promise<{ id: string; key: string }> => {
   const res = await h.call('POST', PATH, { cookie: who.cookie, body: input(changes) });
@@ -121,6 +128,13 @@ const receive = async (mail: Parameters<typeof rawMail>[0], o: Parameters<typeof
   h.ctx.clock.now += 1000;
   const res = await ingest(h.app, h.config.ingestKey, TEST_HOST, rawMail(mail), { now: h.ctx.clock.now, at: h.ctx.clock.now, ...o });
   expect(res.status).toBeLessThan(300);
+};
+/** People who write to the official LINE. Its receiver is asked one second after a start, and then only every 30 seconds. */
+const write = async (names: string[]) => {
+  h.ctx.clock.now += 1000;
+  h.linePeople(names);
+  await h.stop();
+  await h.start();
 };
 const told = (url = URL_A) => apps[url]!.told;
 const subjects = (url = URL_A) => told(url).map((e) => e.mail?.subject);
@@ -245,11 +259,11 @@ describe('a web app that is told of mail', () => {
     await receive({ subject: '用意できないメール' });
     await eventually(async () => expect((await one(member, id)).trouble).toMatchObject({ reason: expect.stringContaining('知らせる内容を用意できませんでした') }));
     await receive({ subject: 'その次' });
-    for (let i = 0; i < 3; i += 1) {
+    await eventually(async () => {
       h.ctx.clock.now += 2 * MINUTE;
       await looks();
-    }
-    await eventually(() => expect(subjects()).toEqual(['その次']));
+      expect(subjects()).toEqual(['その次']);
+    });
     expect(await one(member, id)).toMatchObject({ waiting: 1 });
   });
 
@@ -374,15 +388,20 @@ describe('a web app that is told of mail', () => {
       if (event.mail!.subject.startsWith('困る')) throw new Error('x');
     };
     for (let i = 0; i < 8; i += 1) {
-      await receive({ subject: `困る ${i}` });
-      await receive({ subject: `普通 ${i}` });
-      for (const minutes of [2, 2, 160]) {
+      await asked(async () => {
+        await receive({ subject: `困る ${i}` });
+        await receive({ subject: `普通 ${i}` });
+      });
+      await asked(() => (h.ctx.clock.now += 2 * MINUTE));
+      await asked(() => (h.ctx.clock.now += 2 * MINUTE));
+      // What does not get through keeps the others waiting for minutes, not for its two days.
+      await eventually(async () => {
+        h.ctx.clock.now += MINUTE;
         await looks();
-        h.ctx.clock.now += minutes * MINUTE;
-      }
+        expect(subjects().filter((x) => x!.startsWith('普通'))).toHaveLength(i + 1);
+      });
+      h.ctx.clock.now += 155 * MINUTE;
     }
-    // What does not get through keeps the others waiting for minutes, not for its two days.
-    expect(subjects().filter((x) => x!.startsWith('普通'))).toHaveLength(8);
     await eventually(() => expect(h.notices).toHaveLength(1));
   });
 
@@ -526,8 +545,8 @@ describe('the settings', () => {
     gate = new Promise((done) => (open = done));
     troubles = [500];
     await receive({ subject: '途中で戻す' });
-    const asked = requests.length;
-    await eventually(() => expect(requests.length).toBeGreaterThan(asked));
+    const before = requests.length;
+    await eventually(() => expect(requests.length).toBeGreaterThan(before));
     await act(member, id, { action: 'update', ...input() });
     open();
     gate = null;
@@ -557,11 +576,8 @@ describe('the settings', () => {
   it('go on at once with a new key, however long they had been waiting', async () => {
     const { id } = await make(member);
     apps[URL_A]!.busy = true;
-    await receive({ subject: '届かないメール' });
-    for (const minutes of [0, 2, 6, 16, 61]) {
-      h.ctx.clock.now += minutes * MINUTE;
-      await looks();
-    }
+    await asked(() => receive({ subject: '届かないメール' }));
+    for (const minutes of [2, 6, 16, 61]) await asked(() => (h.ctx.clock.now += minutes * MINUTE));
     await h.signInAgain(member, '21000002');
     expect(Date.parse((await one(member, id)).trouble!.nextAt) - h.ctx.clock.now).toBeGreaterThan(60 * MINUTE);
     apps[URL_A]!.busy = false;
@@ -673,8 +689,7 @@ describe('a web app that is told of the official LINE', () => {
     const { chair, member } = await h.people('direct');
     expect((await settings(member)).events).toEqual(['mail.received', 'mail.sent', 'line.received', 'line.sent']);
     const { id } = await make(member, { events: ['line.received', 'line.sent'], detail: 'body' });
-    h.ctx.clock.now += 1000;
-    h.linePeople(['合成商店']);
+    await write(['合成商店']);
     await eventually(() => expect(told()).toHaveLength(1));
     expect(told()[0]).toMatchObject({ kind: 'line.received', url: expect.stringContaining('/#/line/oa?conv='), line: { account: '合成 公式LINE', name: '合成商店', type: 'text', body: '合成のメッセージ 0' } });
     expect(apps[URL_A]!.rows[1]).toEqual([expect.any(Date), 'LINE 受信', "'合成商店", '', "'合成のメッセージ 0", told()[0]!.url]);
@@ -703,8 +718,7 @@ describe('a web app that is told of the official LINE', () => {
     const { chair, member } = await h.people('direct');
     const { id } = await make(member, { events: ['mail.received', 'line.received'] });
     apps[URL_A]!.busy = true;
-    h.ctx.clock.now += 1000;
-    h.linePeople(['合成商店']);
+    await write(['合成商店']);
     await eventually(async () => expect(await one(member, id)).toMatchObject({ waiting: 1, trouble: { reason: expect.any(String) }, unavailable: [] }));
     await h.stop();
     apps[URL_A]!.busy = false;
