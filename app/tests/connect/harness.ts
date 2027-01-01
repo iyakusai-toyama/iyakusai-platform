@@ -61,7 +61,7 @@ export class Harness {
   lineUsed = 0;
   lineLimit = 200;
   private readonly actors = new Map<string, string>();
-  private readonly config;
+  readonly config;
   private records: FeedRecord[] = [];
 
   constructor(private readonly o: { line?: boolean; connect?: boolean; sheets?: SheetSource | null } = {}) {
@@ -116,6 +116,9 @@ export class Harness {
     },
   });
 
+  /** Google Apps Script's web apps (events.test.ts). */
+  gas: Fetch = () => Promise.reject(new Error('no web app here'));
+
   /** Starts the app (again): the files in the mail folder are the ones it left. */
   async start(): Promise<void> {
     this.mail = new MailboxStore(this.config.dataDir);
@@ -134,6 +137,7 @@ export class Harness {
         transport: this.transport,
         lineFetch: this.network,
         connectTimes: { mailGapMs: 0, lineGapMs: 0, roundMs: 15 },
+        eventFetch: (url, init) => this.gas(url, init),
         ...(this.o.sheets === null ? {} : { sheetSource: this.o.sheets ?? fakeSheets }),
       },
       assistant: { client: this.botHost, bridge: { taskUserFor: (id) => this.actors.get(id) ?? null, taskUsers: () => [...this.actors.values()] } },

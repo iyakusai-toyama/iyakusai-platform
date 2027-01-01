@@ -181,7 +181,7 @@ test('a server without it leaves the part out of the list', async ({ page }) => 
   await serve(page, { absent: true });
   await page.goto('/#/settings/account');
   await expect(page.getByTestId('settings-section-account')).toBeVisible();
-  await expect(page.getByTestId('settings-section-features')).toBeVisible();
+  await expect(page.getByTestId('settings-section-features')).toHaveCount(1); // its group is closed
   await expect(page.getByTestId('settings-section-featureconfig')).toHaveCount(0);
 });
 
@@ -190,7 +190,7 @@ test('without the committee mailbox the part is not offered, and nothing is aske
   const asked: string[] = [];
   await serve(page, { noMail: true, asked });
   await page.goto('/#/settings/account');
-  await expect(page.getByTestId('settings-section-features')).toBeVisible();
+  await expect(page.getByTestId('settings-section-features')).toHaveCount(1); // its group is closed
   await expect(page.getByTestId('settings-section-featureconfig')).toHaveCount(0);
   expect(asked).toEqual([]);
 });

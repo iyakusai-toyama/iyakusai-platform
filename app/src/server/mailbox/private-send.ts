@@ -114,6 +114,9 @@ const DELIVERY_STATUS = /^content-type:\s*(multipart\/report|message\/delivery-s
 const NOTICE_RECIPIENT = /^(?:Final|Original)-Recipient:[^;\r\n]*;[ \t]*<?([^\s<>;]+@[^\s<>;]+)>?/gim;
 const DELIVERY_CODE = /^Status:[ \t]*([245]\.\d{1,3}\.\d{1,3})[ \t]*\r?$/gim;
 
+/** How the text begins that stands in place of such a notice's own. */
+export const PRIVATE_NOTICE = '個人情報送信モードで送信したメールについて、メールサーバーから届いた通知です';
+
 /**
  * A mail server's notice about a mail sent in this mode, without the mail: such a notice carries the original again
  * (its text, often its files), which is what this mode keeps nowhere. What the sender needs is put in its place: which
@@ -132,7 +135,7 @@ export function withoutTheMail(store: MailboxStore, raw: Buffer, parsed: ParsedM
     const undelivered = recipients.filter((address) => named.has(address.toLowerCase()));
     const codes = [...new Set([...source.matchAll(DELIVERY_CODE)].map((m) => m[1]))];
     const lines = [
-      '個人情報送信モードで送信したメールについて、メールサーバーから届いた通知です（届かなかった、または遅れているという知らせ）。',
+      `${PRIVATE_NOTICE}（届かなかった、または遅れているという知らせ）。`,
       '通知に元のメールの本文や添付が含まれていることがあるため、ここには内容を残していません。',
       '',
       `件名：${found.facts.subject}`,

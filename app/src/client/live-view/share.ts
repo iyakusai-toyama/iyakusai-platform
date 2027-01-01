@@ -154,7 +154,8 @@ function share(): () => void {
       };
       try {
         const res = await post(LIVE_PAGE_PATH, JSON.stringify(hello), 'application/json', anew);
-        if (res.status === 401 || res.status === 403 || res.status === 404) break;
+        // Not for this sign-in, or not on this server. (401 is asked again: the session has a new key after a confirmation.)
+        if (res.status === 403 || res.status === 404) break;
         if (!res.ok) throw new Error(String(res.status));
         const { state } = (await res.json()) as LivePageAnswer;
         failures = 0;

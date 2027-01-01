@@ -5,11 +5,10 @@ import { GAS_MODE_LABELS, GAS_STATUS_LABELS, type GasConnection, type GasMode, t
 import { REAUTH_REQUIRED } from '../../../shared/mailbox';
 import { api, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
-import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
-import { CopyButton } from './CopyButton';
 import { n } from './count';
-import { intoView } from './intoView';
+import { GasListeners } from './GasListeners';
+import { Facts, NewKey, PasteScript, WeightySteps, type WeightyStep } from './GasParts';
 
 // 設定 › 外部との連携 (2027-01-01, ../../../../docs/connect.md): the connections with which the committee's Google Apps
 // Script asks the app to send mail and official LINE messages. Each belongs to a member and sends by that member's
@@ -26,7 +25,7 @@ const PATH = '/api/connect/integrations';
 const valueOf = (a: { kind: BatchKind; id: string }) => `${a.kind}:${a.id}`;
 
 type Step = 'rotate' | 'delete' | 'takeover';
-const STEPS: Record<Step, { open: string; yes: string; busy: string; ask: (c: GasConnection) => string; affects: (c: GasConnection) => string; undo: string; done: (c: GasConnection) => string }> = {
+const STEPS: Record<Step, WeightyStep<GasConnection>> = {
   rotate: {
     open: 'キーを再発行…',
     yes: '再発行する',
@@ -40,6 +39,7 @@ const STEPS: Record<Step, { open: string; yes: string; busy: string; ask: (c: Ga
     open: '連携を削除…',
     yes: '削除する',
     busy: '削除中…',
+    danger: true,
     ask: (c) => `「${c.name}」を削除しますか？`,
     affects: (c) => `キーはすぐに使えなくなり、GAS から送信を依頼できなくなります。${c.waiting > 0 ? `送信待ちの ${n(c.waiting)} 件は残り、送信や破棄ができます。` : ''}`,
     undo: '元に戻せません。必要になったら、もう一度作成します。',
@@ -73,92 +73,37 @@ function ModeSelect({ id, value, automatic, disabled, onChange }: { id: string; 
   );
 }
 
-/** The key just made, and where it goes. Gone once this is closed or the page is loaded again. */
-function NewKey({ connection, value, onClose }: { connection: GasConnection; value: string; onClose: () => void }) {
-  return (
-    <section className="status info gas-key" aria-label={`「${connection.name}」のキー`} ref={intoView} tabIndex={-1} data-testid="gas-key" data-live-private="連携のキー">
-      <p>
-        <strong>「{connection.name}」のキー</strong>：この画面に 1 回だけ表示します。
-      </p>
-      <div className="gas-copy">
-        <code data-testid="gas-key-value">{value}</code>
-        <CopyButton text={value} failed="コピーできませんでした。キーを選んでコピーしてください。" testid="gas-key-copy" />
-      </div>
-      <p>
-        Apps Script の「プロジェクトの設定 › スクリプト プロパティ」に、<code>{KEY_NAMES[connection.kind]}</code> という名前で保存します。このキーを知っている人は、委員会の名前で送信を依頼できます。コードやシートには書かないでください。
-      </p>
-      <p className="hint">なくしたときは、「キーを再発行」で新しいキーを発行します。</p>
-      <button type="button" className="secondary" onClick={onClose}>
-        閉じる
-      </button>
-    </section>
-  );
-}
-
 function ScriptHelp() {
   const code = useMemo(() => SCRIPT.replace('https://app.example.org', window.location.origin), []);
   return (
-    <details className="gas-script" data-testid="gas-script">
-      <summary>GAS に貼り付けるコード</summary>
-      <ol>
-        <li>Google スプレッドシートの「拡張機能 › Apps Script」を開き、次のコードを貼り付けます。フォームの受付に使うときは、回答が入るスプレッドシートに貼り付けます。</li>
-        <li>連携を作成して、出てきたキーをスクリプト プロパティに保存します。</li>
-        <li>
-          <code>checkConnection</code> を実行すると、何も送信せずに接続を確認できます。
-        </li>
-        <li>
-          自分のコードから <code>{"sendMail({ to: '…', subject: '…', body: '…' })"}</code> か <code>{"sendLine({ name: '…', body: '…' })"}</code> を呼びます。フォームの受付メールの例（<code>sendFormReceipt</code>）も入っています。
-        </li>
-      </ol>
-      <div className="gas-copy">
-        <CopyButton text={code} label="コードをコピー" failed="コピーできませんでした。下のコードを選んでコピーしてください。" testid="gas-script-copy" />
-      </div>
-      <pre tabIndex={0} aria-label="GAS に貼り付けるコード">
-        {code}
-      </pre>
-    </details>
+    <PasteScript title="GAS に貼り付けるコード（送信を依頼する）" code={code} testid="gas-script">
+      <li>Google スプレッドシートの「拡張機能 › Apps Script」を開き、次のコードを貼り付けます。フォームの受付に使うときは、回答が入るスプレッドシートに貼り付けます。</li>
+      <li>連携を作成して、出てきたキーをスクリプト プロパティに保存します。</li>
+      <li>
+        <code>checkConnection</code> を実行すると、何も送信せずに接続を確認できます。
+      </li>
+      <li>
+        自分のコードから <code>{"sendMail({ to: '…', subject: '…', body: '…' })"}</code> か <code>{"sendLine({ name: '…', body: '…' })"}</code> を呼びます。フォームの受付メールの例（<code>sendFormReceipt</code>）も入っています。
+      </li>
+    </PasteScript>
   );
 }
 
 function Connection({ item, busy, onMode, onStep }: { item: GasConnection; busy: boolean; onMode: (mode: GasMode) => void; onStep: (step: Step) => Promise<string | null> }) {
   const id = useId();
-  const [asking, setAsking] = useState<Step | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const step = asking && STEPS[asking];
-  const choice = (s: Step, className = 'secondary') => (
-    <button
-      key={s}
-      type="button"
-      className={className}
-      disabled={busy}
-      onClick={() => {
-        setFailure(null);
-        setAsking(s);
-      }}
-      data-testid={`gas-${s}`}
-    >
-      {STEPS[s].open}
-    </button>
-  );
-  const facts: [string, ReactNode][] = [
-    ['送信元', `${KIND_LABELS[item.kind]} › ${item.accountName}`],
-    ['担当', item.mine ? `${item.ownerName}（自分）` : item.ownerName],
-    ['作成', fmtDate(item.createdAt)],
-    ...(item.waiting > 0 ? ([['送信待ち', <a key="waiting" href={item.kind === 'mail' ? '#/all?approval=list' : `#/line/${encodeURIComponent(item.accountId)}?broadcast=1`}>{n(item.waiting)} 件</a>]] as [string, ReactNode][]) : []),
-  ];
   return (
     <li data-testid="gas-connection">
-      <h5>
+      <h6>
         {item.name} {!item.active && <span className="chip gas-stopped">停止中</span>}
-      </h5>
-      <dl className="facts">
-        {facts.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      </h6>
+      <Facts
+        rows={[
+          ['送信元', `${KIND_LABELS[item.kind]} › ${item.accountName}`],
+          ['担当', item.mine ? `${item.ownerName}（自分）` : item.ownerName],
+          ['作成', fmtDate(item.createdAt)],
+          ...(item.waiting > 0 ? [['送信待ち', <a href={item.kind === 'mail' ? '#/all?approval=list' : `#/line/${encodeURIComponent(item.accountId)}?broadcast=1`}>{n(item.waiting)} 件</a>] as [string, ReactNode]] : []),
+        ]}
+      />
       {item.reason && <p className="status warning">{item.reason}</p>}
       {!item.mine && !item.mayTakeOver && <p className="hint">この送信元から承認なしで送信できる人が、担当を引き継げます。いないときは、送信の権限を付与してください。</p>}
       {item.mine && item.active && (
@@ -182,42 +127,7 @@ function Connection({ item, busy, onMode, onStep }: { item: GasConnection; busy:
       ) : (
         <p className="hint">まだ依頼は届いていません。</p>
       )}
-      {asking && step ? (
-        <div className="gas-ask" role="group" aria-label={step.ask(item)}>
-          <p>{step.ask(item)}</p>
-          <ImpactNote affects={step.affects(item)} undo={step.undo} />
-          {failure && (
-            <p className="status error" role="alert">
-              {failure}
-            </p>
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              className={asking === 'delete' ? 'danger' : undefined}
-              disabled={busy}
-              onClick={() =>
-                void onStep(asking).then((error) => {
-                  setFailure(error);
-                  if (!error) setAsking(null);
-                })
-              }
-              data-testid="gas-step-yes"
-            >
-              {busy ? step.busy : step.yes}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
-              キャンセル
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="actions">
-          {item.mine && item.active && choice('rotate')}
-          {item.mine && choice('delete')}
-          {item.mayTakeOver && choice('takeover')}
-        </div>
-      )}
+      <WeightySteps item={item} steps={STEPS} open={[...(item.mine && item.active ? (['rotate'] as const) : []), ...(item.mine ? (['delete'] as const) : []), ...(item.mayTakeOver ? (['takeover'] as const) : [])]} busy={busy} onStep={onStep} prefix="gas" />
     </li>
   );
 }
@@ -237,11 +147,17 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [issued, setIssued] = useState<{ connection: GasConnection; key: string } | null>(null);
 
+  /** The same of GAS に知らせる; null: not known yet. */
+  const [listening, setListening] = useState<boolean | null>(null);
+
   useEffect(() => {
-    if (data) onAvailable?.(data.accounts.length > 0 || data.connections.length > 0);
+    if (data) {
+      const sending = data.accounts.length > 0 || data.connections.length > 0;
+      if (sending || listening !== null) onAvailable?.(sending || listening === true);
+    }
     // Locked with the mail (after some hours unused): a link to this part opens it all the same, and says so.
     else if (error && [401, 403, 404].includes(error.status) && error.body?.error !== REAUTH_REQUIRED) onAvailable?.(false);
-  }, [data, error, onAvailable]);
+  }, [data, error, listening, onAvailable]);
 
   const accounts = data?.accounts ?? [];
   // With one account there is nothing to choose.
@@ -286,9 +202,10 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
   return (
     <section className="gas-settings" aria-labelledby={`${id}-title`} data-testid="gas-settings">
       <h3 id={`${id}-title`}>外部との連携</h3>
+      <h4>GAS から送信を依頼する</h4>
       <p>Google Apps Script（GAS）から、委員会のメールと公式LINE の送信を依頼できるようにします。フォームの受付メールや、シートからの連絡に使えます。送信は、連携の担当者の権限で行います。</p>
       <LoadStatus loader={loader} what="外部との連携" />
-      {issued && <NewKey key={issued.key} connection={issued.connection} value={issued.key} onClose={() => setIssued(null)} />}
+      {issued && <NewKey key={issued.key} name={issued.connection.name} property={KEY_NAMES[issued.connection.kind]} value={issued.key} warning="このキーを知っている人は、委員会の名前で送信を依頼できます。" onClose={() => setIssued(null)} testid="gas-key" />}
       {message && (
         <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} data-testid="gas-message">
           {message.text}
@@ -296,7 +213,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
       )}
       {data && (
         <>
-          <h4>連携</h4>
+          <h5>連携</h5>
           {data.connections.length === 0 ? (
             <p className="hint">連携はまだありません。</p>
           ) : (
@@ -314,7 +231,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
           )}
           {accounts.length > 0 && (
             <>
-              <h4>連携を作成</h4>
+              <h5>連携を作成</h5>
               <form className="compose-form" noValidate onSubmit={(event) => void create(event)} data-testid="gas-create">
                 <label htmlFor={`${id}-name`}>名前</label>
                 <input id={`${id}-name`} type="text" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={errors.name ? true : undefined} aria-describedby={`${id}-name-hint`} data-testid="gas-name" />
@@ -354,6 +271,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
             </>
           )}
           <ScriptHelp />
+          <GasListeners onAvailable={setListening} />
         </>
       )}
     </section>

@@ -94,7 +94,7 @@ for (const [name, viewport] of [
       await open(page, '#/board/news');
       await fingers(page, 'News', ['.news-months button', '.news-item-actions a.button']);
       await open(page, wide ? '#/settings/theme' : '#/settings');
-      await fingers(page, 'the settings', ['.help-toggle']);
+      await fingers(page, 'the settings', ['.help-toggle', '.settings-nav-heading > button']);
     });
 
     test('minutes: the draft with the times it was heard at, and the transcript', async ({ page }) => {
