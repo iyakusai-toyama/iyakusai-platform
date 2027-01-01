@@ -59,7 +59,7 @@ function rentalShape(path: string): LinkShape[] {
 const markupOf = (item: NavLayoutItem) => (item.labelBreaks ? item.labelBreaks.join('<wbr>') : item.label);
 const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.label, href: RENTAL_HREF[item.key], markup: markupOf(item) }));
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', 'Bot', '事務', '設定'];
 
 describe('module tabs on every screen', () => {
   it('the ways to reach people and the running of the committee are each side by side, and ten screens share 事務 (2026-12-28)', () => {

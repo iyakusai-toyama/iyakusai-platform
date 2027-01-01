@@ -38,14 +38,14 @@ async function open(page: Page, hash: string) {
 // settings are then opened again.
 async function expectRentalOffered(page: Page) {
   await expect(page.getByTestId('nav-rental')).toHaveCount(1);
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', 'Bot', '事務', '設定']);
   await page.goto('/#/settings/features');
   await expect(page.getByTestId('features')).toBeVisible();
 }
 
-// Stopped: no link to rental; 会計 and 事務 close up.
+// Stopped: no link to rental; 会計 and Bot close up.
 async function expectRentalGone(page: Page) {
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', 'Bot', '事務', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
 }
 

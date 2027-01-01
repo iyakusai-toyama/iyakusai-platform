@@ -2,8 +2,8 @@
  * The modules' order: one row of tabs. App.tsx builds the tabs from this list, and tests/unit/nav-consistency.test.ts
  * holds the rental screens' HTML (src/rental-web/index.html, supplies.html) to it. Rules: ../../docs/ui-guidelines.md §2.
  *
- * Neighbours stay together: the ways to reach people (公式LINE・連絡先・Webサイト), then the committee's running
- * (会計・物品貸出・事務).
+ * Neighbours stay together: the ways to reach people (公式LINE・連絡先・Webサイト), then 会計・物品貸出. Bot comes before
+ * 事務 (2027-01-01, the chair; it was after it from 2026-12-28).
  *
  * 事務 (2026-12-28, the chair's decision): the board, 印刷, 白パス, the logs and パスワード帳 share one tab, and a row under the
  * tabs moves between their screens (OFFICE_LAYOUT). Everything else stays a tab of its own: from 2026-11-23 to 12-05 the
@@ -41,9 +41,9 @@ export const NAV_LAYOUT: readonly NavLayoutItem[] = [
   { key: 'books', label: '会計' },
   // Absent while rental is stopped (設定 › 使う機能).
   { key: 'rental', label: '物品貸出', labelBreaks: ['物品', '貸出'] },
+  { key: 'bot', label: 'Bot' },
   // 事務 (2026-12-28): the screens of OFFICE_LAYOUT, below. It opens お知らせ.
   { key: 'office', label: '事務' },
-  { key: 'bot', label: 'Bot' },
   { key: 'settings', label: '設定' },
 ];
 

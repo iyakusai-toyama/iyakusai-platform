@@ -17,7 +17,7 @@ test('the Bot tab sits between 受信箱 and 設定 and opens the question scree
   await start(page);
   await page.goto('/#/home');
   const tabs = page.getByRole('navigation', { name: '機能' });
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', 'Bot', '事務', '設定']);
   await tabs.getByRole('link', { name: 'Bot', exact: true }).click();
   await expect(page.getByTestId('nav-bot')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/#\/bot\/ask$/);
