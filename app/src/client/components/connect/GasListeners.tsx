@@ -390,6 +390,9 @@ export function GasListeners({ onAvailable }: { onAvailable: (ok: boolean) => vo
           )}
           <PasteScript title="GAS に貼り付けるコード（知らせを受け取る）" code={SCRIPT} testid="listener-script">
             <li>Google スプレッドシートの「拡張機能 › Apps Script」を開き、次のコードを貼り付けます。知らせが届いたときにすることは、いちばん上の <code>onIyakusaiEvent</code> に書きます。はじめは、シートに 1 行ずつ書き足す例が入っています。</li>
+            <li>
+              <code>prepareSheet</code> を 1 回実行します。書き足すシートが用意されます（Google の許可の画面が出たら、内容を確認して許可します）。
+            </li>
             <li>「デプロイ › 新しいデプロイ › ウェブアプリ」で、「次のユーザーとして実行」を「自分」、「アクセスできるユーザー」を「全員」にしてデプロイします。</li>
             <li>出てきた URL で知らせ先を作成し、出てきたキーをスクリプト プロパティに保存します。</li>
             <li>［試しに知らせる］で確認します。コードを直したときは、「デプロイを管理」から新しいバージョンでデプロイし直します。</li>

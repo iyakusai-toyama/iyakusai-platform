@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { LINE_LIMITS, type LineConversationDetail, type LineMergeTarget } from '../../shared/line';
 import { api, fmtDate, toFailure } from '../api';
+import { lineConversationHref } from '../appLink';
 
 // Naming a conversation and showing a read-only history conversation inside a 1:1 conversation (2026-11-30).
 // The server checks the grants and records both in the conversations' history; these only ask and show.
@@ -8,7 +9,6 @@ import { api, fmtDate, toFailure } from '../api';
 const NAME_MAX = LINE_LIMITS.nameMaxLength;
 /** Conversations drawn at first in the list of まとめ先, and with each さらに表示. */
 const TARGETS_STEP = 30;
-const conversationLink = (accountId: string, conversationId: string) => `#/line/${encodeURIComponent(accountId)}?conv=${encodeURIComponent(conversationId)}`;
 
 /** LINE's own name under the heading, and the form to give the conversation a name of the committee's own. */
 export function ConversationName({ detail, onChanged }: { detail: LineConversationDetail; onChanged: () => void }) {
@@ -161,7 +161,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
       <section className="line-merge" aria-label="まとめた旧履歴" data-testid="line-merged-from">
         {merge.from.map((h) => (
           <p key={h.conversationId} className="hint">
-            管理画面の旧履歴「<a href={conversationLink(h.accountId, h.conversationId)}>{h.title}</a>」（{h.messageCount} 件）をこの会話にまとめて表示しています。
+            管理画面の旧履歴「<a href={lineConversationHref(h.accountId, h.conversationId)}>{h.title}</a>」（{h.messageCount} 件）をこの会話にまとめて表示しています。
             {merge.canMerge && (
               <button type="button" className="secondary" disabled={busy} onClick={() => void undo(h.conversationId)} data-testid="line-unmerge">
                 まとめを解除
@@ -178,7 +178,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
     return (
       <section className="line-merge" aria-label="旧履歴のまとめ" data-testid="line-merged-into">
         <p className="status info">
-          この旧履歴は「<a href={conversationLink(merge.into.accountId, merge.into.conversationId)}>{merge.into.title}</a>」の会話にまとめて表示しています（一覧には出ません）。
+          この旧履歴は「<a href={lineConversationHref(merge.into.accountId, merge.into.conversationId)}>{merge.into.title}</a>」の会話にまとめて表示しています（一覧には出ません）。
         </p>
         {merge.canMerge && (
           <button type="button" className="secondary" disabled={busy} onClick={() => void undo(detail.conversationId)} data-testid="line-unmerge">

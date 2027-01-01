@@ -158,6 +158,35 @@ const LOGIN_CODE_BODY = '(統合システムのログインコードのメール
 const PRIVATE_SEND_ID = /<p\.[0-9a-z]{6,12}\.[0-9a-f]{24}@[a-z0-9.-]+>/i;
 const PRIVATE_SEND_BODY = '(個人情報送信モードのメールまたは配信通知のため、本文と添付は保存していません)';
 
+/** ログインの確認コード・パスワードの再設定・ログイン通知などの認証メール(2027-01-01)。共有ドライブは委員が読めるので、件名と本文を残さない。
+ *  見分け方は統合アプリの app/src/server/mailbox/restricted.ts と同じ(アプリでは権限の管理者にだけ見せている)。片方を直したら、もう片方も直す。 */
+const SIGN_IN_SUBJECT_RE = new RegExp([
+  'パスワード.{0,8}(再設定|リセット|設定|変更|発行|お知らせ|ご案内|ご連絡)',
+  '(確認|認証|ログイン) ?コード',
+  'ワンタイム',
+  '認証トークン|トークン.{0,4}(発行|通知)',
+  '段階認証',
+  'ログイン.{0,6}(通知|アラート|試行|リンク)|ログインが(行われ|あり)',
+  'セキュリティ ?(コード|情報|通知|アラート)',
+  'アカウント.{0,6}(復元|回復)',
+  'メールアドレス.{0,4}(確認|認証)',
+  'password.{0,12}(reset|change)|reset.{0,12}password',
+  'verification|verify',
+  'one[- ]?time',
+  'security (code|alert|info)',
+  'sign[- ]?in (attempt|link|code)|new (sign[- ]?in|log ?in)|log ?in (link|code)',
+  'back into your account|account recovery|recover your account',
+  '(two|2)[- ]?step',
+  'confirm your email',
+].join('|'), 'i');
+const SIGN_IN_CODE_RE = /((確認|認証|ログイン|セキュリティ) ?コード|ワンタイム|verification code|security code|log ?in code|one[- ]?time (code|password)|passcode)\D{0,20}\d{4,8}(?!\d)/i;
+const SIGN_IN_TITLE = '(認証メールのため、件名は保存していません)';
+const SIGN_IN_BODY = '(ログインの確認コードなどの認証メールのため、本文は保存していません)';
+
+function signInMail_(subject, text) {
+  return SIGN_IN_SUBJECT_RE.test(subject) || SIGN_IN_CODE_RE.test(subject) || SIGN_IN_CODE_RE.test(text);
+}
+
 /** アプリが付けた Message-ID が残る写しと、その ID を参照する配信通知。通常の返信は対象外。 */
 function privateCopyOrNotice_(m) {
   if (PRIVATE_SEND_ID.test(m.getHeader('Message-ID'))) return true;
@@ -173,7 +202,12 @@ function toJsonl_(m, threadId, labels) {
   const privateCopy = privateCopyOrNotice_(m);
   let loginCode = false;
   try { loginCode = !!m.getHeader(LOGIN_CODE_HEADER); } catch (e) {}
+  let subject = m.getSubject();
   let body = privateCopy ? PRIVATE_SEND_BODY : loginCode ? LOGIN_CODE_BODY : (m.getPlainBody() || '');
+  if (!privateCopy && (loginCode || signInMail_(subject || '', body))) {
+    subject = SIGN_IN_TITLE;
+    if (!loginCode) body = SIGN_IN_BODY;
+  }
   body = body.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if (body.length > CONFIG.MAX_BODY_CHARS) body = body.slice(0, CONFIG.MAX_BODY_CHARS) + ' …(truncated)';
   let attachments = [];
@@ -187,7 +221,7 @@ function toJsonl_(m, threadId, labels) {
     from: m.getFrom(),
     to: m.getTo(),
     cc: m.getCc(),
-    subject: m.getSubject(),
+    subject: subject,
     labels: labels,
     attachments: attachments,
     body: body,
@@ -317,6 +351,8 @@ function saveAttachments_(threads, folder, existing, ledger, ctr) {
           } catch (e) { continue; }
           const day = Utilities.formatDate(m.getDate(), CONFIG.TZ, 'yyyy-MM-dd');
           const subj = m.getSubject() || '';
+          // 台帳も共有ドライブにあるので、認証メールの件名は残さない。
+          const shown = signInMail_(subj, m.getPlainBody() || '') ? SIGN_IN_TITLE : subj;
           const IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic'];
           for (let k = 0; k < atts.length; k++) {
             const a = atts[k];
@@ -329,7 +365,7 @@ function saveAttachments_(threads, folder, existing, ledger, ctr) {
             // 本人確認書類は共有ドライブにも置かない(台帳に痕跡だけ残す)
             if (CONFIG.ATT_IDENTITY_RE.test(subj) || CONFIG.ATT_IDENTITY_RE.test(nm)) {
               ledger.push([day + '_' + m.getId() + '_' + k + '_(未保存)', m.getId(),
-                           m.getDate().toISOString(), m.getFrom(), subj, nm, size,
+                           m.getDate().toISOString(), m.getFrom(), shown, nm, size,
                            'skipped_identity'].join('\t'));
               ctr.skipped++; continue;
             }
@@ -341,13 +377,13 @@ function saveAttachments_(threads, folder, existing, ledger, ctr) {
             }
             if (size > CONFIG.ATT_MAX_BYTES) {
               ledger.push([outName, m.getId(), m.getDate().toISOString(), m.getFrom(),
-                           m.getSubject(), nm, size, 'error:too_large'].join('\t'));
+                           shown, nm, size, 'error:too_large'].join('\t'));
               ctr.tooBig++; continue;
             }
             folder.createFile(a.copyBlob().setName(outName));
             if (existing) existing[outName] = true;
             ledger.push([outName, m.getId(), m.getDate().toISOString(), m.getFrom(),
-                         m.getSubject(), nm, size, 'ok'].join('\t'));
+                         shown, nm, size, 'ok'].join('\t'));
             ctr.saved++;
       }
     }

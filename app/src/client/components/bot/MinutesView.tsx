@@ -20,10 +20,12 @@ import {
   type TranscriptSegment,
 } from '../../../shared/minutes';
 import { api, fmtDate, toFailure } from '../../api';
+import { minutesHref } from '../../appLink';
 import { forgetUpload, pendingUploads, sendRecording, type UploadState } from './minutesUpload';
 import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
 import { impactText } from '../ImpactNote';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { OverLimit } from '../OverLimit';
 import { MinutesReviewHistory, MinutesSendBack } from './MinutesSendBack';
@@ -853,9 +855,12 @@ function MinutesDetailView({
         <button type="button" className="quiet" onClick={onBack}>
           ← 一覧へ
         </button>
-        <a className="button secondary" href={`/api/minutes/${m.id}/export.md`} download>
-          Markdown で書き出す
-        </a>
+        <div className="actions">
+          <CopyLinkButton href={minutesHref(m.id)} />
+          <a className="button secondary" href={`/api/minutes/${m.id}/export.md`} download>
+            Markdown で書き出す
+          </a>
+        </div>
       </div>
       <h2 className="pane-title">
         {m.heldOn} {m.title}

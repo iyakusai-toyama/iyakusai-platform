@@ -52,11 +52,14 @@ export interface GasConnection {
   /** False: the person in charge may no longer send from it, and every request is refused. */
   active: boolean;
   mayTakeOver: boolean;
+  /** Its member, and those who give the rights: a key that got out is stopped though its member cannot be reached. */
+  mayDelete: boolean;
   /** Why it is stopped, or sends nothing by itself. */
   reason: string | null;
   createdAt: string;
   waiting: number;
-  recent: GasRecent[];
+  /** Null for who neither has charge of it nor sends from it without an approval: to whom it writes is not theirs to read. */
+  recent: GasRecent[] | null;
 }
 
 export interface GasSettings {

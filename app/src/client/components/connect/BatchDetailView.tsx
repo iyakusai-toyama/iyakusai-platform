@@ -3,8 +3,10 @@ import { BATCH_ITEM_LABELS, batchLeft, type BatchChecksResponse, type BatchDetai
 import { MAIL_APPROVAL_COMMENT_MAX } from '../../../shared/mailbox';
 import { japaneseDay, jstDay } from '../../../shared/mailDue';
 import { ApiFailure, api, fmtDate, toFailure } from '../../api';
+import { lineBatchHref, mailApprovalHref } from '../../appLink';
 import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { BATCH_ACTION_LABELS, batchProgress, unitOf } from './batchText';
 import { BatchStateChip } from './BatchList';
@@ -334,11 +336,14 @@ export function BatchDetailView({
           </span>
           <span>{fmtDate(detail.createdAt)}</span>
         </p>
-        {onClose && (
-          <button type="button" className="quiet" onClick={onClose} data-testid="batch-close">
-            送信画面に戻る
-          </button>
-        )}
+        <div className="actions">
+          <CopyLinkButton href={kind === 'mail' ? mailApprovalHref(detail.id) : lineBatchHref(detail.from.id, detail.id)} />
+          {onClose && (
+            <button type="button" className="quiet" onClick={onClose} data-testid="batch-close">
+              送信画面に戻る
+            </button>
+          )}
+        </div>
       </header>
 
       {message && (

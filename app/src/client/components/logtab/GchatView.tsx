@@ -4,9 +4,11 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { usePages } from '../../usePages';
 import { PdfPreview, canShowPdfInPage } from '../books/filebox/PdfPreview';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { MoreButton } from '../MoreButton';
 import type { LogsRoute } from './LogsView';
+import { logsHash } from './logsRoute';
 
 // The past chat logs (2026-12-08): a search over every space at the top, the spaces on the left (a chooser on a
 // phone) and the chosen space's messages, oldest first, 100 at a time. A search result opens its space at the message.
@@ -169,6 +171,10 @@ function SpaceMessages({ space, at }: { space: ArchiveSpace; at: number | null }
           {space.messages} 件・{day(space.first)}〜{day(space.last)}
         </span>
       </h2>
+      {/* Opened at a message (from the search), the address is that message's; otherwise the space's. */}
+      <div className="actions">
+        <CopyLinkButton href={logsHash({ section: 'gchat', space: space.id, at: start === null ? at : null, q: null })} />
+      </div>
       {!page.data && <LoadStatus loader={page} what="発言" />}
       {page.data && (
         <>

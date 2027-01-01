@@ -5,7 +5,9 @@ import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay } from './decisions/decisionLinks';
 import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions } from '../../shared/mailbox';
 import { api, fmtDate } from '../api';
+import { mailThreadHref } from '../appLink';
 import { useLoader } from '../useLoader';
+import { CopyLinkButton } from './CopyLinkButton';
 import { LoadStatus } from './LoadStatus';
 import { MailAttachments } from './MailAttachments';
 import { MailBody } from './MailBody';
@@ -305,7 +307,8 @@ export function ThreadDetail({
               <span>最新 {fmtDate(latest.receivedAt)}</span>
             </p>
             <div className="actions">
-              <DecisionRegisterLink prefill={{ title: data.subject, decidedOn: japanDay(latest.receivedAt), source: { kind: 'mail', refId: threadId, label: data.subject || 'メール', link: `#/all?thread=${threadId}` } }} />
+              <DecisionRegisterLink prefill={{ title: data.subject, decidedOn: japanDay(latest.receivedAt), source: { kind: 'mail', refId: threadId, label: data.subject || 'メール', link: mailThreadHref(threadId) } }} />
+              <CopyLinkButton href={mailThreadHref(threadId)} />
             </div>
           </header>
           {threadStatus && (

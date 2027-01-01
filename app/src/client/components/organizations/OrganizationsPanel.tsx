@@ -84,6 +84,17 @@ export function OrganizationsPanel() {
   const [payments, setPayments] = useState<PaymentsMe | null>(null);
 
   useEffect(() => keepOrgInHash(selectedId), [selectedId]);
+  // A link to an organization (リンクをコピー) followed while this list is open.
+  useEffect(() => {
+    const follow = () => {
+      const id = orgFromHash();
+      if (!id) return;
+      setView({ kind: 'browse' });
+      setSelectedId(id);
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

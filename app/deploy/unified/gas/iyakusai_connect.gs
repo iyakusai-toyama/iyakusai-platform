@@ -12,6 +12,8 @@
  *   2. Apps Script の「プロジェクトの設定 › スクリプト プロパティ」に、次の名前でキーを保存する。
  *      メール：IYAKUSAI_MAIL_KEY  ／  公式LINE：IYAKUSAI_LINE_KEY
  *      コードやシートには書かない（スクリプトやシートを見られる人が、委員会の名前で送信できてしまう）。
+ *      スクリプト プロパティのキーは、このスクリプトを編集できる人も見られる。シートから開いたスクリプトなら、
+ *      シートを編集できる人全員。編集できる人を、キーを知ってよい人だけにする。
  *   3. このファイルを Apps Script に貼り付け、checkConnection を 1 回実行する（何も送信しない）。
  *
  * どう送信されるか（すぐに送信するか、人が確認してから送信するか）は、アプリの連携の設定で決まる。
@@ -68,6 +70,10 @@ function checkConnection() {
  * フォームの回答のシートで「拡張機能 › Apps Script」を開いてこのファイルを貼り付け、
  * トリガーの追加で「sendFormReceipt」「スプレッドシートから」「フォーム送信時」を選ぶ。
  * 'メールアドレス'・'団体名' は、自分のフォームの質問の名前に変える。
+ *
+ * フォームには誰でも、他人のアドレスと好きな文を書ける。委員会の名前で関係ない人に送らされないように、
+ * 1 件の回答で送る相手は 1 人だけにし、回答の文は名前のほかはメールに入れない。回答の控えを送りたいときは、
+ * 連携を「人が確認して送信」にする。
  */
 function sendFormReceipt(e) {
   const answer = function (question) {
@@ -75,12 +81,16 @@ function sendFormReceipt(e) {
   };
   const to = answer('メールアドレス');
   if (!to) return;
+  // 「a@partner.example, b@partner.example」のような回答では送らない（実行の記録に残る）。
+  if (!/^[^\s@,;、，；<>"]+@[^\s@,;、，；<>"]+$/.test(to)) throw new Error(e.range.getRow() + ' 行目の回答は、メールアドレスを 1 人分として読めないため、受付のメールを頼んでいません。');
+  const group = answer('団体名').replace(/\s+/g, ' ');
   sendMail({
     // 同じ回答でトリガーが 2 回動いても、1 通しか送信しない。
     requestId: 'form ' + e.range.getSheet().getSheetId() + ' ' + e.range.getRow() + ' ' + e.values[0],
     to: to,
     subject: '【受付】お申し込みを受け付けました',
-    body: answer('団体名') + ' 様\n\nお申し込みを受け付けました。\n内容を確認のうえ、担当者からご連絡します。\n\n富山大学 医学薬学祭実行委員会',
+    // リンクの入った名前は載せない。
+    body: (group && !/https?:|www\./i.test(group) ? group + ' 様\n\n' : '') + 'お申し込みを受け付けました。\n内容を確認のうえ、担当者からご連絡します。\n\n富山大学 医学薬学祭実行委員会',
   });
 }
 
