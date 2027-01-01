@@ -417,7 +417,16 @@ class UsageTests(Harness):
         reply = self.usage(json.dumps({"updatedAt": "2027-01-01T12:00:00+09:00", "usdJpy": 160.0, "secret": "x",
                                        "sources": {"bot": "2026-07-13", "minutes": None}, "rows": rows}))
         self.assertEqual(reply.json(), {"usage": {"updatedAt": "2027-01-01T12:00:00+09:00", "usdJpy": 160.0,
-                                                  "sources": {"bot": "2026-07-13", "minutes": None}, "rows": [self.ROW]}})
+                                                  "sources": {"bot": "2026-07-13", "minutes": None}, "week": None,
+                                                  "rows": [self.ROW]}})
+
+    def test_the_week_is_relayed_only_in_its_shape(self):
+        week = {"at": "2027-01-01T12:00:00+09:00", "used": 0.01, "resetsAt": "2027-01-08T01:00:00+09:00"}
+        self.make_gateway()
+        for given, relayed in (({**week, "account": "x"}, week), ({**week, "used": "1%"}, None), ({"used": 1}, None), (3, None)):
+            with self.subTest(given=given):
+                self.store.set_meta("ai_usage", json.dumps({"updatedAt": "x", "usdJpy": 160, "sources": {}, "rows": [], "week": given}))
+                self.assertEqual(self.gateway._ai_usage()["week"], relayed)
 
     def test_absent_or_unreadable_is_null(self):
         for raw in (None, "{not json", "[]", '{"rows": 1, "sources": {}}'):

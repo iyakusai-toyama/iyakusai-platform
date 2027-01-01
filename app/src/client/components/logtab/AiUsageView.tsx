@@ -142,6 +142,29 @@ function Figures({ usage, days }: { usage: AiUsageFigures; days: AiUsageDays }) 
   );
 }
 
+/** What is left of the plan's week (2027-01-01). It is the same whatever the period, so it stands above the periods. */
+function Week({ week }: { week: NonNullable<AiUsageFigures['week']> }) {
+  return (
+    <section aria-labelledby="ai-usage-week-title" data-testid="ai-usage-week">
+      <h2 id="ai-usage-week-title">今週の残り</h2>
+      {week.left === null ? (
+        <p>{readAt(week.resetsAt)} に 100% に戻りました。今の残りは、次に AI を使うと出ます。</p>
+      ) : (
+        <>
+          <p className="ai-usage-week">
+            <span className="site-stats-number">{week.left}%</span>
+            <span className="site-stats-compare">{readAt(week.resetsAt)} に 100% に戻ります</span>
+          </p>
+          <span className="site-stats-bar ai-usage-week-bar" aria-hidden="true">
+            <span style={{ width: `${week.left}%` }} />
+          </span>
+          <p className="hint">Bot の AI の契約には 1 週間ごとの上限があり、その残りです。最後に AI を使った {readAt(week.at)} の時点の値で、同じアカウントをほかで使った分も引かれています。</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function AiUsageView({ refresh }: { refresh: number }) {
   const [days, setDays] = useState<AiUsageDays>(AI_USAGE_DEFAULT_DAYS);
   const load = useCallback(
@@ -157,6 +180,7 @@ export function AiUsageView({ refresh }: { refresh: number }) {
   return (
     <div className="site-stats" data-testid="ai-usage">
       <p className="hint">委員会の Bot や自動の処理が、生成 AI を何にどれだけ使ったかです。誰が使ったかは出しません。委員が自分で契約している AI の分は入りません。</p>
+      {data?.usage?.week && <Week week={data.usage.week} />}
       <div className="logs-kinds site-stats-days" role="group" aria-label="期間">
         {AI_USAGE_DAYS.map((d) => (
           <button type="button" key={d} className={days === d ? undefined : 'secondary'} aria-pressed={days === d} onClick={() => setDays(d)} data-testid={`ai-usage-days-${d}`}>

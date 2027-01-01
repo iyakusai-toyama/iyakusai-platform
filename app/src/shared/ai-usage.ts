@@ -28,12 +28,22 @@ export interface AiUsageRow extends AiUsageAmount {
   model: string;
 }
 
+/** The plan's weekly allowance, as Claude told it with its last answer (contract §13-3). */
+export interface AiUsageWeek {
+  at: string;
+  /** The share used, 0 to 1. */
+  used: number;
+  resetsAt: string;
+}
+
 /** The Bot host's copy (GET /usage, contract §13). */
 export interface AiUsageCopy {
   updatedAt: string;
   usdJpy: number;
   /** The first day each job's calls were written down, or null where none is yet. */
   sources: Record<string, string | null>;
+  /** Absent from a Bot before it, and null until the AI is used once. */
+  week?: AiUsageWeek | null;
   rows: AiUsageRow[];
 }
 
@@ -51,6 +61,8 @@ export interface AiUsageFigures {
   updatedAt: string;
   stale: boolean;
   usdJpy: number;
+  /** What is left of the week in percent; null once the week has started anew and the AI has not been used since. */
+  week: { at: string; resetsAt: string; left: number | null } | null;
   totals: AiUsageAmount;
   today: AiUsageAmount;
   /** By cost, the largest first. */
@@ -101,6 +113,9 @@ export function aiUsage(copy: AiUsageCopy | null, days: AiUsageDays, now: Date):
       updatedAt: copy.updatedAt,
       stale: now.getTime() - Date.parse(copy.updatedAt) > STALE_MS,
       usdJpy: copy.usdJpy,
+      week: copy.week
+        ? { at: copy.week.at, resetsAt: copy.week.resetsAt, left: now.getTime() < Date.parse(copy.week.resetsAt) ? Math.max(0, Math.round((1 - copy.week.used) * 100)) : null }
+        : null,
       totals: total(rows),
       today: total(rows.filter((r) => r.date === to)),
       uses: shares(rows, useKey),

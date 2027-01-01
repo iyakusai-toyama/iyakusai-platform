@@ -105,6 +105,8 @@ def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "", use: s
     command = [{"{system}": system, "{model}": rules["model"]}.get(part, part) for part in rules["command"]]
     if schema:
         command += ["--json-schema", schema]
+    if rules.get("usage_file"):
+        command.append("--verbose")  # 答えに、契約の 1 週間の枠も付く
     # 空のフォルダで動かし、近くにある設定や資料を読ませない。
     with tempfile.TemporaryDirectory(prefix="catalog-summary-") as empty:
         try:
@@ -114,6 +116,8 @@ def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "", use: s
             raise NoAnswer("時間切れ") from error
     try:
         answer = json.loads(done.stdout.decode("utf-8"))
+        if isinstance(answer, list):
+            answer = plain_answer(answer, Path(rules["usage_file"]).with_name("week.json"))
     except ValueError as error:
         raise NoAnswer(f"答えの形が違う（終了コード {done.returncode}）") from error
     if rules.get("usage_file"):
@@ -121,6 +125,25 @@ def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "", use: s
     if done.returncode or answer.get("is_error"):
         raise NoAnswer(f"{answer.get('api_error_status') or done.returncode}: {str(answer.get('result'))[:80]}")
     return answer
+
+
+def plain_answer(events: list, week_file: Path) -> dict:
+    """`--verbose` を足した答え（出来事の配列）から、result だけを取り出す。途中にある契約の 1 週間の枠は week_file に控える
+    （形は Bot の usage_log.keep_week と同じ。docs/contracts/bot-front.md §13）。"""
+    found = {event["type"]: event for event in events if isinstance(event, dict) and isinstance(event.get("type"), str)}
+    try:
+        if "rate_limit_event" in found:
+            week, jst = found["rate_limit_event"]["rate_limit_info"]["unifiedWindows"]["seven_day"], dt.timezone(dt.timedelta(hours=9))
+            week_file.parent.mkdir(parents=True, exist_ok=True)
+            part = week_file.with_name(f"{week_file.name}.{os.getpid()}.part")
+            part.write_text(json.dumps({"at": dt.datetime.now(jst).isoformat(timespec="seconds"), "used": float(week["utilization"]),
+                                        "resetsAt": dt.datetime.fromtimestamp(week["resetsAt"], jst).isoformat()}), encoding="utf-8")
+            os.replace(part, week_file)
+    except Exception as error:  # noqa: BLE001  控えのために目録の更新を止めない
+        print(f"AI の利用枠を控えられなかった（{type(error).__name__}）", file=sys.stderr)
+    if "result" not in found:
+        raise ValueError("result が無い")
+    return found["result"]
 
 
 def record_usage(path: Path, use: str, model: str, answer: dict) -> None:

@@ -13,6 +13,21 @@ const COPY: AiUsageCopy = {
   rows: [row('2026-12-25', '/doc', 9), row('2026-12-26', '/doc', 1), row('2026-12-31', '/ask', 1), row('2026-12-31', '/ask-agent', 2, 'opus'), row('2027-01-01', 'screening', 0.5, 'claude-haiku-4-5-20251001')],
 };
 
+describe('what is left of the week', () => {
+  const week = { at: '2027-01-01T08:30:00+09:00', used: 0.255, resetsAt: '2027-01-08T01:00:00+09:00' };
+  const left = (given: AiUsageCopy['week'], now = NOW) => aiUsage({ ...COPY, week: given }, 7, now).usage!.week;
+
+  it('is in percent, never under none, and not known once the week has started anew', () => {
+    expect(left(week)).toEqual({ at: week.at, resetsAt: week.resetsAt, left: 75 });
+    expect(left({ ...week, used: 1.02 })!.left).toBe(0);
+    expect(left(week, new Date('2027-01-07T16:00:00Z'))!.left).toBeNull();
+  });
+
+  it('is absent from a Bot before it, and until the AI is used', () => {
+    expect([left(undefined), left(null)]).toEqual([null, null]);
+  });
+});
+
 describe('the figures of a period', () => {
   const { range, usage } = aiUsage(COPY, 7, NOW);
 

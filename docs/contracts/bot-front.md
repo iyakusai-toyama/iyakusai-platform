@@ -554,6 +554,12 @@ AI が決めたこと（委員長の決定ではない）：前の抽出の名�
 - 値は Claude Code の答え（`--output-format json`）の `usage`・`total_cost_usd`・`duration_ms`。答えが失敗でも、使った分があれば記録する。利用者の名前・質問・資料の名前は書かない。
 - 書けなくても、もとの処理は止めない（警告だけ残す）。
 
+**契約の 1 週間の枠**（`week.json`・2027-01-01）：4 つの処理は、AI の答えに付いてくる枠の知らせ（Claude Code に `--verbose` を足すと出る `rate_limit_event` の `unifiedWindows.seven_day`）を、`ai_usage_dir` の `week.json` に控える。1 つのファイルをどれもが上書きし、最後の値だけが残る。Bot のほかは、上の書き先の設定があるときだけ。この値のための問い合わせはしない。
+
+```json
+{"at": "2027-01-01T15:48:09+09:00", "used": 0.01, "resetsAt": "2027-01-08T01:00:00+09:00"}
+```
+
 ### 13-2. 受け渡し
 
 Bot が 5 分ごとに、直近 90 日（日本の日付・今日を含む）をまとめてジョブ表の meta `ai_usage` に写す（`usage_log.usage_snapshot`）。共有ドライブが外れて読めないときは前の写しを残す。連携口の GET `/assistant/usage`（委員なら誰でも）は、形を確かめて渡す。
@@ -564,12 +570,14 @@ interface UsageAnswer {
     updatedAt: string;                         // 写した時刻（ISO）
     usdJpy: number;                            // [ai] usd_jpy
     sources: Record<'bot' | 'screening' | 'minutes' | 'catalog', string | null>;  // 最初の記録の日。null は記録なし
+    week: { at: string; used: number; resetsAt: string } | null;  // 1 週間の枠。used は使った割合（0〜1）。まだ AI を呼んでいなければ null
     rows: { date: string; use: string; model: string; calls: number; tokensIn: number; tokensOut: number; usd: number }[];
   } | null;                                    // まだ写しが無い
 }
 ```
 
 - `tokensIn` は、キャッシュに書いた分・読んだ分も入れた合計。
+- `week` が無い（前の Bot）・null のとき、アプリは「今週の残り」を出さない。
 - 版の混在：前の Bot（404）・写しの無い Bot は、アプリが「まだ届いていません」と出す。前のアプリはこの口を呼ばない。出す順はどちらが先でもよい。
 
 試験：`bot/tests/test_usage_snapshot.py`、`bot/tests/test_assistant_gateway.py` の `UsageTests`、`app/deploy/minutes-worker/test_minutes_worker.py` の `UsageRecord`、`ops/catalog/` の各試験、`app/tests/unit/ai-usage.test.ts`、`app/tests/api/assistant.test.ts`、`app/tests/e2e/logs.spec.ts`。

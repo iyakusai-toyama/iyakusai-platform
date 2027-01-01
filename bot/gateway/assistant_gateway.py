@@ -299,8 +299,12 @@ class AssistantGateway:
                 if isinstance(row, dict) and all(isinstance(row.get(key), str) for key in texts)
                 and all(amount(row.get(key)) for key in amounts)]
         sources = {str(name): day if isinstance(day, str) else None for name, day in value["sources"].items()}
+        week = value.get("week")   # 契約の 1 週間の枠(2027-01-01)。AI をまだ呼んでいない・前の Bot なら None
+        week = ({key: week[key] for key in ("at", "used", "resetsAt")}
+                if isinstance(week, dict) and amount(week.get("used")) and isinstance(week.get("at"), str)
+                and isinstance(week.get("resetsAt"), str) else None)
         return {"updatedAt": _text(value.get("updatedAt")), "usdJpy": value["usdJpy"],
-                "sources": sources, "rows": rows}
+                "sources": sources, "week": week, "rows": rows}
 
     @staticmethod
     def _features(caps: dict) -> dict:
