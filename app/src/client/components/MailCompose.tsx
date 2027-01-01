@@ -45,6 +45,7 @@ import { leftRows, mergeRows, sentOf, type MergeRow } from './connect/mergeRows'
 import { useSheetPick, useSheetTable, type PickedTable } from './connect/SheetPicker';
 import { PrivateModeField } from './MailPrivate';
 import { RecipientInput } from './RecipientInput';
+import { UnreadAddresses } from './UnreadAddresses';
 import { isHalfFilled, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
@@ -807,6 +808,17 @@ export function MailCompose({
             <p className="status warning" role="status" data-testid="compose-notice">
               {initial.notice}
             </p>
+          )}
+          {initial.unread && (
+            <UnreadAddresses
+              entries={initial.unread}
+              draft={draft}
+              onPick={(key, address) => {
+                editWith(key, (text) => appendRecipients(text, [{ name: '', address }]));
+                if (key !== 'to') setMore(true);
+              }}
+              disabled={busy}
+            />
           )}
           {table ? (
             <>

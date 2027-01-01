@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABELS, type Address, type ReceiptView, type ThreadDetailResponse } from '../../shared/api';
+import { fmtAddress, isUnreadable, senderLabel } from '../../shared/mailAddress';
 import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay } from './decisions/decisionLinks';
 import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions } from '../../shared/mailbox';
@@ -21,9 +22,8 @@ import { CaseTasks } from './tasks/CaseTasks';
 
 const HISTORY_LABEL = { assignee: '担当', status: '状態', labels: 'ラベル', note_added: 'メモ追加', due: '対応期限', reply_wait: '返事待ち' } as const;
 
-function fmtAddress(a: Address): string {
-  return a.name ? `${a.name} <${a.address}>` : a.address;
-}
+/** To or CC in one line; an entry whose address could not be read says so. */
+const recipients = (list: Address[]) => list.map((a) => (isUnreadable(a) ? `${fmtAddress(a)}（アドレスを読み取れませんでした）` : fmtAddress(a))).join('、');
 
 /** The contacts link of a sender: open the contact, or add the sender as one. */
 interface SenderContact {
@@ -74,7 +74,7 @@ function ReceiptCard({
         <SenderAvatar name={receipt.from.name} address={receipt.from.address} />
         <div className="receipt-from">
           <strong>{receipt.from.name ?? receipt.from.address}</strong>
-          {receipt.from.name && <span className="hint">&lt;{receipt.from.address}&gt;</span>}
+          {receipt.from.name && receipt.from.address && <span className="hint">&lt;{receipt.from.address}&gt;</span>}
           <span className="receipt-date">{fmtDate(receipt.receivedAt)}</span>
           {contact &&
             (contact.match ? (
@@ -87,15 +87,21 @@ function ReceiptCard({
               </button>
             ))}
         </div>
+        {/* Mail programs would read this sender differently (shared/mailAddress.ts): it is shown as written, and said to be so. */}
+        {isUnreadable(receipt.from) && (
+          <p className="receipt-unread" data-testid="sender-unreadable">
+            差出人のアドレスを読み取れませんでした。メールに書かれていた表記のまま表示しています。
+          </p>
+        )}
         {/* The thread title already says the subject; a reply's own subject is shown only when it differs. */}
         {receipt.subject !== threadSubject && <h3 className="receipt-subject">{receipt.subject}</h3>}
         <dl className="receipt-addresses">
           <dt>宛先</dt>
-          <dd>{receipt.to.map(fmtAddress).join('、') || '（表示できる宛先なし）'}</dd>
+          <dd>{recipients(receipt.to) || '（表示できる宛先なし）'}</dd>
           {receipt.cc.length > 0 && (
             <>
               <dt>CC</dt>
-              <dd>{receipt.cc.map(fmtAddress).join('、')}</dd>
+              <dd>{recipients(receipt.cc)}</dd>
             </>
           )}
           <dt>受信箱</dt>
@@ -183,7 +189,7 @@ function FoldedReceipt({ receipt, children }: { receipt: ReceiptView; children: 
     <details className="receipt-fold" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <SenderAvatar name={receipt.from.name} address={receipt.from.address} />
-        <span className="receipt-fold-from">{receipt.from.name ?? receipt.from.address}</span>
+        <span className="receipt-fold-from">{senderLabel(receipt.from)}</span>
         <span className={`chip status-${receipt.triage.status}`}>{STATUS_LABELS[receipt.triage.status]}</span>
         <span className="receipt-fold-snippet">{receipt.text.replace(/\s+/g, ' ').slice(0, 80)}</span>
         <span className="receipt-date">{fmtDate(receipt.receivedAt)}</span>
@@ -259,7 +265,7 @@ export function ThreadDetail({
   );
   const known = useLoader(loadKnown).data;
   const contactOf = (r: ReceiptView): SenderContact | undefined => {
-    if (!contacts || !known) return undefined;
+    if (!contacts || !known || !r.from.address) return undefined;
     const address = r.from.address.toLowerCase();
     return {
       match: known.find((m) => m.address === address) ?? null,

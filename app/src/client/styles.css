@@ -1533,6 +1533,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .receipt-from .hint { margin: 0; overflow-wrap: anywhere; }
 .receipt-date { margin-left: auto; font-size: 14px; color: var(--muted); white-space: nowrap; }
 .receipt-subject { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.receipt-unread { margin: 2px 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); font-size: 14px; }
 .receipt-addresses { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: 14px; }
 .receipt-addresses dt { color: var(--muted); }
 .receipt-addresses dd { margin: 0; overflow-wrap: anywhere; }
@@ -1958,6 +1959,14 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 /* The official LINE send forms, shaped like the mail form (2026-11-09): a fixed From / target line, the 宛先
    chips with the people picked, everyone in one tick, and the whole list folded below. */
 .compose-form > .compose-label { font-size: 14px; font-weight: 700; margin-top: 6px; }
+/* Entries of the mail answered whose address could not be read: as written, with a button for each address in them. */
+.unread-addresses { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.unread-addresses > li { display: grid; gap: 4px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.unread-label { font-size: 14px; color: var(--muted); }
+.unread-written { overflow-wrap: anywhere; }
+.unread-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.unread-choices > button { min-height: 44px; overflow-wrap: anywhere; text-align: left; }
+.unread-choices > button.secondary[aria-disabled='true'] { border-color: var(--line); background: var(--surface); color: var(--muted); cursor: default; }
 .compose-form > .compose-static { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .line-compose .compose-head h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .line-compose .counter { justify-self: end; margin: 0; }

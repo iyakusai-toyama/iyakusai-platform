@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { HANDLING_STATUSES, LIMITS, STATUS_LABELS, type Address, type ReceiptView } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, STATUS_LABELS, type ReceiptView } from '../../shared/api.js';
 import { ACCOUNT_ID, ACCOUNT_KIND_LABELS, BOOKS_LIMITS, type AccountView, type ClaimsOverview, type ClaimView } from '../../shared/books.js';
 import { FILEBOX_ID, FILEBOX_KIND_LABELS, type FileboxItemView, type FileboxList, type FileboxState } from '../../shared/books-filebox.js';
 import { isAdvanceAccount, isHeldAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
@@ -24,7 +24,8 @@ import {
 } from '../../shared/books-statements.js';
 import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from '../../shared/mailbox.js';
 import { MAIL_DRAFT_BODY_MAX, MAIL_DRAFT_RECIPIENTS_MAX, type MailDraftContent, type MailDraftView } from '../../shared/mailDrafts.js';
-import { newDraft, replyDraft, signature } from '../../shared/mailCompose.js';
+import { fmtAddress, isUnreadable } from '../../shared/mailAddress.js';
+import { newDraft, replyDraft, signature, type UnreadEntry } from '../../shared/mailCompose.js';
 import type { McpScope } from '../../shared/mcp.js';
 import { withoutQuotedHistory } from '../../shared/quotedHistory.js';
 import { REQUIREMENT_FIELDS, TASK_LIMITS, TASK_STATUSES, TASK_STATUS_LABELS, isAssignedTo, taskNumber, type TaskView } from '../../shared/tasks.js';
@@ -161,7 +162,6 @@ const FILEBOX_STATE_LABELS: Record<FileboxState, string> = { open: '未処理', 
 
 const shortId = z.string().regex(/^[a-z0-9-]{1,64}$/);
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const fmtAddress = (a: Address) => (a.name ? `${a.name} <${a.address}>` : a.address);
 
 function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
   const body = clip(withQuoted ? r.text : withoutQuotedHistory(r.text), maxChars);
@@ -170,6 +170,7 @@ function messageView(r: ReceiptView, maxChars: number, withQuoted: boolean) {
     version: r.triage.version,
     receivedAt: r.receivedAt,
     from: fmtAddress(r.from),
+    ...(isUnreadable(r.from) ? { fromUnreadable: '差出人のアドレスを読み取れませんでした。from は、メールに書かれていた表記のままです。' } : {}),
     ...(r.viaGroup ? { viaGroup: true, originalFrom: r.originalFrom ? fmtAddress(r.originalFrom) : null } : {}),
     ...(r.replyTo && r.replyTo.length > 0 ? { replyTo: r.replyTo.map(fmtAddress) } : {}),
     to: r.to.map(fmtAddress),
@@ -422,6 +423,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
           const text = args.body.replace(/\r\n/g, '\n').trimEnd();
           let content: MailDraftContent;
           let notice: string | undefined;
+          let unread: UnreadEntry[] | undefined;
           const base = { bcc: '', replyTo: '', replyDue: '', dueSentence: false, note: '', clientToken: `${DRAFT_MARK}${randomBytes(16).toString('hex')}`, attachments: [] };
           if (args.replyTo) {
             // The message answered is read as the member reads it: a reply quotes it, so it needs the reading scope too.
@@ -440,6 +442,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
               reply: { receiptId: receipt.receiptId, threadId: receipt.threadId, mode },
             };
             notice = start.notice;
+            unread = start.unread;
           } else {
             const start = newDraft(options, args.mailboxId);
             const mailboxId = args.mailboxId ?? start.mailboxId;
@@ -451,6 +454,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
             needsApproval: (options.approvalMailboxIds ?? []).includes(made.content.mailboxId),
             next: '下書きを保存しました。送信はされていません。委員がアプリの「メール › 下書き」で開いて確かめ、送信します。',
             ...(notice ? { notice } : {}),
+            ...(unread ? { unreadAddresses: unread.map(({ label, written }) => `${label}：${written}`) } : {}),
           };
         }),
     );

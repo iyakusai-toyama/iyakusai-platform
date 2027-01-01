@@ -1,5 +1,7 @@
 import PostalMime, { addressParser, type Address as MimeAddress } from 'postal-mime';
 import type { Address } from '../../shared/api.js';
+import { HIDDEN_SENDER, NO_SENDER } from '../../shared/mailAddress.js';
+import { isMailAddress } from '../../shared/mailbox.js';
 import { htmlToText } from '../domain/sanitize.js';
 
 // Raw mail (RFC 5322, as Gmail stores it) to the fields the mailbox keeps. Charsets (ISO-2022-JP,
@@ -24,6 +26,7 @@ export interface ParsedMail {
   /** Message-ID without angle brackets, or null. */
   messageId: string | null;
   subject: string;
+  /** As for every address here: one that could not be read has `address` '' and the header's text in `name` (shared/mailAddress.ts). */
   from: Address;
   to: Address[];
   cc: Address[];
@@ -51,17 +54,44 @@ export class MailParseError extends Error {}
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
-function flatten(list: MimeAddress[] | MimeAddress | undefined): Address[] {
-  const out: Address[] = [];
-  for (const a of Array.isArray(list) ? list : list ? [list] : []) {
-    const members = a.group ? a.group : [a];
-    for (const m of members) {
-      const address = (m.address ?? '').trim().toLowerCase();
-      if (!address) continue;
-      out.push({ name: m.name?.replace(CONTROL, ' ').trim() || null, address });
-    }
-  }
-  return out.slice(0, MAX_ADDRESSES);
+/** Marks that change the direction of text: an entry shown as written must not read in another order than it was written. */
+const DIRECTION = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** `"ab."@mail.example` names the same mailbox as `ab.@mail.example`, the form the app writes to. */
+function withoutQuotes(address: string): string {
+  const quoted = /^"((?:[^"\\]|\\.)*)"@([^@]+)$/.exec(address);
+  if (!quoted) return address;
+  const plain = `${quoted[1]!.replace(/\\(.)/g, '$1')}@${quoted[2]!}`;
+  return isMailAddress(plain) ? plain : address;
+}
+
+/** One entry; null when it says nothing. Without an address, its name is the entry as written. */
+function entryOf(m: { name?: string; address?: string }): Address | null {
+  const address = withoutQuotes((m.address ?? '').trim().toLowerCase());
+  const name = m.name?.replace(CONTROL, ' ').trim() || null;
+  if (address) return { name, address };
+  const written = name?.replace(DIRECTION, '').trim();
+  return written ? { name: written, address: '' } : null;
+}
+
+const entriesOf = (list: MimeAddress[] | MimeAddress | undefined): Address[] =>
+  (Array.isArray(list) ? list : list ? [list] : []).flatMap((a) => (a.group ? a.group : [a])).flatMap((m) => entryOf(m) ?? []);
+
+/** Names an address, read or not. An entry without an @ (「各位」) has none to miss, and is left out. */
+const hasAddress = (a: Address) => a.address !== '' || a.name!.includes('@');
+
+const flatten = (list: MimeAddress[] | MimeAddress | undefined): Address[] => entriesOf(list).filter(hasAddress).slice(0, MAX_ADDRESSES);
+
+/** The first entry that could be read, else the first one as written. */
+const firstOf = (list: Address[]): Address | null => list.find((a) => a.address !== '') ?? list[0] ?? null;
+
+/**
+ * Who wrote the mail: From, or Sender when From has no address in it (`written`: From as the header has it). A From whose
+ * address could not be read stays what it says: another address in its place would hide that.
+ */
+function senderOf(from: Address | null, sender: Address | null, written: string): Address {
+  if (written.includes('@')) return from ?? { name: HIDDEN_SENDER, address: '' };
+  return sender?.address ? sender : (from ?? sender ?? { name: NO_SENDER, address: '' });
 }
 
 const ids = (value: string | undefined): string[] => {
@@ -86,7 +116,7 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
     throw new MailParseError('parse');
   }
   const header = (key: string) => email.headers.filter((h) => h.key === key).map((h) => h.value.trim()).filter(Boolean);
-  const from = flatten(email.from)[0] ?? flatten(email.sender)[0] ?? { name: '（差出人の記載なし）', address: '' };
+  const from = senderOf(firstOf(entriesOf(email.from)), firstOf(entriesOf(email.sender)), header('from')[0] ?? '');
   let html = email.html ?? null;
   if (html !== null && html.length > MAX_HTML) html = null;
   let text = email.text ?? (email.html ? htmlToText(email.html.slice(0, MAX_HTML)) : '');
@@ -105,7 +135,7 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
     inReplyTo: ids(email.inReplyTo)[0] ?? null,
     references: ids(email.references),
     replyTo: flatten(email.replyTo).slice(0, 10),
-    originalFrom: header('x-original-from').flatMap((v) => flatten(addressParser(v)))[0] ?? null,
+    originalFrom: firstOf(header('x-original-from').flatMap((v) => flatten(addressParser(v)))),
     listIds: header('list-id').slice(0, 10),
     deliveredTo: [...header('delivered-to'), ...header('x-original-to')].map((v) => v.replace(/^<|>$/g, '').toLowerCase()).slice(0, 20),
     loginCode: header('x-iyakusai-login-code').length > 0,

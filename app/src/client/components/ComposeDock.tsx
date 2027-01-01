@@ -164,6 +164,8 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     replyToReceiptId: c.reply?.receiptId ?? null,
     ...(again?.quote ? { quote: again.quote } : {}),
     ...(again?.viaGroupAddress ? { viaGroupAddress: again.viaGroupAddress } : {}),
+    // Who could not be read of the mail answered, as long as no one is in To.
+    ...(again?.unread && !c.to.trim() ? { notice: again.notice, unread: again.unread } : {}),
     ...(allowed ? {} : { notice: '下書きを書いたときの差出人からは、今は送信できません。差出人を選び直してください。' }),
   };
   return {

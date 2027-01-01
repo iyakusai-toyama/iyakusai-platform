@@ -30,6 +30,16 @@ describe('sign-in mail', () => {
     expect(signIn('お知らせ', '', 'notice@notbank.example')).toBe(false);
   });
 
+  it('looks for a listed sender in the whole text when its address could not be read (2027-01-01)', () => {
+    const unread = (name: string | null) => isSignInMail('お知らせ', '', '', ['bank.example'], name);
+    expect(unread('info@bank.example <notice@mail.bank.example>')).toBe(true);
+    expect(unread('bank@shop <NOTICE@BANK.EXAMPLE>')).toBe(true);
+    expect(unread('info@shop.example <notice@notbank.example>')).toBe(false);
+    expect(unread(null)).toBe(false);
+    // The name of a sender that was read says nothing of where the mail is from.
+    expect(isSignInMail('お知らせ', 'someone@shop.example', '', ['bank.example'], 'notice@bank.example')).toBe(false);
+  });
+
   it('leaves ordinary business mail alone, including passwords of attached files', () => {
     for (const [subject, text] of [
       ['見積書の送付', '資料のパスワードは別のメールでお送りします。'],

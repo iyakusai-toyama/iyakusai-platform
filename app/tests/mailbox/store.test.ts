@@ -81,6 +81,52 @@ describe('parsing raw mail', () => {
     expect(plain.replyTo).toEqual([]);
     expect(plain.originalFrom).toBeNull();
   });
+
+  it('keeps a sender whose address could not be read as it was written, and takes no address out of it (2027-01-01)', async () => {
+    const from = async (value: string, headers: string[] = []) => (await parseRawMail(rawMail({ from: value, headers }))).from;
+    for (const written of [
+      `system@${DOMAIN} <${OUTSIDE}>`,
+      `Tanaka@Sales <${OUTSIDE}>`,
+      `田中@営業部 <${OUTSIDE}>`,
+      `${OUTSIDE} via Forms <noreply@partner.example>`,
+      '.taro@partner.example',
+    ]) {
+      expect(await from(written), written).toEqual({ name: written, address: '' });
+    }
+    // Sender does not stand in for it: that would hide what From said. It does for a From without any address.
+    expect(await from(`system@${DOMAIN} <${OUTSIDE}>`, [`Sender: ${CONTACT}`])).toEqual({ name: `system@${DOMAIN} <${OUTSIDE}>`, address: '' });
+    expect(await from('田中', [`Sender: ${OUTSIDE}`])).toEqual({ name: null, address: OUTSIDE });
+    expect(await from('田中')).toEqual({ name: '田中', address: '' });
+    expect(await from('<>')).toEqual({ name: '（差出人の記載なし）', address: '' });
+    // Control characters in the address, and marks that turn the reading order, are not shown.
+    expect(await from('ta\x01ro@partner.example', [`Sender: ${OUTSIDE}`])).toEqual({ name: '（差出人を表示できません）', address: '' });
+    expect(await from(`Tanaka@Sales \u202e<${OUTSIDE}>`)).toEqual({ name: `Tanaka@Sales <${OUTSIDE}>`, address: '' });
+  });
+
+  it('reads the addresses people do write: quoted or encoded names with an @, and dots where they are not allowed', async () => {
+    const encoded = `=?UTF-8?B?${Buffer.from('田中@営業部').toString('base64')}?=`;
+    for (const [written, name, address] of [
+      [`"Tanaka@Sales" <${OUTSIDE}>`, 'Tanaka@Sales', OUTSIDE],
+      [`${encoded} <${OUTSIDE}>`, '田中@営業部', OUTSIDE],
+      [`"'${OUTSIDE}' via Group" <${CONTACT}>`, `'${OUTSIDE}' via Group`, CONTACT],
+      [`${OUTSIDE} <${OUTSIDE}>`, null, OUTSIDE],
+      ['taro.@partner.example', null, 'taro.@partner.example'],
+      ['ta..ro@partner.example', null, 'ta..ro@partner.example'],
+      // Without the quotes, which the form for sending does not take; they stay when the address needs them.
+      ['"taro."@partner.example', null, 'taro.@partner.example'],
+      ['"ta@ro"@partner.example', null, '"ta@ro"@partner.example'],
+    ] as const) {
+      expect((await parseRawMail(rawMail({ from: written }))).from, written).toEqual({ name, address });
+    }
+  });
+
+  it('keeps the unread entries of To, Cc, Reply-To and X-Original-From, but not words without an address', async () => {
+    const parsed = await parseRawMail(rawMail({ to: `Desk@Festival <${CONTACT}>, 各位, ${OUTSIDE}`, cc: 'Undisclosed recipients:;', headers: [`Reply-To: Help@Shop <help@partner.example>`, `X-Original-From: Help@Shop <help@partner.example>`] }));
+    expect(parsed.to).toEqual([{ name: `Desk@Festival <${CONTACT}>`, address: '' }, { name: null, address: OUTSIDE }]);
+    expect(parsed.cc).toEqual([]);
+    expect(parsed.replyTo).toEqual([{ name: 'Help@Shop <help@partner.example>', address: '' }]);
+    expect(parsed.originalFrom).toEqual({ name: 'Help@Shop <help@partner.example>', address: '' });
+  });
 });
 
 describe('committee addresses', () => {
@@ -120,6 +166,9 @@ describe('committee addresses', () => {
     expect(await route({ to: PERSONAL, subject: '[adm] [sps] ご協賛について' }, 'backfill')).toEqual(['sponsorship', 'adm']);
     // A tag left behind a "Re:" is not proof of delivery through the group.
     expect(await route({ to: PERSONAL, subject: 'Re: [sps] ご協賛について' }, 'backfill')).toEqual([]);
+    // An address that could not be read still names the mailbox it is written for.
+    expect(await route({ to: `Desk@Festival <${CONTACT}>`, deliveredTo: COLLECTOR })).toEqual(['contact']);
+    expect(await route({ to: `Desk@Festival <${CONTACT}>` }, 'backfill')).toEqual(['contact']);
     const toCcFromOnly = testMailboxConfig('unused', { backfillUseGroupDelivery: false });
     expect(await route({ to: PERSONAL, listId: `<contact.${DOMAIN}>` }, 'backfill', toCcFromOnly)).toEqual([]);
   });

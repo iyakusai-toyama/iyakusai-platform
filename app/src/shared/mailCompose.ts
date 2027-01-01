@@ -1,5 +1,6 @@
 import type { Address, ReceiptView } from './api.js';
 import { withoutGroupFooter } from './groupFooter.js';
+import { addressesIn, fmtAddress, isUnreadable } from './mailAddress.js';
 import type { MailSendOptions } from './mailbox.js';
 import { legacyMailSignature, locateSignature, mailSignature, replaceDraftSignature, STANDARD_SIGNATURE_ID, STANDARD_SIGNATURE_NAME } from './signature.js';
 import { fmtDate } from './fmtDate.js';
@@ -9,6 +10,18 @@ import { fmtDate } from './fmtDate.js';
 // 2026-12-18: a draft an AI assistant makes (server/mcp/) starts with the same text as one made on the screen.
 
 export type ComposeMode = 'new' | 'reply' | 'replyAll';
+
+/** An entry of the mail answered whose address could not be read, to put an address of it in the field by hand. */
+export interface UnreadEntry {
+  /** What it was in the mail (差出人, 返信先, …). */
+  label: string;
+  /** As the mail wrote it. */
+  written: string;
+  /** The addresses standing in it, for a person to choose from. */
+  addresses: string[];
+  /** The field of the reply it is missing from. */
+  field: 'to' | 'cc';
+}
 
 export interface ComposeDraft {
   mailboxId: string;
@@ -25,13 +38,13 @@ export interface ComposeDraft {
    * back to it only reaches the committee, so the form says so, and the check before sending warns when it is in To.
    */
   viaGroupAddress?: string;
-  /** Said above the form: the author of the mail being answered is not known (its group rewrote From). */
+  /** Said above the form: the author of the mail being answered is not known (its group rewrote From, or its address could not be read). */
   notice?: string;
+  /** A reply: who is missing from its fields, or to be checked, because an address could not be read (2027-01-01). */
+  unread?: UnreadEntry[];
   /** A reply: the message answered, quoted under the text (a Bot draft put in later keeps it). */
   quote?: string;
 }
-
-const fmtAddress = (a: Address) => (a.name ? `${a.name} <${a.address}>` : a.address);
 
 /**
  * The committee's standard signature: its shape, made from what the server says (2026-11-10; each person sets their
@@ -184,6 +197,8 @@ export function newDraft(options: MailSendOptions, mailboxId?: string, fromBot?:
  * A group's own address in From is never where an answer goes (2026-11-27: a reply to "'名前' via システム課"
  * <system@…> went back to the committee's own group and never reached the sender outside). When the author is not
  * known, To is left empty with a notice. With a Bot draft, its subject and body replace the empty start.
+ * An entry whose address could not be read (mailAddress.ts) is never put in a field: the notice says so, and `unread`
+ * gives its text and the addresses in it, for the person to choose.
  */
 export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode: 'reply' | 'replyAll', fromBot?: { subject: string; body: string }): ComposeDraft {
   const lower = (a: Address) => a.address.toLowerCase();
@@ -199,18 +214,20 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
   const skip = new Set([sender, ...options.from.map((f) => f.address.toLowerCase()), ...(options.bcc ? [options.bcc.toLowerCase()] : [])]);
   // A reply to the committee's own message from the same address goes to whom it was sent; any other, to its sender.
   // Mail a group passed on carries the group's address in From but was written by someone else: never "own" mail.
-  const back = !receipt.viaGroup && receipt.from.address.toLowerCase() === sender ? receipt.to.filter((a) => !skip.has(lower(a))) : [];
+  const read = (a: Address) => a.address !== '';
+  const own = !receipt.viaGroup && read(receipt.from) && lower(receipt.from) === sender;
+  const back = own ? receipt.to.filter((a) => read(a) && !skip.has(lower(a))) : [];
   const group = receipt.viaGroup ? lower(receipt.from) : null;
-  const answerable = (a: Address) => !skip.has(lower(a)) && lower(a) !== group;
+  const answerable = (a: Address) => read(a) && !skip.has(lower(a)) && lower(a) !== group;
   const asked = (receipt.replyTo ?? []).filter(answerable);
   const author = receipt.originalFrom && answerable(receipt.originalFrom) ? [receipt.originalFrom] : [];
-  const to = back.length > 0 ? back : asked.length > 0 ? asked : author.length > 0 ? author : group ? [] : [receipt.from];
+  const to = back.length > 0 ? back : asked.length > 0 ? asked : author.length > 0 ? author : group || !read(receipt.from) ? [] : [receipt.from];
   const toKeys = new Set(to.map(lower));
   const cc =
     mode === 'replyAll'
       ? [...receipt.to, ...receipt.cc].filter((a, i, all) => {
           const k = lower(a);
-          return !skip.has(k) && !toKeys.has(k) && all.findIndex((b) => lower(b) === k) === i;
+          return read(a) && !skip.has(k) && !toKeys.has(k) && all.findIndex((b) => lower(b) === k) === i;
         })
       : [];
   const subject = /^\s*re\s*[:：]/i.test(receipt.subject) ? receipt.subject : `Re: ${receipt.subject}`;
@@ -220,6 +237,15 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
     .slice(0, 300)
     .map((l) => `> ${l}`)
     .join('\n');
+  const entries = (field: UnreadEntry['field'], label: string, list: Address[]): UnreadEntry[] =>
+    list.filter(isUnreadable).map((a) => ({ label, written: a.name!, addresses: addressesIn(a.name!).filter((x) => !skip.has(x) && x !== group), field }));
+  const unread = [
+    ...(own
+      ? entries('to', '宛先', receipt.to)
+      : [...entries('to', '差出人', [receipt.from]), ...entries('to', '返信先', receipt.replyTo ?? []), ...entries('to', '元の差出人', receipt.originalFrom ? [receipt.originalFrom] : [])]),
+    ...(mode === 'replyAll' ? [...(own ? [] : entries('cc', '宛先', receipt.to)), ...entries('cc', 'CC', receipt.cc)] : []),
+  ].filter((e, i, all) => all.findIndex((x) => x.field === e.field && x.written === e.written) === i);
+  const notice = replyNotice(receipt, { to: to.length > 0, asked: asked.length > 0, own, group: !!group, unread });
   const mailboxId = from?.mailboxId ?? '';
   const quote = `${fmtDate(receipt.receivedAt)} ${fmtAddress(receipt.from)}:\n${quoted}\n`;
   // A subject too long to send stays whole: the form says so before sending, and the person shortens it.
@@ -233,10 +259,36 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
     replyToReceiptId: receipt.receiptId,
     quote,
     ...(group ? { viaGroupAddress: group } : {}),
-    ...(group && to.length === 0
-      ? {
-          notice: `元のメールはグループ（${receipt.from.address}）経由のため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。`,
-        }
-      : {}),
+    ...(notice ? { notice } : {}),
+    ...(unread.length > 0 ? { unread } : {}),
   };
+}
+
+/** What a reply says above its fields when someone is missing from them, or To is not the sender as read; null when nothing is. */
+function replyNotice(receipt: ReceiptView, r: { to: boolean; asked: boolean; own: boolean; group: boolean; unread: UnreadEntry[] }): string | null {
+  const inTo = r.unread.some((e) => e.field === 'to');
+  const said: string[] = [];
+  if (!r.to && r.own) {
+    if (inTo) said.push('元のメールの宛先のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。');
+  } else if (!r.to && r.group) {
+    said.push(
+      inTo
+        ? `元のメールはグループ（${receipt.from.address}）経由で、差出人のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。`
+        : `元のメールはグループ（${receipt.from.address}）経由のため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。`,
+    );
+  } else if (!r.to) {
+    said.push(inTo ? '元のメールの差出人のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。' : '元のメールの差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。');
+  } else if (inTo && r.own) {
+    said.push('元のメールの宛先に、アドレスを読み取れなかった人がいます。次の表記の人は、宛先に入っていません。');
+  } else if (isUnreadable(receipt.from)) {
+    said.push(`元のメールの差出人のアドレスを読み取れませんでした。宛先には、そのメールに書かれていた${r.asked ? '返信先' : '元の差出人'}が入っています。相手のアドレスか確認してください。`);
+  } else if (inTo) {
+    said.push(
+      r.asked
+        ? '元のメールの返信先に、アドレスを読み取れなかったものがあります。次の表記の相手は、宛先に入っていません。'
+        : '元のメールに書かれていた返信先のアドレスを読み取れませんでした。宛先には、代わりにそのメールの差出人のアドレスが入っています。',
+    );
+  }
+  if (r.unread.some((e) => e.field === 'cc')) said.push('アドレスを読み取れなかった人は、CC に入っていません。');
+  return said.join('') || null;
 }

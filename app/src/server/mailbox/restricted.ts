@@ -30,9 +30,16 @@ const SUBJECT = new RegExp(
 /** A code word and, close after it, four to eight digits. */
 const CODE = /((確認|認証|ログイン|セキュリティ) ?コード|ワンタイム|verification code|security code|log ?in code|one[- ]?time (code|password)|passcode)\D{0,20}\d{4,8}(?!\d)/i;
 
-export function isSignInMail(subject: string, fromAddress: string, text: string, senderDomains: readonly string[]): boolean {
-  const domain = fromAddress.slice(fromAddress.lastIndexOf('@') + 1).toLowerCase();
-  if (senderDomains.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
+/** The domains of a sender: its address's, or every one written in an entry whose address could not be read. */
+export function domainsOfSender(fromAddress: string, fromName: string | null): string[] {
+  if (fromAddress !== '') return [fromAddress.slice(fromAddress.lastIndexOf('@') + 1).toLowerCase()];
+  return [...(fromName ?? '').matchAll(/@([^\s<>()[\]",;:@'’]+)/g)].map((m) => m[1]!.replace(/\.+$/, '').toLowerCase());
+}
+
+/** `fromName` counts only when the address could not be read (shared/mailAddress.ts): a bank's mail stays hidden then too. */
+export function isSignInMail(subject: string, fromAddress: string, text: string, senderDomains: readonly string[], fromName: string | null = null): boolean {
+  const from = domainsOfSender(fromAddress, fromName);
+  if (senderDomains.some((d) => from.some((domain) => domain === d || domain.endsWith(`.${d}`)))) return true;
   return SUBJECT.test(subject) || CODE.test(subject) || CODE.test(text);
 }
 

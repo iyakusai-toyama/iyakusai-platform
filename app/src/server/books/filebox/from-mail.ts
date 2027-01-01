@@ -44,10 +44,11 @@ const SENDER_MAX = 200;
 
 /**
  * 「件名」（差出人） of the mail, whole (one longer than any real one ends with 「…」). The address is left out: the memo is
- * read by more people than the mail.
+ * read by more people than the mail. So is a sender whose address could not be read: its name holds the address as written.
  */
 export function mailMemo(mail: Pick<ReceiptView, 'subject' | 'from' | 'originalFrom'>): string {
-  const sender = cut((mail.originalFrom ?? mail.from).name ?? '', SENDER_MAX);
+  const author = mail.originalFrom ?? mail.from;
+  const sender = author.address === '' && author.name?.includes('@') ? '' : cut(author.name ?? '', SENDER_MAX);
   return `メール「${cut(mail.subject, SUBJECT_MAX)}」${sender ? `（${sender}）` : ''}の添付`;
 }
 
