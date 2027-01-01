@@ -5,6 +5,7 @@ import { AssistantServiceClient } from '../../src/server/assistant/client.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { parseTaskBridge } from '../../src/server/tasks/bridge.js';
+import { jstDate } from '../../src/shared/calendar.js';
 import { EDITOR_A, EDITOR_C, TEST_HOST, TEST_PORT, VIEWER_B, seedState } from '../helpers.js';
 import { startAssistantFake, OUTSIDER_ACTOR, type AssistantFake } from '../assistant-fake.js';
 
@@ -126,6 +127,45 @@ describe('access and feature state', () => {
     const res = await call(EDITOR_A, 'GET', '/api/assistant/summary');
     expect(res.status).toBe(503);
     expect(res.json.error).toBe('ASSISTANT_UNAVAILABLE');
+  });
+});
+
+describe('what the AI was used for (contract §13)', () => {
+  const copy = () => {
+    const now = new Date();
+    return {
+      updatedAt: now.toISOString(),
+      usdJpy: 160,
+      sources: { bot: '2026-07-13', minutes: null },
+      rows: [{ date: jstDate(now), use: '/ask', model: 'm1', calls: 2, tokensIn: 30, tokensOut: 4, usd: 0.5, user: '合成 花子' }],
+    };
+  };
+
+  it('answers the figures of the period asked for, 28 days when none is, as the bound actor', async () => {
+    fake.usage = copy();
+    const res = await call(EDITOR_A, 'GET', '/api/assistant/usage');
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ days: 28, usage: { usdJpy: 160, stale: false, totals: { calls: 2, tokensIn: 30, tokensOut: 4, usd: 0.5 }, uses: [{ key: '/ask', calls: 2 }] } });
+    expect(res.json.usage.daily).toHaveLength(28);
+    expect(res.raw).not.toContain('花子');
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/usage?days=90')).json.usage.daily).toHaveLength(90);
+    expect(fake.calls.at(-1)).toMatchObject({ path: '/api/integration/v1/assistant/usage', actor: 'user-member-a1' });
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/usage?days=8')).status).toBe(400);
+  });
+
+  it('has no figures from a Bot host before this screen, one just started, or an answer of another shape', async () => {
+    for (const usage of [undefined, null, { ...copy(), rows: 'x' }]) {
+      fake.usage = usage;
+      const res = await call(EDITOR_A, 'GET', '/api/assistant/usage');
+      expect([res.status, res.json.usage]).toEqual([200, null]);
+    }
+  });
+
+  it('is for the committee, and says so when the Bot host is down', async () => {
+    fake.usage = copy();
+    expect((await call(VIEWER_B, 'GET', '/api/assistant/usage')).status).toBe(403);
+    fake.fault = 'unavailable';
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/usage')).json.error).toBe('ASSISTANT_UNAVAILABLE');
   });
 });
 

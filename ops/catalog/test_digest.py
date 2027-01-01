@@ -142,6 +142,14 @@ class WeeklyDigest(unittest.TestCase):
     def last_run(self) -> dict:
         return json.loads((self.base / "state/digest-live/last-run.json").read_text(encoding="utf-8"))
 
+    def test_questions_to_the_ai_are_recorded_as_the_digest(self):
+        usage = self.base / "catalog.jsonl"
+        self.config["summaries"]["usage_file"] = str(usage)
+        self.say("decided: 机は 3,000円で借りる")
+        self.assertEqual(self.run_once(), 0)
+        lines = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({(line["command"], line["model"], line["in"]) for line in lines}, {("catalog.digest", "large", 100)})
+
     def test_new_posts_become_a_section_and_old_lines_stay(self):
         self.say("done: 前に読んだ分", day=1, ts=(START - dt.timedelta(hours=1)).isoformat(), id=str(snowflake(START - dt.timedelta(hours=1))))
         self.say("decided: 机は 3,000円で借りる")

@@ -40,6 +40,8 @@ export interface AssistantFake {
   complete: (jobId: string, result: AssistantJobResult) => void;
   /** What the candidate list says about finding candidates (2026-12-07); any value, to test the app's check. */
   screening: unknown;
+  /** The Bot's copy of what the AI was used for (2027-01-01); any value, or undefined for a Bot host before it (404). */
+  usage: unknown;
   /** Fields laid over the listed candidate (2026-12-12), to test what the app passes on from a newer or older Bot. */
   candidatePatch: Record<string, unknown>;
   close: () => Promise<void>;
@@ -92,7 +94,7 @@ export async function startAssistantFake(): Promise<AssistantFake> {
   const files = new Map<string, FakeFile>();
   const calls: AssistantFakeCall[] = [];
   const nonces = new Set<string>();
-  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0, screening: FAKE_SCREENING as unknown, candidatePatch: {} as Record<string, unknown> };
+  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0, screening: FAKE_SCREENING as unknown, usage: undefined as unknown, candidatePatch: {} as Record<string, unknown> };
 
   const app: FastifyInstance = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   app.removeContentTypeParser('application/json');
@@ -141,6 +143,9 @@ export async function startAssistantFake(): Promise<AssistantFake> {
 
   app.get(`${base}/meta`, async () => FAKE_META);
   app.get(`${base}/summary`, async () => ({ pendingCandidates: 2, reminders: { overdue: 1, today: 3, upcoming7d: 4 } }));
+  app.get(`${base}/usage`, async (_request, reply) =>
+    state.usage === undefined ? reply.code(404).send(error('NOT_FOUND', 'API が見つかりません。')) : { usage: state.usage },
+  );
   // AI model switch (2026-11-21): "glm-5.3" is applied at once (200), any other model is left pending (202).
   app.post(`${base}/ai-model`, async (request, reply) => {
     const body = request.body as { clientOperationId: string; model: string };
@@ -320,6 +325,12 @@ export async function startAssistantFake(): Promise<AssistantFake> {
     },
     set screening(value: unknown) {
       state.screening = value;
+    },
+    get usage() {
+      return state.usage;
+    },
+    set usage(value: unknown) {
+      state.usage = value;
     },
     get candidatePatch() {
       return state.candidatePatch;

@@ -123,6 +123,11 @@ export class AssistantServiceClient {
     return this.call<AssistantSummary>(actor, 'GET', '/summary').then((a) => a.body);
   }
 
+  /** What the AI was used for (contract §13); its shape is checked by the route. */
+  usage(actor: string): Promise<unknown> {
+    return this.call<{ usage?: unknown }>(actor, 'GET', '/usage').then((a) => a.body?.usage ?? null);
+  }
+
   members(actor: string): Promise<AssistantMemberListResponse> {
     return this.call<AssistantMemberListResponse>(actor, 'GET', '/members').then((a) => a.body);
   }

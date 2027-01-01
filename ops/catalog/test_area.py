@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -86,6 +87,15 @@ class WeeklyAreas(unittest.TestCase):
         self.assertIn("今の姿を控えた（次の回から書き足す）：2026", self.page("raw/エリア別目録の更新状況.md"))
         self.assertEqual(self.run_once(), 0)
         self.assertEqual((self.page(), self.asked()), (PAGE, ""))
+
+    def test_questions_to_the_ai_are_recorded_as_the_area_catalog(self):
+        usage = self.base / "catalog.jsonl"
+        self.config["areas"]["usage_file"] = str(usage)
+        self.run_once()
+        self.drive.file("見積.txt", "机", modified=WHEN)
+        self.assertEqual(self.run_once(), 0)
+        lines = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({(line["command"], line["model"], line["in"]) for line in lines}, {("catalog.area", "large", 100)})
 
     def test_new_moved_and_missing_files_are_added_as_a_section(self):
         moving = self.drive.file("予算案.txt", "予算")

@@ -44,6 +44,7 @@
     ],
     "environment": {"CLAUDE_CONFIG_DIR": "/path/to/claude-config"},
     "health_file": "/path/to/ai-health.json",
+    "usage_file": "/path/to/ai-usage/catalog.jsonl",
     "min_available_mb": 1000,
     "max_documents": 40,
     "max_chars": 40000,

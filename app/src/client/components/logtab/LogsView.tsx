@@ -6,6 +6,7 @@ import type { Office } from '../../useOffice';
 import { isBotDisabled } from '../bot/botSections';
 import { RecentJobs } from '../bot/RecentJobs';
 import { LoadStatus } from '../LoadStatus';
+import { AiUsageView } from './AiUsageView';
 import { ArchiveAccessEditor } from './ArchiveAccessEditor';
 import { GchatView } from './GchatView';
 import { SiteStatsView } from './SiteStatsView';
@@ -14,8 +15,8 @@ import { shownLogsSection, type LogsRoute } from './logsRoute';
 import './logs.css';
 
 // The records to read back (ログ, 2026-12-08; ../../../../docs/logs.md): the Bot's requests (every member's, as the Bot tab
-// lists them), the past chat logs (their readers only), the changes to the system in production (システムの更新, 2026-12-12)
-// and the public website's figures (Webサイトの閲覧数, 2026-12-25). Each is a screen of 事務 with its own place in that row
+// lists them), the past chat logs (their readers only), the changes to the system in production (システムの更新, 2026-12-12),
+// the public website's figures (Webサイトの閲覧数, 2026-12-25) and what the AI was used for (AI の使用量, 2027-01-01). Each is a screen of 事務 with its own place in that row
 // (2026-12-28; until then they were behind one ログ with buttons of its own). Above each, the ways to the other records,
 // which stay where they are (決定の記録・送信箱・ログインの記録).
 
@@ -41,6 +42,11 @@ export function LogsView({ route, refresh, onNavigate, onOpenBotJob, office, els
   const loadBot = useCallback((signal: AbortSignal) => api<unknown>('GET', '/api/assistant/meta', undefined, signal), []);
   const bot = useLoader(loadBot);
   const botOff = bot.error && (isBotDisabled(bot.error) || bot.error.status === 403) ? bot.error : null;
+  const botOffNote = botOff && (
+    <p className="status error" role="alert" data-testid="logs-bot-off">
+      {isBotDisabled(botOff) ? 'Bot 機能は有効になっていません。' : botOff.message}
+    </p>
+  );
 
   const shown = shownLogsSection(route, meta.data);
   const others = [
@@ -75,6 +81,12 @@ export function LogsView({ route, refresh, onNavigate, onOpenBotJob, office, els
         </section>
       )}
 
+      {shown === 'ai' && (
+        <section className="logs-body" aria-label="AI の使用量" data-section="ai">
+          {botOffNote ?? <AiUsageView refresh={refresh} />}
+        </section>
+      )}
+
       {shown === 'site' && (
         <section className="logs-body" aria-label="Webサイトの閲覧数" data-section="site">
           {!site.data && <LoadStatus loader={site} what="Webサイトの閲覧数" />}
@@ -97,11 +109,7 @@ export function LogsView({ route, refresh, onNavigate, onOpenBotJob, office, els
               文書
             </button>
           </div>
-          {botOff && (
-            <p className="status error" role="alert" data-testid="logs-bot-off">
-              {isBotDisabled(botOff) ? 'Bot 機能は有効になっていません。' : botOff.message}
-            </p>
-          )}
+          {botOffNote}
           {!botOff && (
           <RecentJobs
             key={botKind}

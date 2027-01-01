@@ -695,8 +695,8 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
   .global-nav > ul > li > a { padding: 0 10px; }
 }
 /* 事務 (2026-12-28): the row of its screens under the tabs (OfficeNav), on one line at every width. Lower than the tabs and
-   on a sunken ground, so the two levels read apart. Ten screens need about 1060px as drawn here and 980px with the
-   gaps closed (1080px and narrower); where the nav is narrower still the row scrolls sideways with the same ‹ › as the tabs. It scrolls away with the page: what sticks at --tabs-h is not moved.
+   on a sunken ground, so the two levels read apart. Eleven screens need about 1170px as drawn here, 1081px with the
+   gaps closed (1190px and narrower) and 993px on the computers of 1000–1099px; where the nav is narrower still the row scrolls sideways with the same ‹ › as the tabs. It scrolls away with the page: what sticks at --tabs-h is not moved.
    45px with its line. */
 .office-nav { background: var(--surface-sunken); border-bottom: 1px solid var(--line); }
 .office-nav > ul { list-style: none; max-width: 1680px; margin: 0 auto; padding: 0 12px; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: none; }
@@ -714,10 +714,13 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 @media (min-width: 901px) {
   .office-nav + .layout { min-height: calc(100dvh - 60px - var(--tabs-h) - 45px); }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1190px) {
   .office-nav > ul { padding: 0; gap: 0; }
   .office-nav a { padding-inline: 12px; }
   .office-nav .count-badge { left: calc(100% - 12px); }
+}
+@media (min-width: 1000px) and (max-width: 1099px) {
+  .office-nav a { padding-inline: 8px; }
 }
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }

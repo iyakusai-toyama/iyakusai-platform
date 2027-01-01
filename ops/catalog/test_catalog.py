@@ -388,6 +388,20 @@ class DailyUpdate(unittest.TestCase):
         self.assertEqual(self.rows("fulltext/summaries/perdoc_由来.tsv")["2026/資料/見積.txt"]["model"], "fake-1")
         self.assertFalse(self.exists("fulltext/summaries/perdoc/2026/資料/自動の一覧.txt.md"))
 
+    def test_each_question_to_the_ai_is_recorded_for_the_usage_screen(self):
+        self.to_summarize(見積="", 一度目="うっかり", 無言="無言")
+        usage = self.base / "ai-usage" / "catalog.jsonl"
+        self.config["summaries"]["usage_file"] = str(usage)
+        self.run_update()
+        lines = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(line["command"], line["model"], line["in"], line["out"]) for line in lines], [("catalog.summary", "fake-1", 100, 20)] * 3)
+        self.assertRegex(lines[0]["ts"], r"\+09:00$")
+
+    def test_usage_that_cannot_be_recorded_does_not_stop_the_summaries(self):
+        self.to_summarize(見積="")
+        self.config["summaries"]["usage_file"] = str(self.base / "backup" / "state" / "status.json" / "catalog.jsonl")
+        self.assertEqual(self.run_update()[1]["steps"]["要約"]["summarized"], 1)
+
     def test_amount_that_is_not_in_the_document_is_corrected_or_flagged(self):
         self.to_summarize(一度目="うっかり", 二度目も="がんこ")
         _, report = self.run_update()

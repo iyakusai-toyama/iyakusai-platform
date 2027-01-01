@@ -48,7 +48,10 @@ from .screening_store import BACKLOG_META, ScreeningStore, is_done, without_mark
 log = logging.getLogger("iyakusai.screening")
 
 # 純テキスト生成なのでツールは全部止める。禁止リストは ai_provider.ONESHOT_DENIED_TOOLS の 1 か所(2026-11-03)。
-from .ai_provider import ONESHOT_DENIED_TOOLS as DENIED_TOOLS, STRICT_MCP_ARGS, child_env  # noqa: E402
+from .ai_provider import (  # noqa: E402
+    ONESHOT_DENIED_TOOLS as DENIED_TOOLS, STRICT_MCP_ARGS, _used_model, child_env,
+)
+from .usage_log import record_cli_call  # noqa: E402
 STATUS_LABELS = {"todo": "未着手", "in_progress": "進行中", "blocked": "保留", "done": "完了"}
 STATE_LABELS = {"new": "未投稿", "publishing": "投稿中", "posted": "承認待ち", "creating": "起票中",
                 "created": "起票済み", "rejected": "不要", "returned": "差し戻し", "revised": "修正版あり",
@@ -189,6 +192,9 @@ def ask_claude(prompt: str, conf: dict) -> str:
         outer = json.loads(raw)
     except ValueError as e:
         raise RuntimeError(f"CLI の出力が JSON ではありません: {raw[:200]!r}") from e
+    if conf.get("usage_file"):
+        record_cli_call(Path(conf["usage_file"]).expanduser(), "screening",
+                        _used_model(outer) or conf.get("model", "opus"), outer)
     if outer.get("is_error") or outer.get("subtype") not in (None, "success"):
         raise RuntimeError(f"CLI がエラーを返しました: {str(outer.get('result'))[:300]}")
     return str(outer.get("result") or "")
