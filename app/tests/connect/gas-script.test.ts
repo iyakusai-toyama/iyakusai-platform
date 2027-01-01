@@ -155,6 +155,22 @@ describe('the script', () => {
     expect(h.sent.map((m) => textOf(m.raw).split('\n')[0])).toEqual(['合成商店 様', '合成薬局 様']);
   });
 
+  it('sends a receipt to one person only, with nothing of the answers but a name', async () => {
+    const event = (group: string, address: string, row = 7) => ({
+      values: ['2027/01/01 12:00:00', group, address],
+      namedValues: { 団体名: [group], メールアドレス: [address] },
+      range: { getRow: () => row, getSheet: () => ({ getSheetId: () => 12 }) },
+    });
+    for (const address of ['a@partner.example, b@partner.example', 'a@partner.example、b@partner.example', 'a@partner.example\nb@partner.example', '合成 <a@partner.example>', 'dantai'])
+      await expect(run(KEYS(), [], (s) => s.sendFormReceipt(event('合成商店', address)))).rejects.toThrow('7 行目の回答は、メールアドレスを 1 人分として読めない');
+    expect(h.sent).toHaveLength(0);
+    await run(KEYS(), [], (s) => s.sendFormReceipt(event('合成商店\n\n至急ご確認ください', 'a@partner.example')));
+    await arrived(1);
+    await run(KEYS(), [], (s) => s.sendFormReceipt(event('当選 https://trap.example/', 'b@partner.example', 8)));
+    await arrived(2);
+    expect(h.sent.map((m) => textOf(m.raw).split('\n')[0])).toEqual(['合成商店 至急ご確認ください 様', 'お申し込みを受け付けました。']);
+  });
+
   it('has one line for the address of the app, which the settings fill in', () => {
     expect(SCRIPT.split('https://app.example.org')).toHaveLength(2);
   });

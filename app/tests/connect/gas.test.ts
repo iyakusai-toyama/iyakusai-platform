@@ -55,10 +55,14 @@ describe('a connection', () => {
     expect(made.json.key).toMatch(/^gc_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$/);
     const mine = await settings(member);
     expect(mine.accounts).toEqual([{ kind: 'mail', id: 'sponsorship', name: expect.any(String), automatic: true }]);
-    expect(mine.connections).toMatchObject([{ name: '出展申込の受付', mode: 'confirm', mine: true, active: true, mayAutomatic: true, mayTakeOver: false, reason: null, waiting: 0, recent: [] }]);
+    expect(mine.connections).toMatchObject([{ name: '出展申込の受付', mode: 'confirm', mine: true, active: true, mayAutomatic: true, mayTakeOver: false, mayDelete: true, reason: null, waiting: 0, recent: [] }]);
     expect(JSON.stringify(mine)).not.toContain(made.json.key.split('.')[1]);
-    expect((await settings(chair)).connections).toEqual([]);
-    expect((await change(chair, made.json.connection.id, { action: 'rotate' })).status).toBe(404);
+    const other = await h.signIn(OTHER, '21000003');
+    expect((await settings(other)).connections).toEqual([]);
+    for (const body of [{ action: 'rotate' }, { action: 'delete' }, { action: 'takeover' }, { action: 'mode', mode: 'automatic' }]) expect((await change(other, made.json.connection.id, body)).status).toBe(404);
+    // Those who give the rights see it and may stop it, and nothing else.
+    expect((await settings(chair)).connections).toMatchObject([{ id: made.json.connection.id, mine: false, active: true, mayTakeOver: false, mayDelete: true, recent: null }]);
+    for (const body of [{ action: 'rotate' }, { action: 'takeover' }, { action: 'mode', mode: 'automatic' }]) expect((await change(chair, made.json.connection.id, body)).status).toBe(404);
     // Nobody makes one for a mailbox they cannot send from.
     expect((await h.call('POST', PATH, { cookie: member.cookie, body: { name: 'x', kind: 'mail', accountId: 'contact', mode: 'confirm' } })).status).toBe(403);
   });
@@ -87,6 +91,17 @@ describe('a connection', () => {
     const [left] = (await queue(member)).waiting;
     expect((await send(member, left!, { ...MAIL, to: [MAIL.to] })).status).toBe(200);
     await eventually(() => expect(h.sent).toHaveLength(1));
+  });
+
+  it('is stopped by those who give the rights when its key got out, and what waited stays', async () => {
+    const { chair, member } = await h.people('direct');
+    const { id, key } = await make(member, { mode: 'confirm' });
+    expect((await mail(key)).status).toBe(202);
+    expect((await change(chair, id, { action: 'delete' })).json).toEqual({ connection: null });
+    expect((await mail(key)).status).toBe(401);
+    expect((await settings(member)).connections).toEqual([]);
+    expect((await queue(member)).waiting).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
   });
 
   it('says what is wrong with a request, in words for its log', async () => {
@@ -286,7 +301,7 @@ describe('looked at by a person first', () => {
     expect((await many(member, 'send', [a, b, c, d])).json).toEqual({ done: 2 });
     await eventually(() => expect(h.sent).toHaveLength(3));
     expect((await queue(member)).waiting).toEqual([]);
-    await eventually(async () => expect((await settings(member)).connections[0]!.recent.map((r) => r.status).sort()).toEqual(['discarded', 'sent', 'sent', 'sent']));
+    await eventually(async () => expect((await settings(member)).connections[0]!.recent!.map((r) => r.status).sort()).toEqual(['discarded', 'sent', 'sent', 'sent']));
   });
 
   it('is there for everyone who sends from the mailbox, and for nobody else', async () => {
@@ -385,7 +400,7 @@ it('goes on with one who sends without an approval when its member has left, and
   expect((await queue(other)).waiting).toEqual([]);
   // Nobody sends without one: whoever gives the right is told, and sees that it stands still.
   await eventually(() => expect(h.notices.at(-1)!.text).toContain('担当を引き継ぐと'));
-  expect((await settings(chair)).connections).toMatchObject([{ id, active: false, mayTakeOver: false, waiting: 1 }]);
+  expect((await settings(chair)).connections).toMatchObject([{ id, active: false, mayTakeOver: false, mayDelete: true, waiting: 1 }]);
   expect((await change(chair, id, { action: 'takeover' })).status).toBe(404);
   await h.grant(chair, { userId: other.id, mailboxId: 'sponsorship', send: true });
   expect((await queue(other)).waiting).toHaveLength(1);

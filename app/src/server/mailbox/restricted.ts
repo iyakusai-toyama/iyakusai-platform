@@ -2,7 +2,8 @@
 // notices. Whoever reads one can take over the account it is for, and every committee member reads the
 // mailbox, so only access administrators see these messages; others see that one arrived and from whom.
 // The test looks at the subject, a code next to its name in the text, and the sender's domain
-// (restrictedSenderDomains in the mailbox configuration, e.g. the committee's banks).
+// (restrictedSenderDomains in the mailbox configuration, e.g. the committee's banks). The collector for the shared
+// Drive (gas/mail/collect_mail.gs) has the same words and leaves the subject and the text out (2027-01-01).
 
 import { domainsIn } from '../../shared/mailAddress.js';
 

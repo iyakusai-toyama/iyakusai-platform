@@ -86,7 +86,7 @@
 
 GAS の設置のしかたは [deployment.md](deployment.md) §6。
 
-資料の検索のために Gmail を JSONL として保存する GAS（[`gas/mail/collect_mail.gs`](../gas/mail/collect_mail.gs)）は、これとは別のものです。
+資料の検索のために Gmail を JSONL として保存する GAS（[`gas/mail/collect_mail.gs`](../gas/mail/collect_mail.gs)）は、これとは別のものです。保存先の共有ドライブは委員が読めるので、認証メール（§4 と同じ見分け方）は件名と本文を保存しません（2027-01-01）。見分け方を直すときは `restricted.ts` と両方を直し、Apps Script のほうは手で入れ替えます。
 
 ## 6. 保存
 

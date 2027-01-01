@@ -35,19 +35,38 @@ class WebApp {
   /** Replaces what the person wrote. */
   handler: ((event: GasEventMessage) => void) | null = null;
   busy = false;
+  /** What prepareSheet kept; null: it was not run. */
+  sheetId: string | null = null;
   private readonly seen = new Map<string, string>();
 
   post(body: string): string {
     if ((JSON.parse(JSON.parse(body).event) as GasEventMessage).kind === 'test') this.asked += 1;
     else this.bodies.push(body);
+    return this.run('doPost', false)({ postData: { contents: body } }) as string;
+  }
+
+  /** From the editor of the spreadsheet: only there is a spreadsheet open. */
+  prepare(): void {
+    this.run('prepareSheet', true)();
+  }
+
+  private run(name: 'doPost' | 'prepareSheet', editor: boolean): (e?: unknown) => unknown {
     const sheet = { getLastRow: () => this.rows.length, appendRow: (row: unknown[]) => void this.rows.push(row) };
+    const book = { getId: () => 'synthetic-sheet', getName: () => '合成の記録', getSheetByName: () => sheet, insertSheet: () => sheet };
     const services = {
-      PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => (k === 'IYAKUSAI_EVENT_KEY' ? this.key : null) }) },
+      PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => (k === 'IYAKUSAI_EVENT_KEY' ? this.key : k === 'IYAKUSAI_SHEET_ID' ? this.sheetId : null), setProperty: (k: string, v: string) => void (k === 'IYAKUSAI_SHEET_ID' && (this.sheetId = v)) }) },
+      Logger: { log: () => {} },
       Utilities: { computeHmacSha256Signature: (text: string, key: string) => [...createHmac('sha256', key).update(text, 'latin1').digest()].map((b) => (b > 127 ? b - 256 : b)) },
       LockService: { getScriptLock: () => ({ tryLock: () => !this.busy, releaseLock: () => {} }) },
       CacheService: { getScriptCache: () => ({ get: (k: string) => this.seen.get(k) ?? null, put: (k: string, v: string) => void this.seen.set(k, v) }) },
       ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (text: string) => ({ setMimeType: () => text }) },
-      SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: () => sheet, insertSheet: () => sheet }) },
+      SpreadsheetApp: {
+        getActiveSpreadsheet: () => (editor ? book : null),
+        openById: (id: string) => {
+          if (id !== 'synthetic-sheet') throw new Error('no such spreadsheet');
+          return book;
+        },
+      },
       Date: class extends Date {
         static override now = this.prototype ? () => app.now() : Date.now;
       },
@@ -58,8 +77,7 @@ class WebApp {
     };
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const app = this;
-    const run = new Function(...Object.keys(services), `${SCRIPT}\nconst written = onIyakusaiEvent; onIyakusaiEvent = (event) => { note(event); written(event); };\nreturn doPost;`)(...Object.values(services)) as (e: unknown) => string;
-    return run({ postData: { contents: body } });
+    return new Function(...Object.keys(services), `${SCRIPT}\nconst written = onIyakusaiEvent; onIyakusaiEvent = (event) => { note(event); written(event); };\nreturn ${name};`)(...Object.values(services)) as (e?: unknown) => unknown;
   }
 }
 
@@ -78,6 +96,7 @@ afterEach(async () => {
 const open = async (options: ConstructorParameters<typeof Harness>[0] = {}) => {
   h = new Harness(options);
   apps = { [URL_A]: new WebApp(), [URL_B]: new WebApp() };
+  for (const app of Object.values(apps)) app.prepare();
   troubles = [];
   requests = [];
   gate = null;

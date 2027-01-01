@@ -41,7 +41,7 @@ const STEPS: Record<Step, WeightyStep<GasConnection>> = {
     busy: '削除中…',
     danger: true,
     ask: (c) => `「${c.name}」を削除しますか？`,
-    affects: (c) => `キーはすぐに使えなくなり、GAS から送信を依頼できなくなります。${c.waiting > 0 ? `送信待ちの ${n(c.waiting)} 件は残り、送信や破棄ができます。` : ''}`,
+    affects: (c) => `${c.mine ? '' : `担当は ${c.ownerName} さんです。`}キーはすぐに使えなくなり、GAS から送信を依頼できなくなります。${c.waiting > 0 ? `送信待ちの ${n(c.waiting)} 件は残り、送信や破棄ができます。` : ''}`,
     undo: '元に戻せません。必要になったら、もう一度作成します。',
     done: (c) => `「${c.name}」を削除しました。`,
   },
@@ -100,19 +100,20 @@ function Connection({ item, busy, onMode, onStep }: { item: GasConnection; busy:
         rows={[
           ['送信元', `${KIND_LABELS[item.kind]} › ${item.accountName}`],
           ['担当', item.mine ? `${item.ownerName}（自分）` : item.ownerName],
+          ...(!item.mine ? [['依頼が届いたとき', GAS_MODE_LABELS[item.mode]] as [string, ReactNode]] : []),
           ['作成', fmtDate(item.createdAt)],
-          ...(item.waiting > 0 ? [['送信待ち', <a href={item.kind === 'mail' ? '#/all?approval=list' : `#/line/${encodeURIComponent(item.accountId)}?broadcast=1`}>{n(item.waiting)} 件</a>] as [string, ReactNode]] : []),
+          ...(item.waiting > 0 ? [['送信待ち', item.recent ? <a href={item.kind === 'mail' ? '#/all?approval=list' : `#/line/${encodeURIComponent(item.accountId)}?broadcast=1`}>{n(item.waiting)} 件</a> : `${n(item.waiting)} 件`] as [string, ReactNode]] : []),
         ]}
       />
       {item.reason && <p className="status warning">{item.reason}</p>}
-      {!item.mine && !item.mayTakeOver && <p className="hint">この送信元から承認なしで送信できる人が、担当を引き継げます。いないときは、送信の権限を付与してください。</p>}
+      {!item.active && !item.mine && !item.mayTakeOver && <p className="hint">この送信元から承認なしで送信できる人が、担当を引き継げます。いないときは、送信の権限を付与してください。</p>}
       {item.mine && item.active && (
         <div className="gas-mode">
           <label htmlFor={`${id}-mode`}>依頼が届いたとき</label>
           <ModeSelect id={`${id}-mode`} value={item.mode} automatic={item.mayAutomatic} disabled={busy} onChange={onMode} />
         </div>
       )}
-      {item.recent.length > 0 ? (
+      {item.recent && item.recent.length > 0 && (
         <details className="line-to-list">
           <summary>最近の依頼（{n(item.recent.length)} 件）</summary>
           <ul className="gas-recent">
@@ -124,10 +125,9 @@ function Connection({ item, busy, onMode, onStep }: { item: GasConnection; busy:
             ))}
           </ul>
         </details>
-      ) : (
-        <p className="hint">まだ依頼は届いていません。</p>
       )}
-      <WeightySteps item={item} steps={STEPS} open={[...(item.mine && item.active ? (['rotate'] as const) : []), ...(item.mine ? (['delete'] as const) : []), ...(item.mayTakeOver ? (['takeover'] as const) : [])]} busy={busy} onStep={onStep} prefix="gas" />
+      {item.recent?.length === 0 && <p className="hint">まだ依頼は届いていません。</p>}
+      <WeightySteps item={item} steps={STEPS} open={[...(item.mine && item.active ? (['rotate'] as const) : []), ...(item.mayDelete ? (['delete'] as const) : []), ...(item.mayTakeOver ? (['takeover'] as const) : [])]} busy={busy} onStep={onStep} prefix="gas" />
     </li>
   );
 }
@@ -214,6 +214,7 @@ export function GasSettingsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
       {data && (
         <>
           <h5>連携</h5>
+          {data.connections.some((c) => !c.mine && c.active) && <p className="hint">権限を付与できる人には、ほかの人の連携も表示します。キーが知られたかもしれないのに担当者と連絡がつかないときなどに、削除して止められます。</p>}
           {data.connections.length === 0 ? (
             <p className="hint">連携はまだありません。</p>
           ) : (
