@@ -3,7 +3,8 @@ import { closeSync, existsSync, fstatSync, fsyncSync, openSync, readSync, writeS
 // Sign-in log of the Discord login: one JSON line per sign-in, registration or code event, appended to
 // a file next to the account file (login-events.jsonl). Access administrators read it to look into
 // failed sign-ins. It never holds passwords, codes or tokens: only the time, the kind, the login ID
-// that was typed (when it has the shape of a login ID), the account and the client address.
+// that was typed (when it has the shape of a login ID), the account and the client address. Since 2027-01-01 it also
+// notes who looked at whose screen (設定 › みんなの画面), never what was on it.
 
 export type LoginEventKind =
   | 'login_ok'
@@ -32,7 +33,9 @@ export type LoginEventKind =
   // access administrator, the assistant, or a replaced refresh token coming back). `site` is the assistant's host.
   | 'mcp_connected'
   | 'mcp_refused'
-  | 'mcp_revoked';
+  | 'mcp_revoked'
+  // A master administrator (`account`) looked at a member's screen (`target`; 2027-01-01, ../live-view/).
+  | 'screen_viewed';
 
 export type LoginEventReason =
   | 'unknown_id'
@@ -97,6 +100,8 @@ export interface LoginEvent {
   reason?: LoginEventReason;
   /** The site signed in to through this app (oidc_ok, oidc_refused; 2026-12-12): its client ID. */
   site?: string;
+  /** iy- ID of the member whose screen was looked at (screen_viewed). */
+  target?: string;
 }
 
 const KINDS = new Set<string>([
@@ -122,6 +127,7 @@ const KINDS = new Set<string>([
   'mcp_connected',
   'mcp_refused',
   'mcp_revoked',
+  'screen_viewed',
 ]);
 /** How much of the file's end is read back: for the newest events, and when someone goes further back (years of sign-ins). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;

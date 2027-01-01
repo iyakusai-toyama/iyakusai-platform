@@ -11,10 +11,11 @@ import { createServer } from 'node:net';
 // demo    the demo (mock sign-in), 版 '1' of the books (the fixed port 5179 before)
 // ledger  the demo after the switch to the single-entry book (版 '2', 5183)
 // bank    the ledger demo with its full data: the mock bank (demo-extras/bank.ts) is there only then (2026-12-24)
+// live    the demo with its full data and 設定 › みんなの画面, which the demo is otherwise without (2027-01-01)
 // account the account sign-in, labelled loopback MOCK composition (5182)
 // proxy   the synthetic authenticated proxy (tests/e2e/proxy-harness.mjs) in front of a trusted-proxy server (5181/5180)
 
-export type ServerKind = 'demo' | 'ledger' | 'bank' | 'account' | 'proxy';
+export type ServerKind = 'demo' | 'ledger' | 'bank' | 'live' | 'account' | 'proxy';
 
 // The browser tests count the demo's synthetic data: they run the demo as before, without its extra layer
 // (SMM_DEMO_DATA=basic; `npm start` has the full data, 2026-12-16, src/server/demo-extras/).
@@ -22,6 +23,7 @@ const ENV: Record<Exclude<ServerKind, 'proxy'>, Record<string, string>> = {
   demo: { SMM_DEMO_DATA: 'basic' },
   ledger: { SMM_DEMO_BOOKS_VERSION: '2', SMM_DEMO_DATA: 'basic' },
   bank: { SMM_DEMO_BOOKS_VERSION: '2', SMM_DEMO_DATA: 'full' },
+  live: { SMM_DEMO_LIVE_VIEW: 'on', SMM_DEMO_DATA: 'full' },
   account: { SMM_AUTH_MODE: 'account-mock' },
 };
 

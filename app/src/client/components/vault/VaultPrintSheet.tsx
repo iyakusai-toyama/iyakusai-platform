@@ -27,7 +27,7 @@ export function VaultPrintSheet({ data, onDone }: { data: VaultPrintResponse; on
   }, [data, onDone]);
 
   return createPortal(
-    <div className="vault-print-sheet" data-testid="vault-print-sheet">
+    <div className="vault-print-sheet" data-testid="vault-print-sheet" data-live-private="パスワード帳">
       <h1>
         パスワード帳の控え：{data.section.name}
       </h1>

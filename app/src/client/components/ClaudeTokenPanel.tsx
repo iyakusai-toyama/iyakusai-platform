@@ -178,7 +178,7 @@ export function ClaudeTokenPanel({ onAvailable }: { onAvailable?: (available: bo
   };
 
   return (
-    <section className="admin app-update claude-token" aria-labelledby="claude-token-title" data-testid="claude-token">
+    <section className="admin app-update claude-token" aria-labelledby="claude-token-title" data-testid="claude-token" data-live-private="Bot の AI のトークン">
       <h3 id="claude-token-title">Bot の AI（Claude）</h3>
       <p className="hint">
         Bot・タスク候補の抽出・議事録の要約が使う Claude の長期トークンを入れ替えます。貼り付けたトークンはサーバーの道具の鍵で暗号化して渡し、試しの問い合わせで確認できなければ前の設定に戻します。結果は Discord の #システム課only にも送信されます。

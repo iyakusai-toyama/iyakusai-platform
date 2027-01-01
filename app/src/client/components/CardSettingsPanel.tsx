@@ -78,7 +78,7 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
       <button disabled={!!busy.issue || !!issued}>{busy.issue ? '作成中…' : '書込み用の情報を作成'}</button>
       {!issued && (resultAt('issue') || resultAt('issued'))}
     </form>}
-    {issued && <div className="status card-issuance">
+    {issued && <div className="status card-issuance" data-live-private="委員カードの書込み情報">
       <h4>空の委員カードへ書き込んでください</h4>
       <p>書込み用の情報は、この画面で一度だけ表示します。専用の「委員カード書込み」ソフトへ貼り付けてください。</p>
       <button type="button" onClick={() => { void navigator.clipboard.writeText(issued.url).then(() => setResult({ at: 'issued', text: 'コピーしました。書込みソフトへ貼り付けてください。', error: false })).catch(() => setResult({ at: 'issued', text: 'コピーできません。下の「手動コピー」を開いてコピーしてください。', error: true })); }}>書込み情報をコピー</button>

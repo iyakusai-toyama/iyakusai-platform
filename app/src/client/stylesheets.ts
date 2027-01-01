@@ -44,4 +44,5 @@ import './components/books/backup/backup-import.css';
 import './components/books/books.css';
 import './components/books/ui/books-v2.css';
 import './components/logtab/logs.css';
+import './live-view/live-view.css';
 import './styles.css';

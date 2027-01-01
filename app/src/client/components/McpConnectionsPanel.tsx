@@ -80,7 +80,7 @@ export function McpConnectionsPanel({ onAvailable }: { onAvailable?: (ok: boolea
   );
 
   return (
-    <section className="mcp-connections" aria-labelledby="mcp-connections-title" data-testid="mcp-connections">
+    <section className="mcp-connections" aria-labelledby="mcp-connections-title" data-testid="mcp-connections" data-live-private="AI の接続">
       <h3 id="mcp-connections-title">AI の接続</h3>
       <p>自分の AI（Claude など）を統合システムに接続すると、自分の権限の範囲で、メールとタスクを AI に扱わせられます。AI はメールを送信できません（下書きの作成まで）。</p>
       <LoadStatus loader={data} what="AI の接続" />

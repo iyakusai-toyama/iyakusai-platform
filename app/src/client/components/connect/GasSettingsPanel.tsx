@@ -76,7 +76,7 @@ function ModeSelect({ id, value, automatic, disabled, onChange }: { id: string; 
 /** The key just made, and where it goes. Gone once this is closed or the page is loaded again. */
 function NewKey({ connection, value, onClose }: { connection: GasConnection; value: string; onClose: () => void }) {
   return (
-    <section className="status info gas-key" aria-label={`「${connection.name}」のキー`} ref={intoView} tabIndex={-1} data-testid="gas-key">
+    <section className="status info gas-key" aria-label={`「${connection.name}」のキー`} ref={intoView} tabIndex={-1} data-testid="gas-key" data-live-private="連携のキー">
       <p>
         <strong>「{connection.name}」のキー</strong>：この画面に 1 回だけ表示します。
       </p>

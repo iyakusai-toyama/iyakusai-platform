@@ -13,6 +13,7 @@ import { FeaturesPanel } from './FeaturesPanel';
 import { LoadStatus } from './LoadStatus';
 import { LoginActivityPanel } from './LoginActivityPanel';
 import { LoginEmailPanel } from './LoginEmailPanel';
+import { LiveViewPanel } from '../live-view/LiveViewPanel';
 import { MailAccessPanel } from './MailAccessPanel';
 import { McpConnectionsPanel } from './McpConnectionsPanel';
 import { MemberNamesPanel } from './MemberNamesPanel';
@@ -202,6 +203,8 @@ export function SettingsView({
           // ほかのサイトのログイン (2026-12-12): masters only; others are answered 404 and never see it.
           ...(discord ? [{ key: 'oidc', group: 'ops', label: 'ほかのサイトのログイン', body: <OidcClientsPanel onAvailable={report('oidc')} />, listedWhenKnown: true } as Part] : []),
           ...(discord ? [{ key: 'login', group: 'ops', label: 'ログインの記録', body: <LoginActivityPanel /> } as Part] : []),
+          // みんなの画面 (2027-01-01): the master administrators only, as the session says; the server answers the others 404. It asks only while it is the part opened.
+          ...('liveView' in session && session.liveView?.watch ? [{ key: 'screens', group: 'ops', label: 'みんなの画面', body: <LiveViewPanel active={section === 'screens'} onChanged={onChanged} /> } as Part] : []),
         ] as Part[])
       : []),
     // The server's state (2026-11-21): every member (temporary staff are answered 403). Listed once the server answers (a

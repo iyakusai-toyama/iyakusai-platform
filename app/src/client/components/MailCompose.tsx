@@ -714,7 +714,7 @@ export function MailCompose({
     ) : null;
 
   return (
-    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? resubmitTitle(resubmit) : TITLES[mode]) : undefined} data-testid="mail-compose">
+    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? resubmitTitle(resubmit) : TITLES[mode]) : undefined} data-testid="mail-compose" data-live-private={privately ? '個人情報送信モードのメールの中身' : undefined}>
       <div className="compose-head">
         <div>
           {!inWindow && <h3 id={`${p}-title`}>{resubmit ? resubmitTitle(resubmit) : TITLES[mode]}</h3>}
