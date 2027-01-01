@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { ApiFailure, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { BULLETIN_PHASE_LABELS, bulletinAudienceLabel, bulletinPeriodLabel, type BulletinDetailResponse, type BulletinInput, type BulletinView } from '../../../shared/bulletin';
 import { BulletinForm } from './BulletinForm';
-import { BOARD_HREF, bulletinApi } from './bulletinApi';
+import { BOARD_HREF, boardPostHref, bulletinApi } from './bulletinApi';
 
 // One notice: its text, who it is for and until when, and the actions the server says this person may take
 // (correct, withdraw, put back). Opening a notice that is new for this person records that they have read it.
@@ -140,6 +141,9 @@ export function BulletinDetail({ id, departments, today, onChanged }: Props) {
               <span>{fmtDate(p.createdAt)}</span>
               {p.edited && <span>（{fmtDate(p.updatedAt)} に {p.updatedByName} が編集した）</span>}
             </p>
+            <div className="actions">
+              <CopyLinkButton href={boardPostHref(p.id)} />
+            </div>
           </header>
           {!p.targeted && <p className="hint">あなたの所属は表示対象に入っていません。</p>}
           {p.body ? <BodyText text={p.body} /> : <p className="hint">本文はありません。</p>}
