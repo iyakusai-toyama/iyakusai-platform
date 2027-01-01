@@ -41,6 +41,7 @@ export class LivePages {
   private readonly byKey = new Map<string, Page>();
   private readonly byId = new Map<string, Page>();
   private shots = 0;
+  private closed = false;
   /** The id a page has for the viewers: the same when it comes back (another browser tab was in front of it). */
   private readonly idKey = randomBytes(32);
 
@@ -51,6 +52,7 @@ export class LivePages {
    * `cut` is called with what to do when the request is cut before that.
    */
   hello(owner: LiveOwner, hello: LivePageHello, cut: (gone: () => void) => void): Promise<LivePageAnswer['state']> {
+    if (this.closed) return Promise.resolve('idle');
     const page = this.place(owner, hello);
     const state = this.stateOf(page);
     if (state !== (hello.watched ? 'watched' : 'idle')) {
@@ -122,8 +124,9 @@ export class LivePages {
     return page?.shot && page.owner.signIn !== viewer.signIn ? { userId: page.owner.userId, gzip: page.shot.gzip } : null;
   }
 
-  /** The server stops: every held request is answered. */
+  /** The server stops: every held request is answered, and one that was on its way is not held any more. */
   close(): void {
+    this.closed = true;
     for (const page of [...this.byKey.values()]) this.drop(page);
   }
 

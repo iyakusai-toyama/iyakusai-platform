@@ -935,7 +935,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return user ? { name: user.displayName, role: user.roleLabel } : null;
       },
       onSeen: (request, viewer, seenUserId) =>
-        options.discord?.audit?.record({ at: Date.parse(clock()), kind: 'screen_viewed', loginId: null, account: viewer.userId, client: discordApi?.clientKey(request) ?? null, target: seenUserId }),
+        options.discord?.audit?.record({ at: Date.parse(clock()), kind: 'screen_viewed', loginId: null, account: viewer.userId, client: discordApi?.clientKey(request) ?? null, target: seenUserId }) ?? true,
       now: () => Date.parse(clock()),
       parse,
     });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { LIVE_WATCH_PATH, type LiveScreen, type LiveShot } from '../../shared/live-view';
-import { api } from '../api';
+import { api, toFailure } from '../api';
 import { draw, EMPTY_PAGE, type Drawn } from './draw';
 
 const AGAIN_MS = 3_000;
@@ -12,6 +12,8 @@ export function Mirror({ screen }: { screen: LiveScreen }) {
   const place = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
+  /** Why the server gives no copy (it could not note who looks). */
+  const [refused, setRefused] = useState<string | null>(null);
   const [size, setSize] = useState({ width: screen.width, height: screen.height });
   const [room, setRoom] = useState<{ width: number; height: number } | null>(null);
 
@@ -44,10 +46,14 @@ export function Mirror({ screen }: { screen: LiveScreen }) {
           if (!page) return;
           setSize({ width: copy.width, height: copy.height });
           setDrawn(await draw(page, copy));
+          setRefused(null);
           done = number;
-        } catch {
+        } catch (err) {
+          if (gone.signal.aborted) return;
           // Closed meanwhile, or out of reach: the list above says so.
-          if (!gone.signal.aborted) await pause(AGAIN_MS);
+          const { status, message } = toFailure(err);
+          setRefused(status === 503 ? message : null);
+          await pause(AGAIN_MS);
         }
       }
     };
@@ -67,9 +73,9 @@ export function Mirror({ screen }: { screen: LiveScreen }) {
   }, []);
 
   const scale = room ? Math.min(1, room.width / size.width, room.height / size.height) : 0;
-  const message = tooLarge ? 'この画面は大きすぎて映せません。' : drawn === null ? '画面を待っています…' : drawn === 'old' ? '更新前の版が開いたままのため、見た目が崩れています。本人が画面を読み込み直すと直ります。' : null;
+  const message = refused ? refused : tooLarge ? 'この画面は大きすぎて映せません。' : drawn === null ? '画面を待っています…' : drawn === 'old' ? '更新前の版が開いたままのため、見た目が崩れています。本人が画面を読み込み直すと直ります。' : null;
   // Out of sight rather than out of the page until it is drawn: what is not laid out cannot be scrolled to its place.
-  const fit: CSSProperties = { width: size.width * scale, height: size.height * scale, visibility: drawn === null || tooLarge ? 'hidden' : undefined };
+  const fit: CSSProperties = { width: size.width * scale, height: size.height * scale, visibility: drawn === null || tooLarge || refused ? 'hidden' : undefined };
   return (
     <div className="live-mirror" ref={place}>
       <div className="live-mirror-fit" style={fit}>

@@ -121,5 +121,9 @@ describe('みんなの画面: the pages open now', () => {
     pages.close();
     await settle();
     expect(asked.answer).toBe('idle');
+    // One that was on its way when it stopped is not held: the stop would wait for it.
+    const late = ask(hello());
+    await settle();
+    expect(late.answer).toBe('idle');
   });
 });

@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { LIVE_PAGE_ID, LIVE_PAGE_PATH, LIVE_SHOT_MAX_BYTES, LIVE_SHOT_PATH, LIVE_WATCH_PATH, type LivePageAnswer, type LiveWatchResponse } from '../../shared/live-view.js';
 import { DomainError } from '../domain/types.js';
+import { HttpError } from '../http/http-error.js';
 import { LivePages, type LiveOwner } from './pages.js';
 
 // 設定 › みんなの画面 (2027-01-01, ../../../docs/live-view.md). Two sides: every member's visible page says it is open and,
@@ -16,8 +17,11 @@ export interface LiveViewDeps {
   /** A master administrator. */
   mayWatch: (request: FastifyRequest) => boolean;
   nameOf: (userId: string) => { name: string; role: string } | null;
-  /** A viewer got the copy of this member's screen, for the first time or after SEEN_AGAIN_MS without looking. */
-  onSeen: (request: FastifyRequest, viewer: LiveOwner, seenUserId: string) => void;
+  /**
+   * A viewer is about to get the copy of this member's screen, for the first time or after SEEN_AGAIN_MS without looking.
+   * False when that could not be noted: the copy is not given then.
+   */
+  onSeen: (request: FastifyRequest, viewer: LiveOwner, seenUserId: string) => boolean;
   now: () => number;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
 }
@@ -105,7 +109,9 @@ export function registerLiveViewRoutes(app: FastifyInstance, deps: LiveViewDeps)
     const now = deps.now();
     for (const [key, at] of seenAt) if (now - at > SEEN_AGAIN_MS) seenAt.delete(key);
     const key = `${who.userId} ${found.userId}`;
-    if (!seenAt.has(key)) deps.onSeen(request, who, found.userId);
+    if (!seenAt.has(key) && !deps.onSeen(request, who, found.userId)) {
+      throw new HttpError(503, { error: 'unavailable', message: '見たことをログインの記録に残せないため、画面を映せません。サーバーの状態（ディスクの空き）を確認してください。' });
+    }
     seenAt.set(key, now);
     return reply.header('Content-Encoding', 'gzip').type('application/json; charset=utf-8').send(found.gzip);
   });

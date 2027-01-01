@@ -929,7 +929,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               </p>
             )}
             {session.savedFiles.length > 0 && !hasFiles && (
-              <p className="status info" role="status" data-testid="compose-dock-files">
+              <p className="status info" role="status" data-testid="compose-dock-files" data-live-private={session.privateSend ? '個人情報送信モードのメールの中身' : undefined}>
                 {session.privateSend ? '添付ファイルは元に戻せません。添付していたファイル' : '添付ファイルは下書きに残りません。保存したときに添付していたファイル'}（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を添付し直してください。
               </p>
             )}

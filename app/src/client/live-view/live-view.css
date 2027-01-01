@@ -27,8 +27,8 @@
 
 /* On every page that takes part: over the page without moving it, and never in the way of a click. At the bottom left, low
    enough to leave the words of a button in a bar at the bottom readable; the top would cover the tabs once scrolled. */
-#live-view-notice { position: fixed; z-index: 60; left: 4px; bottom: 2px; pointer-events: none; }
-#live-view-notice > span { display: block; padding: 0 10px; border: 1px solid var(--surface); border-radius: 11px; background: var(--ink); color: var(--surface); font-size: 14px; font-weight: 700; line-height: 20px; }
+#live-view-notice > span { position: fixed; z-index: 70; inset: auto auto 2px 4px; width: max-content; height: auto; margin: 0; overflow: visible; pointer-events: none; padding: 0 10px; border: 1px solid var(--surface); border-radius: 11px; background: var(--ink); color: var(--surface); font-size: 14px; font-weight: 700; line-height: 20px; }
 @media (min-width: 901px) {
   body:has(#live-view-notice > span) .dock-notice { bottom: 32px; }
 }
+@media print { #live-view-notice { display: none; } }

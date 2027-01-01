@@ -5,6 +5,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIVE_SHOT_MAX_BYTES, type LiveShot } from '../../src/shared/live-view.js';
+import { LoginAudit } from '../../src/server/discord-auth/audit.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
@@ -102,6 +103,29 @@ describe('みんなの画面 with the Discord login', () => {
     ctx.clock.now += 11 * 60_000;
     expect((await call(chair, 'GET', `/api/live-view/watch/${id}/shot`)).status).toBe(200);
     expect(seen()).toHaveLength(2);
+  });
+
+  it('shows nothing it could not note', async () => {
+    const chair = (await register(ctx, CHAIR, '21000001')).sessionToken;
+    const t = (await register(ctx, MEMBER, '21000002', [ROLE_PLANNING])).sessionToken;
+    void call(t, 'POST', '/api/live-view/page', hello);
+    let id = '';
+    await vi.waitFor(async () => {
+      id = (await watch(chair)).json.screens[0].id;
+    });
+    await watch(chair, [id]);
+    await sendShot(t);
+    const full = vi.spyOn(ctx.audit, 'record').mockReturnValue(false);
+    for (let i = 0; i < 2; i += 1) {
+      const got = await call(chair, 'GET', `/api/live-view/watch/${id}/shot`);
+      expect(got).toMatchObject({ status: 503, json: { error: 'unavailable' } });
+      expect(got.raw.toString('utf8')).not.toContain('合成の文');
+    }
+    full.mockRestore();
+    expect((await call(chair, 'GET', `/api/live-view/watch/${id}/shot`)).status).toBe(200);
+    expect(seen()).toHaveLength(1);
+    // What a log that cannot be written says (a folder that is not there).
+    expect(new LoginAudit(path.join(dir, 'none', 'events.jsonl')).record({ at: 0, kind: 'screen_viewed', loginId: null, account: null, client: null })).toBe(false);
   });
 
   it('answers everyone else as if it were not there', async () => {

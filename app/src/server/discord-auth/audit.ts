@@ -157,10 +157,11 @@ export class LoginAudit {
   /** `file` null keeps the events in memory (tests). */
   constructor(private readonly file: string | null) {}
 
-  record(event: LoginEvent): void {
+  /** Whether it was kept: みんなの画面 shows nothing it could not note. */
+  record(event: LoginEvent): boolean {
     if (!this.file) {
       this.memory.push(event);
-      return;
+      return true;
     }
     // Losing a log line must never stop a sign-in.
     try {
@@ -171,8 +172,9 @@ export class LoginAudit {
       } finally {
         closeSync(fd);
       }
+      return true;
     } catch {
-      // ignored
+      return false;
     }
   }
 

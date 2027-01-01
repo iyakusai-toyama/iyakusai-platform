@@ -54,7 +54,7 @@ test('a master administrator sees a screen with what is being typed, and the per
   await expect(card(page, FULL_NAME)).toContainText('操作中・PC 1280×800');
   await expect(notice(taro.page)).toHaveText('管理者がこの画面を見ています');
   // It takes no click, and the page is where it was.
-  expect(await notice(taro.page).evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none');
+  expect(await notice(taro.page).locator('span').evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none');
 
   const small = copyIn(page, '[data-testid="live-card"]');
   await taro.page.getByRole('button', { name: 'メールを送信' }).first().click();
@@ -109,6 +109,13 @@ test('what shows a secret never leaves the member’s browser', async ({ page, b
   await taro.page.getByTestId('compose-private-toggle').check();
   await expect(large.getByText('ここは映しません（個人情報送信モードのメールの中身）')).toBeVisible();
   await taro.page.getByTestId('compose-body').fill('免許証番号の合成の文');
+  await taro.page.getByTestId('compose-files').setInputFiles([{ name: '合成の免許証.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(3000, 1) }]);
+  await expect(taro.page.getByTestId('mail-compose')).toContainText('合成の免許証.pdf');
+  // Thrown away and taken back, the window names the files it had, beside the form.
+  await taro.page.getByTestId('mail-compose').getByRole('button', { name: '破棄' }).click();
+  await taro.page.getByRole('button', { name: '元に戻す' }).click();
+  await expect(taro.page.getByTestId('compose-dock-files')).toContainText('合成の免許証.pdf');
+  await expect(large.getByText('ここは映しません（個人情報送信モードのメールの中身）')).toHaveCount(2);
 
   // Fields of their own kind: a password and a code as dots, a hidden field and a file's path not at all.
   await taro.page.evaluate(() => {
@@ -124,7 +131,7 @@ test('what shows a secret never leaves the member’s browser', async ({ page, b
 
   const everything = taro.sent.map((s) => s.html).join('\n');
   expect(taro.sent.length).toBeGreaterThan(2);
-  for (const secret of ['SNS の公式アカウント（合成）', 'demo-koho', '免許証番号の合成の文', 'synthetic-pass', '246810', '隠した値の合成', '隠した部分の合成', '合成のスクリプト']) expect(everything, secret).not.toContain(secret);
+  for (const secret of ['SNS の公式アカウント（合成）', 'demo-koho', '免許証番号の合成の文', '合成の免許証', 'synthetic-pass', '246810', '隠した値の合成', '隠した部分の合成', '合成のスクリプト']) expect(everything, secret).not.toContain(secret);
   await taro.close();
 });
 
@@ -137,10 +144,17 @@ test('a copy that is not what it says runs nothing and reads nothing from elsewh
   const html = `<html><head><meta http-equiv="refresh" content="0;url=https://elsewhere.invalid/"><base href="https://elsewhere.invalid/"><link rel="stylesheet" href="https://elsewhere.invalid/a.css"><style>@import "https://elsewhere.invalid/b.css"; body { background: url(https://elsewhere.invalid/c.png) }</style></head>
     <body onload="parent.hacked=1"><p>写しの文</p><script>parent.hacked=2</script><img src="https://elsewhere.invalid/d.png" onerror="parent.hacked=3"><img src="x" onerror="parent.hacked=4">
     <a href="javascript:parent.hacked=5" autofocus>リンク</a><svg><image href="https://elsewhere.invalid/e.png"/><script>parent.hacked=6</script></svg><form action="https://elsewhere.invalid/f"><button>送る</button></form>
-    <iframe src="https://elsewhere.invalid/g"></iframe><iframe data-live-mail srcdoc="<p>メールの文</p><script>top.hacked=7</script><img src='https://elsewhere.invalid/h.png'>"></iframe><video src="https://elsewhere.invalid/i.mp4" autoplay></video></body></html>`;
+    <iframe src="https://elsewhere.invalid/g"></iframe><iframe data-live-mail srcdoc="<p>メールの文</p><script>top.hacked=7</script><img src='https://elsewhere.invalid/h.png'>"></iframe><video src="https://elsewhere.invalid/i.mp4" autoplay></video>
+    <style>@\\69mport "/api/probe-1"; .p2 { background: u\\72l(/api/probe-2) }</style><p class="p2">細工</p><p style="background:u\\72l(/api/probe-3)">細工</p><p style="background:url(/api/probe-4">細工</p>
+    <iframe data-live-mail style="background:url(/api/probe-5)" srcdoc="<p style='background:u\\72l(/api/probe-6)'>二つ目</p>"></iframe><svg><rect width="9" height="9" fill="url(/api/probe-7#a)" filter="url(/api/probe-8#a)" mask="url(/api/probe-9#a)"/><image width="9" height="9"><set attributeName="href" to="/api/probe-10"/></image></svg>
+    <form style="background:url(/api/probe-11)"><input name="attributes"><input name="attributes">細工</form><link rel="stylesheet" href="/assets/../api/probe-12"></body></html>`;
   await loginAs(page, ADMIN);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // What left the browser: one its policy stopped is a request here too, failed as `csp`.
+  const probed: string[] = [];
+  page.on('requestfinished', (req) => req.url().includes('probe-') && probed.push(req.url()));
+  page.on('requestfailed', (req) => req.url().includes('probe-') && req.failure()?.errorText !== 'csp' && probed.push(`${req.url()} ${req.failure()?.errorText}`));
   let going = true;
   const loop = (async () => {
     let watched = false;
@@ -154,12 +168,15 @@ test('a copy that is not what it says runs nothing and reads nothing from elsewh
   await enlarge(page, '編集担当A');
   const large = copyIn(page, '[data-testid="live-large"]');
   await expect(large.getByText('写しの文')).toBeVisible();
-  await expect(large.frameLocator('iframe').getByText('メールの文')).toBeVisible();
+  await expect(large.frameLocator('iframe').first().getByText('メールの文')).toBeVisible();
+  await expect(large.frameLocator('iframe').last().getByText('二つ目')).toBeVisible();
   await page.waitForTimeout(1_000);
   expect(await page.evaluate(() => (window as { hacked?: number }).hacked)).toBeUndefined();
   for (const gone of ['script', 'meta', 'base', 'video', 'link']) await expect(large.locator(gone)).toHaveCount(0);
-  await expect(large.locator('iframe')).toHaveCount(1);
-  await expect(large.locator('iframe')).toHaveAttribute('sandbox', '');
+  await expect(large.locator('iframe')).toHaveCount(2);
+  for (const mail of await large.locator('iframe').all()) await expect(mail).toHaveAttribute('sandbox', '');
+  // Not even of this server, whose answer would come with the viewer's own sign-in.
+  expect(probed).toEqual([]);
   await expect(page.locator('iframe[title="画面の写し"]')).toHaveAttribute('sandbox', 'allow-same-origin');
   expect(errors).toEqual([]);
   going = false;
@@ -181,6 +198,9 @@ test('a mail’s body, a phone’s screen and its dark colours are shown as they
   const large = copyIn(page, '[data-testid="live-large"]');
   const own = await taro.page.frameLocator('.html-frame').locator('body').innerText();
   await expect.poll(async () => (await large.frameLocator('iframe').locator('body').innerText()).trim()).toBe(own.trim());
+
+  // A menu over the page does not hide what the person is told: it is in the browser's top layer.
+  expect(await notice(taro.page).locator('span').evaluate((e) => e.matches(':popover-open'))).toBe(true);
 
   // The next person, by the key too.
   await page.keyboard.press('ArrowRight');

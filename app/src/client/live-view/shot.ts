@@ -102,7 +102,7 @@ export function takeShot(withPictures = true): LiveShot {
         if (field === active) to.setAttribute('data-on', '');
         if (field.type === 'checkbox' || field.type === 'radio') to.toggleAttribute('checked', field.checked);
         else if (field.type === 'file') to.removeAttribute('value');
-        else if (field.type === 'password' || SECRET_FIELDS.some((kind) => field.autocomplete.includes(kind))) to.setAttribute('value', '•'.repeat(field.value.length));
+        else if (field.type === 'password' || SECRET_FIELDS.some((kind) => field.getAttribute('autocomplete')?.includes(kind))) to.setAttribute('value', '•'.repeat(field.value.length));
         else to.setAttribute('value', field.value);
         return to;
       }
