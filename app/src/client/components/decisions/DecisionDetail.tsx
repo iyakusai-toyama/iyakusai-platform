@@ -1,5 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { fmtDate, toFailure, ApiFailure } from '../../api';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { OverLimit } from '../OverLimit';
 import { useLoader } from '../../useLoader';
@@ -148,6 +149,9 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
                     </span>
                   ))}
                 </p>
+                <div className="actions">
+                  <CopyLinkButton href={decisionHref(d.id)} />
+                </div>
               </header>
 
               {notice && (

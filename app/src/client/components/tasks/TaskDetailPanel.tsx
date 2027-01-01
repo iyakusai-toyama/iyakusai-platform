@@ -18,8 +18,10 @@ import {
   type TaskView,
 } from '../../../shared/tasks';
 import { api, fmtDate } from '../../api';
+import { taskHref } from '../../appLink';
 import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { LoadStatus } from '../LoadStatus';
 import { OverLimit } from '../OverLimit';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
@@ -271,6 +273,9 @@ export function TaskDetailPanel({
                 </ul>
               </div>
             )}
+            <div className="actions">
+              <CopyLinkButton href={taskHref(task.id)} />
+            </div>
           </header>
           {message && (
             <div className={`status ${message.kind === 'ok' ? 'ok' : message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'}>

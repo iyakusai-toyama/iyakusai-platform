@@ -27,9 +27,11 @@ import { isDueDate, japaneseDay, jstDay } from '../../shared/mailDue';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
 import { screenMail, screenPrivateMail } from '../../shared/mailScreen';
 import { api, apiForm, fmtDate, fmtListDate, toFailure } from '../api';
+import { mailApprovalHref } from '../appLink';
 import { useLoader } from '../useLoader';
 import { BatchRow, MoreBatches, useBatches } from './connect/BatchList';
 import { GasQueue } from './connect/GasQueue';
+import { CopyLinkButton } from './CopyLinkButton';
 import { LoadStatus } from './LoadStatus';
 import { RecipientInput } from './RecipientInput';
 import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './SendTime';
@@ -562,6 +564,9 @@ export function MailApprovalDetailView({
           <span>書いた人：{detail.authorName}</span>
           <span>依頼 {fmtDate(detail.createdAt)}</span>
         </p>
+        <div className="actions">
+          <CopyLinkButton href={mailApprovalHref(detail.id)} />
+        </div>
       </header>
 
       {message && (

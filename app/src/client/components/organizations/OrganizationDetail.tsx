@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ContactListResponse } from '../../../shared/contacts';
 import { defaultStatus, ORG_KIND_LABELS, ORG_KINDS, type OrgDetailResponse, type OrgHistoryAction, type OrgInput, type OrgKind, type OrgMeta, type OrgView } from '../../../shared/organizations';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
+import { organizationHref } from '../../appLink';
 import { OrgPaymentStatus } from '../payments/OrgPaymentStatus';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { ImpactNote } from '../ImpactNote';
 
 // The organization on the right of the list: its facts, the status (changed at once where the kind has stages), the
@@ -184,6 +186,7 @@ export function OrganizationDetail({
           <span className="orgs-kind">{ORG_KIND_LABELS[org.kind]}</span>
         </div>
         <div className="actions">
+          <CopyLinkButton href={organizationHref(org.id)} />
           <button type="button" onClick={() => setEditing(true)}>
             編集する
           </button>
