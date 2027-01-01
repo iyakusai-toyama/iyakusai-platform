@@ -48,6 +48,7 @@ async function mailbox(page: Page, over: Partial<ReceiptView> = {}) {
     if (path.startsWith('/api/mail/drafts') && (await drafts.handle(route))) return;
     return respond({ error: 'not_found' }, 404);
   });
+  return drafts;
 }
 
 for (const [size, viewport] of [['desktop', { width: 1280, height: 860 }], ['mobile', { width: 375, height: 812 }]] as const) {
@@ -90,6 +91,31 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 860 }], ['mob
     await expect(unread.getByRole('button', { name: 'sender@partner.example を宛先に入力' })).toBeEnabled();
   });
 }
+
+test('a reply an AI assistant wrote to it asks to check To when it is opened', async ({ page }) => {
+  const drafts = await mailbox(page, { replyTo: [{ name: null, address: 'desk@partner.example' }] });
+  const draft = (id: string, to: string, subject: string) =>
+    drafts.drafts.set(id, {
+      id, version: 1, createdAt: '2026-12-04T10:00:00Z', updatedAt: '2026-12-04T10:00:00Z',
+      content: { mailboxId: box.id, to, cc: '', bcc: '', replyTo: '', subject, body: '草案です。', replyDue: '', dueSentence: false, note: '', clientToken: 'ai-draft-token-00000000', attachments: [], reply: { receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'reply' } },
+    });
+  draft('md_0000000000000001', 'desk@partner.example', '返信先のまま');
+  draft('md_0000000000000002', 'sender@partner.example', '宛先を変えた');
+  await page.goto('/#/all');
+  await page.getByTestId('drafts-open').click();
+  for (const [subject, notice] of [
+    ['返信先のまま', '元のメールの差出人に、読み取れなかったアドレスがあります。宛先には、そのメールの返信先のアドレスが入っています。相手のアドレスか確認してください。'],
+    ['宛先を変えた', '元のメールに、読み取れなかったアドレスがあります。次の表記を見て、宛先が相手のアドレスになっているか確認してください。'],
+  ] as const) {
+    await page.getByTestId('draft-list').getByText(subject).click();
+    const compose = page.getByRole('dialog', { name: subject });
+    await expect(compose.getByTestId('compose-notice')).toHaveText(notice);
+    await expect(compose.getByTestId('compose-unread')).toContainText(WRITTEN);
+    await expect(compose.getByRole('button', { name: '✓ sender@partner.example は宛先に入力済み' })).toHaveCount(subject === '宛先を変えた' ? 1 : 0);
+    await compose.getByRole('button', { name: '閉じる（下書きに保存）' }).click();
+    await expect(compose).toHaveCount(0);
+  }
+});
 
 test('marks the sender in the list, before a cut can hide it', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });

@@ -1328,7 +1328,8 @@ describe('MCP: the tools, as the member', () => {
     const found = jsonOf(await client.callTool({ name: 'mail_search_threads', arguments: { query: '読み取れない差出人' } }));
     const message = jsonOf(await client.callTool({ name: 'mail_get_thread', arguments: { threadId: found.threads[0].threadId } })).messages[0];
     expect(message.from).toBe(written);
-    expect(message.fromUnreadable).toContain('差出人のアドレスを読み取れませんでした');
+    expect(message.unreadAddresses).toEqual([`差出人：${written}`]);
+    expect(message.unreadNotice).toContain('アドレスを読み取れませんでした');
     const made = jsonOf(await client.callTool({ name: 'mail_create_draft', arguments: { body: '返信です。', replyTo: { receiptId: message.receiptId } } }));
     expect(made).toMatchObject({ to: '', isReply: true, unreadAddresses: [`差出人：${written}`] });
     expect(made.notice).toContain('宛先に相手のアドレスを入力してください。');

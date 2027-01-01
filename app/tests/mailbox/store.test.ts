@@ -99,7 +99,11 @@ describe('parsing raw mail', () => {
     expect(await from('田中')).toEqual({ name: '田中', address: '' });
     expect(await from('<>')).toEqual({ name: '（差出人の記載なし）', address: '' });
     // Control characters in the address, and marks that turn the reading order, are not shown.
-    expect(await from('ta\x01ro@partner.example', [`Sender: ${OUTSIDE}`])).toEqual({ name: '（差出人を表示できません）', address: '' });
+    expect(await from('ta\x01ro@partner.example', [`Sender: ${OUTSIDE}`])).toEqual({ name: '（表示できないアドレス）', address: '' });
+    // An address inside an encoded name, or with a full-width ＠.
+    const inName = `=?UTF-8?B?${Buffer.from(`社長 <boss@partner.example>`).toString('base64')}?=`;
+    expect(await from(inName, [`Sender: ${OUTSIDE}`])).toEqual({ name: '社長 <boss@partner.example>', address: '' });
+    expect(await from('社長 <boss＠partner.example>', [`Sender: ${OUTSIDE}`])).toEqual({ name: '社長 boss＠partner.example', address: '' });
     expect(await from(`Tanaka@Sales \u202e<${OUTSIDE}>`)).toEqual({ name: `Tanaka@Sales <${OUTSIDE}>`, address: '' });
   });
 
@@ -126,6 +130,13 @@ describe('parsing raw mail', () => {
     expect(parsed.cc).toEqual([]);
     expect(parsed.replyTo).toEqual([{ name: 'Help@Shop <help@partner.example>', address: '' }]);
     expect(parsed.originalFrom).toEqual({ name: 'Help@Shop <help@partner.example>', address: '' });
+    // The first one named is the author, also when only a later one could be read.
+    const two = await parseRawMail(rawMail({ headers: [`X-Original-From: Help@Shop <help@partner.example>, ${OUTSIDE}`] }));
+    expect(two.originalFrom).toEqual({ name: 'Help@Shop <help@partner.example>', address: '' });
+    // Control characters inside an address take it out of the name: the entry is still there.
+    const control = await parseRawMail(rawMail({ to: `Desk <de\x01sk@partner.example>, ${OUTSIDE}`, headers: ['Reply-To: he\x01lp@partner.example'] }));
+    expect(control.to).toEqual([{ name: 'Desk', address: '' }, { name: null, address: OUTSIDE }]);
+    expect(control.replyTo).toEqual([{ name: '（表示できないアドレス）', address: '' }]);
   });
 });
 

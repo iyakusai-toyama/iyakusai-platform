@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ReceiptView } from '../../../shared/api.js';
 import { BOOKS_LIMITS, receiptName, sniffReceiptType } from '../../../shared/books.js';
 import { FILEBOX_FEATURE, type FileboxFields, type MailFileboxSent, type MailFileboxSentResponse, type MailFileboxView } from '../../../shared/books-filebox.js';
+import { namesAddress } from '../../../shared/mailAddress.js';
 import { DomainError, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { fileboxPdfPages } from './pdf.js';
@@ -48,7 +49,7 @@ const SENDER_MAX = 200;
  */
 export function mailMemo(mail: Pick<ReceiptView, 'subject' | 'from' | 'originalFrom'>): string {
   const author = mail.originalFrom ?? mail.from;
-  const sender = author.address === '' && author.name?.includes('@') ? '' : cut(author.name ?? '', SENDER_MAX);
+  const sender = author.address === '' && namesAddress(author.name ?? '') ? '' : cut(author.name ?? '', SENDER_MAX);
   return `メール「${cut(mail.subject, SUBJECT_MAX)}」${sender ? `（${sender}）` : ''}の添付`;
 }
 

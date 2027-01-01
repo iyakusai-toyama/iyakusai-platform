@@ -560,7 +560,8 @@ export class MailboxStore {
 
   /**
    * Read-only: the newest `limit` messages in these mailboxes (received, newest first) with their handling
-   * state, notes and mailbox links. Only the columns above are selected, so addresses and bodies cannot leak.
+   * state, notes and mailbox links. Only the columns above are selected, so addresses and bodies cannot leak (nor the
+   * name of a sender whose address could not be read: it holds the address as written).
    */
   handlingOverview(mailboxIds: string[], limit: number): { messages: HandlingRow[]; notes: Map<string, HandlingNote[]>; links: Map<string, string[]> } {
     const where = this.scope('m', { mailboxIds, terms: [] }, false);
@@ -569,7 +570,8 @@ export class MailboxStore {
     const params = [...where.params, limit];
     const messages = this.db
       .prepare(
-        `SELECT m.id, m.thread_id, m.subject, m.from_name, m.sent_at, m.received_at, m.status, m.assignee_id, m.labels_json,
+        `SELECT m.id, m.thread_id, m.subject, CASE WHEN m.from_address = '' AND (instr(m.from_name, '@') > 0 OR instr(m.from_name, '＠') > 0) THEN NULL ELSE m.from_name END AS from_name,
+                m.sent_at, m.received_at, m.status, m.assignee_id, m.labels_json,
                 (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachments,
                 sign_in_mail(m.subject, m.from_address, m.text, m.from_name) AS sign_in
          FROM messages m WHERE ${where.sql} ${order} LIMIT ?`,

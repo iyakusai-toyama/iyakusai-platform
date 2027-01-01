@@ -424,7 +424,7 @@ describe('a web app that is told of mail', () => {
     await receive({ subject: '読み取れない元の差出人', from: `"'合成商店' via 協賛" <sponsorship@committee.example>`, to: 'sponsorship@committee.example', headers: [`X-Original-From: ${written}`] });
     await eventually(() => expect(subjects()).toEqual(['読み取れない差出人', '読み取れない元の差出人']));
     expect(told()[0]!.mail!.from).toEqual({ name: written, address: '' });
-    expect(told()[0]!.mail!.to).toEqual([{ name: null, address: 'sponsorship@committee.example' }]);
+    expect(told()[0]!.mail!.to).toEqual([{ name: 'Desk@Festival <sponsorship@committee.example>', address: '' }, { name: null, address: 'sponsorship@committee.example' }]);
     expect(told()[1]!.mail!.from).toEqual({ name: "'合成商店' via 協賛", address: 'sponsorship@committee.example' });
   });
 

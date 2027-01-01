@@ -4,6 +4,8 @@
 // The test looks at the subject, a code next to its name in the text, and the sender's domain
 // (restrictedSenderDomains in the mailbox configuration, e.g. the committee's banks).
 
+import { domainsIn } from '../../shared/mailAddress.js';
+
 const SUBJECT = new RegExp(
   [
     'パスワード.{0,8}(再設定|リセット|設定|変更|発行|お知らせ|ご案内|ご連絡)',
@@ -33,7 +35,7 @@ const CODE = /((確認|認証|ログイン|セキュリティ) ?コード|ワン
 /** The domains of a sender: its address's, or every one written in an entry whose address could not be read. */
 export function domainsOfSender(fromAddress: string, fromName: string | null): string[] {
   if (fromAddress !== '') return [fromAddress.slice(fromAddress.lastIndexOf('@') + 1).toLowerCase()];
-  return [...(fromName ?? '').matchAll(/@([^\s<>()[\]",;:@'’]+)/g)].map((m) => m[1]!.replace(/\.+$/, '').toLowerCase());
+  return domainsIn(fromName ?? '');
 }
 
 /** `fromName` counts only when the address could not be read (shared/mailAddress.ts): a bank's mail stays hidden then too. */

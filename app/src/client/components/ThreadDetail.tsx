@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABELS, type Address, type ReceiptView, type ThreadDetailResponse } from '../../shared/api';
-import { fmtAddress, isUnreadable, senderLabel } from '../../shared/mailAddress';
+import { fmtAddress, isUnreadable, namesAddress, senderLabel } from '../../shared/mailAddress';
 import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay } from './decisions/decisionLinks';
 import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions } from '../../shared/mailbox';
@@ -90,7 +90,7 @@ function ReceiptCard({
         {/* Mail programs would read this sender differently (shared/mailAddress.ts): it is shown as written, and said to be so. */}
         {isUnreadable(receipt.from) && (
           <p className="receipt-unread" data-testid="sender-unreadable">
-            差出人のアドレスを読み取れませんでした。メールに書かれていた表記のまま表示しています。
+            差出人のアドレスを読み取れませんでした。{namesAddress(receipt.from.name ?? '') && 'メールに書かれていた表記のまま表示しています。'}
           </p>
         )}
         {/* The thread title already says the subject; a reply's own subject is shown only when it differs. */}

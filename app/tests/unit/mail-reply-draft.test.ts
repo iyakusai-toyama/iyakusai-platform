@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceiptView } from '../../src/shared/api.js';
 import type { MailSendOptions } from '../../src/shared/mailbox.js';
-import { addressesIn, NO_SENDER } from '../../src/shared/mailAddress.js';
-import { replyDraft } from '../../src/client/components/mailDrafts.js';
+import { addressesIn, domainsIn, NO_SENDER } from '../../src/shared/mailAddress.js';
+import { replyDraft, savedReplyNotice } from '../../src/client/components/mailDrafts.js';
 
 // Where a reply goes (2026-11-27). A reply to mail a Google Group passed on ("'名前' via システム課" <system@…>) once went
 // back to the committee's own group and never reached the sender. Synthetic addresses only.
@@ -130,14 +130,14 @@ describe('replyDraft for mail with an address that could not be read', () => {
   it('answers at a Reply-To that was read, and asks to check it', () => {
     const reply = replyDraft(options, { ...unreadFrom, replyTo: [DESK] }, 'reply');
     expect(reply.to).toBe('desk@partner.example');
-    expect(reply.notice).toContain('返信先が入っています。相手のアドレスか確認してください。');
+    expect(reply.notice).toBe('元のメールの差出人に、読み取れなかったアドレスがあります。宛先には、そのメールの返信先のアドレスが入っています。相手のアドレスか確認してください。');
     expect(reply.unread).toHaveLength(1);
   });
 
   it('says when it answers at From because Reply-To could not be read', () => {
     const reply = replyDraft(options, receipt({ from: AUTHOR, to: [{ name: null, address: GROUP }], cc: [], viaGroup: false, replyTo: [{ name: 'Help@Shop <help@partner.example>', address: '' }] }), 'reply');
     expect(reply.to).toBe('取引先 担当 <person@partner.example>');
-    expect(reply.notice).toContain('代わりにそのメールの差出人のアドレスが入っています。');
+    expect(reply.notice).toBe('元のメールの返信先に、読み取れなかったアドレスがあります。宛先には、そのメールの差出人のアドレスが入っています。相手のアドレスか確認してください。');
     expect(reply.unread).toEqual([{ label: '返信先', written: 'Help@Shop <help@partner.example>', addresses: ['help@partner.example'], field: 'to' }]);
   });
 
@@ -156,11 +156,36 @@ describe('replyDraft for mail with an address that could not be read', () => {
     expect(replyDraft(options, mail, 'reply').notice).toBeUndefined();
     const all = replyDraft(options, mail, 'replyAll');
     expect(all.cc).toBe('desk@partner.example');
-    expect(all.notice).toBe('アドレスを読み取れなかった人は、CC に入っていません。');
+    expect(all.notice).toBe('元のメールの宛先か CC に、アドレスを読み取れなかった人がいます。CC に入れるときは、次の表記から入力してください。');
     expect(all.unread).toEqual([
       { label: '宛先', written: list[0]!.name, addresses: [], field: 'cc' },
       { label: '宛先', written: list[1]!.name, addresses: ['boss@partner.example'], field: 'cc' },
     ]);
+  });
+
+  it('names what could not be read of group mail whose Reply-To could', () => {
+    const entry = { name: 'Tanaka@Sales <person@partner.example>', address: '' };
+    const reply = replyDraft(options, receipt({ viaGroup: true, replyTo: [DESK], originalFrom: entry }), 'reply');
+    expect(reply.to).toBe('desk@partner.example');
+    expect(reply.notice).toBe('元のメールの書き換え前の差出人に、読み取れなかったアドレスがあります。宛先には、そのメールの返信先のアドレスが入っています。相手のアドレスか確認してください。');
+  });
+
+  it("never puts the committee's own address in To for its own mail to someone who could not be read", () => {
+    const sent = receipt({ from: { name: '実行委員会', address: GROUP }, to: [{ name: '.taro@partner.example', address: '' }], cc: [], viaGroup: false, replyTo: [DESK] });
+    for (const mode of ['reply', 'replyAll'] as const) {
+      const reply = replyDraft(options, sent, mode);
+      expect(reply.to).toBe('');
+      expect(reply.notice).toBe('元のメールの宛先のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。');
+      expect(reply.unread).toEqual([{ label: '宛先', written: '.taro@partner.example', addresses: ['.taro@partner.example'], field: 'to' }]);
+    }
+  });
+
+  it('says it again when a saved reply is opened, whatever its To is by then', () => {
+    const asked = replyDraft(options, { ...unreadFrom, replyTo: [DESK] }, 'reply');
+    expect(savedReplyNotice(asked, 'desk@partner.example')).toBe(asked.notice);
+    const empty = replyDraft(options, unreadFrom, 'reply');
+    expect(savedReplyNotice(empty, '')).toBe(empty.notice);
+    for (const again of [asked, empty]) expect(savedReplyNotice(again, 'someone@else.example')).toBe('元のメールに、読み取れなかったアドレスがあります。次の表記を見て、宛先が相手のアドレスになっているか確認してください。');
   });
 
   it('leaves To empty for mail that says nothing of its sender', () => {
@@ -175,5 +200,17 @@ describe('replyDraft for mail with an address that could not be read', () => {
     expect(addressesIn("'a@partner.example' via Group, .b@partner.example.")).toEqual(['a@partner.example', '.b@partner.example']);
     expect(addressesIn('田中@営業部（a@partner.example）')).toEqual(['a@partner.example']);
     expect(addressesIn('田中')).toEqual([]);
+    // Full-width signs, and marks that do not show.
+    expect(addressesIn('社長＜ｂｏｓｓ＠partner.example＞\u200b')).toEqual(['boss@partner.example']);
+    expect(domainsIn('info@shop.example（notice@Bank.example）, a@mail.bank.example..\u200bx')).toEqual(['shop.example', 'bank.example', 'mail.bank.example']);
+  });
+
+  it('takes no longer for an entry made to be slow', () => {
+    const slow = `x@y @${'.'.repeat(300_000)}a '${"'".repeat(300_000)}a <a@partner.example>`;
+    const start = performance.now();
+    expect(addressesIn(slow)).toEqual(['a@partner.example']);
+    expect(domainsIn(slow)).toContain('partner.example');
+    // It took minutes with a pattern for the end of each word.
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 });

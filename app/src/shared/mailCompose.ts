@@ -221,7 +221,9 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
   const answerable = (a: Address) => read(a) && !skip.has(lower(a)) && lower(a) !== group;
   const asked = (receipt.replyTo ?? []).filter(answerable);
   const author = receipt.originalFrom && answerable(receipt.originalFrom) ? [receipt.originalFrom] : [];
-  const to = back.length > 0 ? back : asked.length > 0 ? asked : author.length > 0 ? author : group || !read(receipt.from) ? [] : [receipt.from];
+  // The committee's own mail to people whose addresses could not be read: no one, rather than the committee itself.
+  const lost = own && back.length === 0 && receipt.to.some(isUnreadable);
+  const to = back.length > 0 ? back : lost ? [] : asked.length > 0 ? asked : author.length > 0 ? author : group || !read(receipt.from) ? [] : [receipt.from];
   const toKeys = new Set(to.map(lower));
   const cc =
     mode === 'replyAll'
@@ -242,10 +244,10 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
   const unread = [
     ...(own
       ? entries('to', '宛先', receipt.to)
-      : [...entries('to', '差出人', [receipt.from]), ...entries('to', '返信先', receipt.replyTo ?? []), ...entries('to', '元の差出人', receipt.originalFrom ? [receipt.originalFrom] : [])]),
+      : [...entries('to', '差出人', [receipt.from]), ...entries('to', '返信先', receipt.replyTo ?? []), ...entries('to', BEFORE_GROUP, receipt.originalFrom ? [receipt.originalFrom] : [])]),
     ...(mode === 'replyAll' ? [...(own ? [] : entries('cc', '宛先', receipt.to)), ...entries('cc', 'CC', receipt.cc)] : []),
   ].filter((e, i, all) => all.findIndex((x) => x.field === e.field && x.written === e.written) === i);
-  const notice = replyNotice(receipt, { to: to.length > 0, asked: asked.length > 0, own, group: !!group, unread });
+  const notice = replyNotice(receipt, { to: to.length > 0, put: asked.length > 0 ? '返信先' : author.length > 0 ? BEFORE_GROUP : '差出人', own, group: !!group, unread });
   const mailboxId = from?.mailboxId ?? '';
   const quote = `${fmtDate(receipt.receivedAt)} ${fmtAddress(receipt.from)}:\n${quoted}\n`;
   // A subject too long to send stays whole: the form says so before sending, and the person shortens it.
@@ -264,31 +266,34 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
   };
 }
 
-/** What a reply says above its fields when someone is missing from them, or To is not the sender as read; null when nothing is. */
-function replyNotice(receipt: ReceiptView, r: { to: boolean; asked: boolean; own: boolean; group: boolean; unread: UnreadEntry[] }): string | null {
-  const inTo = r.unread.some((e) => e.field === 'to');
+/** X-Original-From: the sender before a Google Group wrote its own address in From. */
+const BEFORE_GROUP = '書き換え前の差出人';
+const CC_UNREAD = '元のメールの宛先か CC に、アドレスを読み取れなかった人がいます。CC に入れるときは、次の表記から入力してください。';
+
+/** What a reply says above its fields when someone is missing from them, or To is not the sender as read; null when nothing is. `put`: whose address To has. */
+function replyNotice(receipt: ReceiptView, r: { to: boolean; put: string; own: boolean; group: boolean; unread: UnreadEntry[] }): string | null {
+  const unread = [...new Set(r.unread.filter((e) => e.field === 'to').map((e) => e.label))].join('・');
+  const via = `元のメールはグループ（${receipt.from.address}）経由`;
   const said: string[] = [];
-  if (!r.to && r.own) {
-    if (inTo) said.push('元のメールの宛先のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。');
-  } else if (!r.to && r.group) {
-    said.push(
-      inTo
-        ? `元のメールはグループ（${receipt.from.address}）経由で、差出人のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。`
-        : `元のメールはグループ（${receipt.from.address}）経由のため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。`,
-    );
+  if (!r.to && unread) {
+    said.push(`${r.own ? '元のメールの宛先' : r.group ? `${via}で、差出人` : '元のメールの差出人'}のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。`);
   } else if (!r.to) {
-    said.push(inTo ? '元のメールの差出人のアドレスを読み取れませんでした。次の表記を確認して、宛先に相手のアドレスを入力してください。' : '元のメールの差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。');
-  } else if (inTo && r.own) {
+    said.push(`${r.group ? `${via}のため、` : '元のメールの'}差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。`);
+  } else if (unread && r.own) {
     said.push('元のメールの宛先に、アドレスを読み取れなかった人がいます。次の表記の人は、宛先に入っていません。');
-  } else if (isUnreadable(receipt.from)) {
-    said.push(`元のメールの差出人のアドレスを読み取れませんでした。宛先には、そのメールに書かれていた${r.asked ? '返信先' : '元の差出人'}が入っています。相手のアドレスか確認してください。`);
-  } else if (inTo) {
-    said.push(
-      r.asked
-        ? '元のメールの返信先に、アドレスを読み取れなかったものがあります。次の表記の相手は、宛先に入っていません。'
-        : '元のメールに書かれていた返信先のアドレスを読み取れませんでした。宛先には、代わりにそのメールの差出人のアドレスが入っています。',
-    );
+  } else if (unread) {
+    said.push(`元のメールの${unread}に、読み取れなかったアドレスがあります。宛先には、そのメールの${r.put}のアドレスが入っています。相手のアドレスか確認してください。`);
   }
-  if (r.unread.some((e) => e.field === 'cc')) said.push('アドレスを読み取れなかった人は、CC に入っていません。');
+  if (r.unread.some((e) => e.field === 'cc')) said.push(CC_UNREAD);
   return said.join('') || null;
+}
+
+/**
+ * What a saved reply says when it is opened again (`again`: the same reply made anew): the same, or, with another To than
+ * it starts with, only that To is to be checked. An AI assistant's draft is first seen by a person here.
+ */
+export function savedReplyNotice(again: ComposeDraft, to: string): string | undefined {
+  const unread = again.unread ?? [];
+  if (!unread.some((e) => e.field === 'to') || to.trim() === again.to.trim()) return again.notice;
+  return `元のメールに、読み取れなかったアドレスがあります。次の表記を見て、宛先が相手のアドレスになっているか確認してください。${unread.some((e) => e.field === 'cc') ? CC_UNREAD : ''}`;
 }

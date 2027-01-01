@@ -1,6 +1,6 @@
 import PostalMime, { addressParser, type Address as MimeAddress } from 'postal-mime';
 import type { Address } from '../../shared/api.js';
-import { HIDDEN_SENDER, NO_SENDER } from '../../shared/mailAddress.js';
+import { HIDDEN_ADDRESS, namesAddress, NO_SENDER } from '../../shared/mailAddress.js';
 import { isMailAddress } from '../../shared/mailbox.js';
 import { htmlToText } from '../domain/sanitize.js';
 
@@ -74,23 +74,37 @@ function entryOf(m: { name?: string; address?: string }): Address | null {
   return written ? { name: written, address: '' } : null;
 }
 
-const entriesOf = (list: MimeAddress[] | MimeAddress | undefined): Address[] =>
-  (Array.isArray(list) ? list : list ? [list] : []).flatMap((a) => (a.group ? a.group : [a])).flatMap((m) => entryOf(m) ?? []);
+type MimeEntries = MimeAddress[] | MimeAddress | undefined;
+const membersOf = (list: MimeEntries) => (Array.isArray(list) ? list : list ? [list] : []).flatMap((a) => (a.group ? a.group : [a]));
 
-/** Names an address, read or not. An entry without an @ (「各位」) has none to miss, and is left out. */
-const hasAddress = (a: Address) => a.address !== '' || a.name!.includes('@');
+/** Names an address, read or not. An entry without an @ (「各位」) has none to miss. */
+const hasAddress = (a: Address) => a.address !== '' || namesAddress(a.name!);
 
-const flatten = (list: MimeAddress[] | MimeAddress | undefined): Address[] => entriesOf(list).filter(hasAddress).slice(0, MAX_ADDRESSES);
+/** Control characters other than those of a folded line: postal-mime gives an entry with one in its address without that address, as its name alone. */
+// eslint-disable-next-line no-control-regex
+const IN_ADDRESS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
-/** The first entry that could be read, else the first one as written. */
-const firstOf = (list: Address[]): Address | null => list.find((a) => a.address !== '') ?? list[0] ?? null;
+/** The entries of To, Cc and the like that name an address, read or not (`written`: the header's text). */
+function flatten(list: MimeEntries, written: string): Address[] {
+  const lost = IN_ADDRESS.test(written);
+  return membersOf(list)
+    .flatMap((m) => {
+      const a = entryOf(m);
+      if (a) return lost || hasAddress(a) ? a : [];
+      return lost ? { name: HIDDEN_ADDRESS, address: '' } : [];
+    })
+    .slice(0, MAX_ADDRESSES);
+}
+
+/** The first entry that names an address, read or not: a later one that could be read is not put in its place. */
+const firstOf = (list: Address[]): Address | null => list.find(hasAddress) ?? list[0] ?? null;
 
 /**
  * Who wrote the mail: From, or Sender when From has no address in it (`written`: From as the header has it). A From whose
  * address could not be read stays what it says: another address in its place would hide that.
  */
 function senderOf(from: Address | null, sender: Address | null, written: string): Address {
-  if (written.includes('@')) return from ?? { name: HIDDEN_SENDER, address: '' };
+  if (namesAddress(written) || namesAddress(from?.name ?? '')) return from ?? { name: HIDDEN_ADDRESS, address: '' };
   return sender?.address ? sender : (from ?? sender ?? { name: NO_SENDER, address: '' });
 }
 
@@ -115,8 +129,10 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
   } catch {
     throw new MailParseError('parse');
   }
+  const written = (key: string) => header(key).join(', ');
   const header = (key: string) => email.headers.filter((h) => h.key === key).map((h) => h.value.trim()).filter(Boolean);
-  const from = senderOf(firstOf(entriesOf(email.from)), firstOf(entriesOf(email.sender)), header('from')[0] ?? '');
+  const first = (list: MimeEntries) => firstOf(membersOf(list).flatMap((m) => entryOf(m) ?? []));
+  const from = senderOf(first(email.from), first(email.sender), header('from')[0] ?? '');
   let html = email.html ?? null;
   if (html !== null && html.length > MAX_HTML) html = null;
   let text = email.text ?? (email.html ? htmlToText(email.html.slice(0, MAX_HTML)) : '');
@@ -127,15 +143,15 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
     messageId: ids(email.messageId)[0] ?? null,
     subject: (email.subject ?? '').replace(CONTROL, ' ').trim().slice(0, 1000) || '（件名なし）',
     from,
-    to: flatten(email.to),
-    cc: flatten(email.cc),
+    to: flatten(email.to, written('to')),
+    cc: flatten(email.cc, written('cc')),
     date,
     text,
     html,
     inReplyTo: ids(email.inReplyTo)[0] ?? null,
     references: ids(email.references),
-    replyTo: flatten(email.replyTo).slice(0, 10),
-    originalFrom: firstOf(header('x-original-from').flatMap((v) => flatten(addressParser(v)))),
+    replyTo: flatten(email.replyTo, written('reply-to')).slice(0, 10),
+    originalFrom: firstOf(header('x-original-from').flatMap((v) => flatten(addressParser(v), v))),
     listIds: header('list-id').slice(0, 10),
     deliveredTo: [...header('delivered-to'), ...header('x-original-to')].map((v) => v.replace(/^<|>$/g, '').toLowerCase()).slice(0, 20),
     loginCode: header('x-iyakusai-login-code').length > 0,

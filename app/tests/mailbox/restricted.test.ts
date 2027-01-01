@@ -34,6 +34,8 @@ describe('sign-in mail', () => {
     const unread = (name: string | null) => isSignInMail('お知らせ', '', '', ['bank.example'], name);
     expect(unread('info@bank.example <notice@mail.bank.example>')).toBe(true);
     expect(unread('bank@shop <NOTICE@BANK.EXAMPLE>')).toBe(true);
+    expect(unread('bank@shop（notice@bank.example）')).toBe(true);
+    expect(unread('bank@shop <notice＠bank.example\u200b>')).toBe(true);
     expect(unread('info@shop.example <notice@notbank.example>')).toBe(false);
     expect(unread(null)).toBe(false);
     // The name of a sender that was read says nothing of where the mail is from.
