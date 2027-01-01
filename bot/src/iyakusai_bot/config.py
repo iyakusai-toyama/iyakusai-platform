@@ -73,6 +73,7 @@ class Config:
     ai_auto_route: bool = True        # 複雑さに応じた自動振り分け
     ai_timeout_sec: int = 180
     ai_usd_jpy: float = 160.0         # API換算額の円表示用レート
+    ai_usage_dir: Path | None = None  # Bot の外の処理が使用量を残す所(既定: ~/.iyakusai/ai-usage)
     # エージェント検索(無害化ミラー上の claude -p に自律検索させる)
     ai_agentic: str = "all"            # all=全質問 / heavy=統合系のみ(枠節約) / off=従来one-shotのみ
     ai_agent_model: str = "sonnet"     # エージェントの既定モデル(ターン数が多い分 sonnet 推奨)
@@ -462,6 +463,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         ai_auto_route=bool(ai.get("auto_route", True)),
         ai_timeout_sec=_as_int(ai.get("timeout_sec"), "ai.timeout_sec", 180),
         ai_usd_jpy=_as_float(ai.get("usd_jpy"), "ai.usd_jpy", 160.0),
+        ai_usage_dir=Path(paths["ai_usage_dir"]).expanduser() if paths.get("ai_usage_dir")
+                     else Path.home() / ".iyakusai" / "ai-usage",
         # bool でも書けるように(true→all / false→off)。それ以外は all/heavy/off の文字列
         ai_agentic=("all" if ai.get("agentic", "all") is True
                     else "off" if ai.get("agentic") is False

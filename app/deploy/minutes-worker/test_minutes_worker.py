@@ -38,6 +38,37 @@ class Signing(unittest.TestCase):
         self.assertNotIn("x-svc-actor", h)
 
 
+class UsageRecord(unittest.TestCase):
+    """AI を呼んだ分を AI_USAGE_FILE に残す（アプリの「AI の使用量」）。"""
+
+    ANSWER = {"result": "{}", "total_cost_usd": 0.5, "duration_ms": 900, "usage": {"input_tokens": 1, "cache_read_input_tokens": 20, "output_tokens": 3},
+              "modelUsage": {"small": {"outputTokens": 1}, "large": {"outputTokens": 2}}}
+
+    def ask(self, answer, *args, **env):
+        done = mock.Mock(returncode=0, stdout=json.dumps(answer).encode("utf-8"), stderr=b"")
+        with mock.patch.dict(os.environ, env), mock.patch.object(w.shutil, "which", return_value="claude"), \
+                mock.patch.object(w.subprocess, "run", return_value=done):
+            return w.ask_claude("本文", *args)
+
+    def test_each_call_is_one_line(self):
+        with tempfile.TemporaryDirectory() as base:
+            path = Path(base, "ai-usage", "minutes.jsonl")
+            self.ask(self.ANSWER, AI_USAGE_FILE=str(path))
+            self.ask(self.ANSWER, "minutes.suggest", AI_USAGE_FILE=str(path))
+            lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([line["command"] for line in lines], ["minutes", "minutes.suggest"])
+        self.assertRegex(lines[0].pop("ts"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+09:00$")
+        self.assertEqual(lines[0], {"command": "minutes", "model": "large", "in": 1, "cache_w": 0, "cache_r": 20, "out": 3, "cost_usd": 0.5, "dur_ms": 900})
+
+    def test_without_the_setting_or_when_it_cannot_be_written_the_answer_still_comes(self):
+        with tempfile.TemporaryDirectory() as base:
+            blocked = Path(base, "file")
+            blocked.write_text("フォルダではない", encoding="utf-8")
+            self.assertEqual(self.ask(self.ANSWER, AI_USAGE_FILE=""), "{}")
+            with self.assertLogs("minutes-worker", "WARNING"):
+                self.assertEqual(self.ask(self.ANSWER, AI_USAGE_FILE=str(blocked / "minutes.jsonl")), "{}")
+
+
 class Summary(unittest.TestCase):
     def test_glossary_is_cut_short(self):
         p = w.glossary_prompt(["名前%d" % i for i in range(500)])

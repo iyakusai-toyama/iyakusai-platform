@@ -19,6 +19,7 @@
   WHISPER_KEEP_LOADED  1 で音声のモデルを持ったままにする（既定は、仕事が無くなったら手放す。2026-11-29）
   CLAUDE_COMMAND       claude（既定）
   CLAUDE_MODEL         opus（既定）
+  AI_USAGE_FILE        AI の使用量を 1 回 1 行で足すファイル（アプリの「AI の使用量」に出る。無ければ残さない）
   MINUTES_POLL_SEC     仕事が無いときの待ち（既定 30）
 """
 from __future__ import annotations
@@ -42,6 +43,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger("minutes-worker")
@@ -595,7 +597,30 @@ def build_revise_prompt(job: dict, lines: list[str], part: int, parts: int) -> s
 """
 
 
-def ask_claude(prompt: str) -> str:
+def record_usage(use: str, model: str, answer: dict) -> None:
+    """AI を 1 回呼んだ分を AI_USAGE_FILE に足す。行の形は Bot の ai_usage.jsonl と同じ（docs/contracts/bot-front.md §13）。"""
+    path = os.environ.get("AI_USAGE_FILE")
+    if not path:
+        return
+    try:
+        usage, models = answer.get("usage") or {}, answer.get("modelUsage") or {}
+        spent = {"in": usage.get("input_tokens", 0), "cache_w": usage.get("cache_creation_input_tokens", 0),
+                 "cache_r": usage.get("cache_read_input_tokens", 0), "out": usage.get("output_tokens", 0),
+                 "cost_usd": answer.get("total_cost_usd", 0)}
+        if not any(spent.values()):
+            return  # 認証切れなど、AI に届く前に終わった
+        entry = {"ts": datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds"), "command": use,
+                 # 手伝いの小さなモデルも混ざるので、いちばん多く書いたものを取る
+                 "model": max(models, key=lambda name: models[name].get("outputTokens") or 0, default=model),
+                 **spent, "dur_ms": answer.get("duration_ms", 0)}
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception as e:  # noqa: BLE001  記録のために議事録を止めない
+        log.warning("AI の使用量を残せませんでした: %s", type(e).__name__)
+
+
+def ask_claude(prompt: str, use: str = "minutes") -> str:
     exe = shutil.which(os.environ.get("CLAUDE_COMMAND", "claude"))
     if not exe:
         raise RuntimeError("Claude Code CLI が見つかりません")
@@ -611,6 +636,7 @@ def ask_claude(prompt: str) -> str:
         outer = json.loads(raw)
     except ValueError as e:
         raise RuntimeError("Claude CLI の出力が JSON ではありません") from e
+    record_usage(use, os.environ.get("CLAUDE_MODEL", "opus"), outer)
     if outer.get("is_error") or outer.get("subtype") not in (None, "success"):
         raise RuntimeError(f"Claude CLI がエラーを返しました: {str(outer.get('result'))[:200]}")
     return str(outer.get("result") or "")
@@ -893,7 +919,7 @@ def suggest(job: dict, progress: Progress | None = None) -> list[dict]:
     if progress:
         progress.report(0, 1, force=True)  # 借りを延ばす（Claude の答えを待つ間は知らせられない）
     started = time.monotonic()
-    out = read_suggestions(extract_json(ask_claude(prompt)), targets, segments)
+    out = read_suggestions(extract_json(ask_claude(prompt, "minutes.suggest")), targets, segments)
     kept = sum(1 for x in out if x["text"] == x["heard"])
     log.info("AI の案 %s: %d 文のうち %d 文に案（%d 文は直さず）を %.0f 秒で（全体 %s/%s）", job["id"], len(targets), len(out), kept,
              time.monotonic() - started, info.get("done"), info.get("total"))

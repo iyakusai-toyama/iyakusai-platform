@@ -827,6 +827,7 @@ function AppScreens() {
     // The Bot's requests are everyone's, and every member reads the changes in production.
     bot: logsTarget('bot'),
     updates: logsTarget('updates'),
+    ai: logsTarget('ai'),
     site: office.site.data?.enabled ? logsTarget('site') : null,
     gchat: archivesOffered(office.archives.data) ? logsTarget('gchat') : null,
     // Only for the people who can open it (see vaultTab).

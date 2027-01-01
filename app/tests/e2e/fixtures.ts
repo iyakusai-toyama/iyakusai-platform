@@ -55,7 +55,7 @@ export { expect };
  * then the row under it. On a narrow screen the tabs scroll sideways, and the click brings the tab into view first.
  */
 export async function openTab(page: Page, key: string): Promise<void> {
-  const inOffice = ['board', 'news', 'print', 'pass', 'updates', 'gchat', 'vault'].includes(key);
+  const inOffice = ['board', 'news', 'print', 'pass', 'updates', 'ai', 'gchat', 'vault'].includes(key);
   await page.getByTestId(inOffice ? 'nav-office' : `nav-${key}`).click();
   if (inOffice) await page.getByTestId(`office-${key}`).click();
 }

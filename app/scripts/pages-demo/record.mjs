@@ -76,6 +76,7 @@ const SEED_ROUTES = [
   `#/logs/gchat?q=${encodeURIComponent('定例')}`,
   // ログ › システムの更新 (2026-12-12): the demo's synthetic record (one fetch; the search and the targets are on the page).
   '#/logs/updates',
+  '#/logs/ai',
   '#/logs/site',
   '#/settings',
   ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`),

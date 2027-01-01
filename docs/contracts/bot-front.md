@@ -192,6 +192,7 @@ interface Candidate {
 | POST `/api/assistant/jobs/:id/cancel` | POST `/assistant/jobs/<id>/cancel` |
 | GET `/api/assistant/files/:id/:name` | GET `/assistant/files/<id>/<name>`（そのまま流す。`Content-Type` は png・jpeg・webp・docx・md・txt だけ通す） |
 | GET `/api/assistant/members` | GET `/assistant/members` |
+| GET `/api/assistant/usage` | GET `/assistant/usage`（期間で区切って集計して返す。§13） |
 | GET・POST `/api/assistant/reminders…` | 同じ名前 |
 | GET・POST `/api/assistant/candidates…` | 同じ名前 |
 | POST `/api/assistant/ai-model` | POST `/assistant/ai-model`（clientOperationId に `ui-` を付ける。§10） |
@@ -531,3 +532,44 @@ interface CandidateRaci {
 AI が決めたこと（委員長の決定ではない）：前の抽出の名簿を使う期間（60 日）、区切りの無い氏名は頭の 2 文字を姓とみなすこと、当てはめられなかったときに元の案を残すこと。
 
 試験：`bot/tests/test_screening_raci.py`（`HelperTests`・`ReviseTests`・`ReturnRosterTests`）、`bot/reference-tests/test_screening_raci_cog.py`（翌日の差し戻し・名簿の無い差し戻し・副担当の起票）、`bot/tests/test_assistant_gateway.py`、`app/tests/api/assistant.test.ts`・`assistant-taskdraft.test.ts`、`app/tests/e2e/bot.spec.ts`。
+
+## 13. AI の使用量（2027-01-01）
+
+統合アプリの「事務 › AI の使用量」（画面の説明は [ai-usage.md](../../app/docs/ai-usage.md)）に、AI を何にどれだけ使ったかを渡す。
+
+### 13-1. 記録（1 回呼ぶごとに 1 行の JSONL）
+
+```json
+{"ts": "2027-01-01T02:10:31+09:00", "command": "catalog.summary", "model": "…", "in": 812, "cache_w": 0, "cache_r": 5210, "out": 640, "cost_usd": 0.0081, "dur_ms": 9120}
+```
+
+| 処理 | 書き先 | 書き先の設定 | `command` |
+|---|---|---|---|
+| Bot | `data_dir` の `ai_usage.jsonl`（前からある。`user` も入る） | — | `/ask`・`/ask-agent`・`/doc`・`/mail`・`/image`・`assistant.taskdraft`・`board`・`news` |
+| タスク候補の抽出（`screening_run`） | `screening.jsonl` | 設定の JSON の `claude.usage_file` | `screening` |
+| 議事録の処理役 | `minutes.jsonl` | 環境変数 `AI_USAGE_FILE` | `minutes`・`minutes.suggest` |
+| 目録の更新 | `catalog.jsonl` | 設定の JSON の `summaries.usage_file`（`digests`・`areas` にも効く） | `catalog.summary`・`catalog.digest`・`catalog.area` |
+
+- Bot のほかの 3 つは、Bot の `[paths] ai_usage_dir`（既定 `~/.iyakusai/ai-usage`）の中にこの名前で置く。設定が無ければ記録しない。
+- 値は Claude Code の答え（`--output-format json`）の `usage`・`total_cost_usd`・`duration_ms`。答えが失敗でも、使った分があれば記録する。利用者の名前・質問・資料の名前は書かない。
+- 書けなくても、もとの処理は止めない（警告だけ残す）。
+
+### 13-2. 受け渡し
+
+Bot が 5 分ごとに、直近 90 日（日本の日付・今日を含む）をまとめてジョブ表の meta `ai_usage` に写す（`usage_log.usage_snapshot`）。共有ドライブが外れて読めないときは前の写しを残す。連携口の GET `/assistant/usage`（委員なら誰でも）は、形を確かめて渡す。
+
+```ts
+interface UsageAnswer {
+  usage: {
+    updatedAt: string;                         // 写した時刻（ISO）
+    usdJpy: number;                            // [ai] usd_jpy
+    sources: Record<'bot' | 'screening' | 'minutes' | 'catalog', string | null>;  // 最初の記録の日。null は記録なし
+    rows: { date: string; use: string; model: string; calls: number; tokensIn: number; tokensOut: number; usd: number }[];
+  } | null;                                    // まだ写しが無い
+}
+```
+
+- `tokensIn` は、キャッシュに書いた分・読んだ分も入れた合計。
+- 版の混在：前の Bot（404）・写しの無い Bot は、アプリが「まだ届いていません」と出す。前のアプリはこの口を呼ばない。出す順はどちらが先でもよい。
+
+試験：`bot/tests/test_usage_snapshot.py`、`bot/tests/test_assistant_gateway.py` の `UsageTests`、`app/deploy/minutes-worker/test_minutes_worker.py` の `UsageRecord`、`ops/catalog/` の各試験、`app/tests/unit/ai-usage.test.ts`、`app/tests/api/assistant.test.ts`、`app/tests/e2e/logs.spec.ts`。

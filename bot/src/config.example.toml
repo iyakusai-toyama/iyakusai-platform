@@ -26,6 +26,9 @@ data_dir = '<共有ドライブ>\_目録\discord\bot\data'
 # neta/lines.txt が無ければネタは載らない(=口調を選んでも通常どおり喋る)。
 # neta_dir = 'C:\Users\<名前>\.iyakusai\neta'
 
+# Bot の外で AI を呼ぶ処理(タスク候補の抽出・議事録・目録)が使用量を残すフォルダ。統合アプリの「AI の使用量」に出る
+# ai_usage_dir = "/home/<user>/.iyakusai/ai-usage"   # 既定 ~/.iyakusai/ai-usage
+
 [lock]
 heartbeat_sec = 300        # ハートビート間隔(秒)
 takeover_after_sec = 900   # これだけ途絶えたロックは乗っ取り可(秒)

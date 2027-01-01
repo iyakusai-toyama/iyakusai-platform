@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -99,8 +100,8 @@ def why_not_now(rules: dict) -> str:
     return ""
 
 
-def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "") -> dict:
-    """Claude Code の -p --output-format json の形で答えを受け取る。schema は答えの形（JSON Schema）。"""
+def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "", use: str = "catalog.summary") -> dict:
+    """Claude Code の -p --output-format json の形で答えを受け取る。schema は答えの形（JSON Schema）、use は使用量の記録に書く用途。"""
     command = [{"{system}": system, "{model}": rules["model"]}.get(part, part) for part in rules["command"]]
     if schema:
         command += ["--json-schema", schema]
@@ -115,9 +116,29 @@ def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "") -> dic
         answer = json.loads(done.stdout.decode("utf-8"))
     except ValueError as error:
         raise NoAnswer(f"答えの形が違う（終了コード {done.returncode}）") from error
+    if rules.get("usage_file"):
+        record_usage(Path(rules["usage_file"]), use, rules["model"], answer)
     if done.returncode or answer.get("is_error"):
         raise NoAnswer(f"{answer.get('api_error_status') or done.returncode}: {str(answer.get('result'))[:80]}")
     return answer
+
+
+def record_usage(path: Path, use: str, model: str, answer: dict) -> None:
+    """AI を 1 回呼んだ分を path に足す。行の形は Bot の ai_usage.jsonl と同じ（docs/contracts/bot-front.md §13）。"""
+    try:
+        usage = answer.get("usage") or {}
+        spent = {"in": usage.get("input_tokens", 0), "cache_w": usage.get("cache_creation_input_tokens", 0),
+                 "cache_r": usage.get("cache_read_input_tokens", 0), "out": usage.get("output_tokens", 0),
+                 "cost_usd": answer.get("total_cost_usd", 0)}
+        if not any(spent.values()):
+            return  # 認証切れなど、AI に届く前に終わった
+        entry = {"ts": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(timespec="seconds"),
+                 "command": use, "model": model, **spent, "dur_ms": answer.get("duration_ms", 0)}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception as error:  # noqa: BLE001  記録のために目録の更新を止めない
+        print(f"AI の使用量を残せなかった（{type(error).__name__}）", file=sys.stderr)
 
 
 def write_summary(document: str, body: str, rules: dict, result: TextResult) -> str | None:

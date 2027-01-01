@@ -70,7 +70,7 @@ class AreaRun:
         self.source, self.pages, self.rules, self.config = source, pages, rules, config
         self.now, self.zone = pages.now, pages.now.tzinfo
         self._names = Names(source)
-        self.writer = Writer(rules, self._names, self.now.date(), SCHEMA)
+        self.writer = Writer(rules, self._names, self.now.date(), SCHEMA, "catalog.area")
         self.written: list[Written] = []
         self.quiet: list[str] = []
         self.started: list[str] = []

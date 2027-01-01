@@ -129,8 +129,8 @@ class Draft:
 
 
 class Writer:
-    def __init__(self, rules: dict, names: Names, today: dt.date, schema: str = SCHEMA) -> None:
-        self._rules, self._known, self._today, self._schema = rules, names.known, today, schema
+    def __init__(self, rules: dict, names: Names, today: dt.date, schema: str = SCHEMA, use: str = "catalog.digest") -> None:
+        self._rules, self._known, self._today, self._schema, self._use = rules, names.known, today, schema, use
         # 全体の時間の上限。過ぎたら新しい問い合わせをせず、そこまでの分を書く
         self._deadline = time.monotonic() + rules.get("timeout_seconds", 5400) + _LATE_SECONDS
         self.counts: Counter = Counter()
@@ -215,7 +215,7 @@ class Writer:
     def _ask(self, prompt: str, system: str) -> dict:
         if time.monotonic() > self._deadline:
             raise NoAnswer("時間の上限に達した")
-        answer = ask(prompt, self._rules, system, self._schema)
+        answer = ask(prompt, self._rules, system, self._schema, self._use)
         self.counts["asked"] += 1
         self.counts["tokens"] += sum(value for key, value in answer.get("usage", {}).items()
                                      if key.endswith("_tokens") and isinstance(value, int))

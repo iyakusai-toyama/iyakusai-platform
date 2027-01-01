@@ -52,6 +52,7 @@ from .config import AssistantSettings
 from .notify import routed_channel_id
 from .reminders import _fmt_item
 from .storage import ReminderStore
+from .usage_log import UsageLog, usage_snapshot
 from .web_interaction import WebInteraction
 
 log = logging.getLogger("iyakusai.assistant")
@@ -63,6 +64,7 @@ HISTORY_MIN = 10   # ドライブへの履歴の書き出しの周期(分)
 # OpenCode Go の残り枠を読んで連携口(アプリの Bot タブ)向けに写す周期(2026-11-21)。公式に載っていない窓口なので
 # 30 秒ごとの写しには載せず、遅い周期で読む。
 AI_STATUS_MIN = 5
+AI_USAGE_MIN = 5
 MENTION_BATCH = 80   # 1 通でメンションする人数(Discord は 1 通 2,000 字・知らせられるのは 100 人まで)
 DOC_PREVIEW_CHARS = 20_000   # アプリの画面に出す本文。続きはファイルにある
 USER_FAILURE = "⚠ 処理中に想定外のエラーが発生しました。少し待ってから、もう一度依頼してください。"
@@ -150,12 +152,14 @@ class Assistant(commands.Cog):
     async def cog_load(self):
         self.poll.start()
         self.ai_status.start()
+        self.ai_usage.start()
         if getattr(self.settings, "history_dir", None) is not None:
             self.history.start()
 
     async def cog_unload(self):
         self.poll.cancel()
         self.ai_status.cancel()
+        self.ai_usage.cancel()
         self.history.cancel()
         for task in list(self._jobs):
             task.cancel()
@@ -203,6 +207,20 @@ class Assistant(commands.Cog):
 
     @ai_status.before_loop
     async def _before_ai_status(self):
+        await self.bot.wait_until_ready()
+
+    @tasks.loop(minutes=AI_USAGE_MIN)
+    async def ai_usage(self):
+        """用途ごとの AI の使用量を ai_usage に写す(連携口の usage が渡す)。読めなかったときは前の写しを残す。"""
+        try:
+            cfg = self.bot.cfg
+            body = await asyncio.to_thread(usage_snapshot, UsageLog(cfg.data_dir), cfg.ai_usage_dir, cfg.ai_usd_jpy)
+            await asyncio.to_thread(self.store.set_meta, "ai_usage", json.dumps(body, ensure_ascii=False))
+        except Exception as error:  # noqa: BLE001  ループを止めない(次の周期で再試行)
+            log.warning("AI の使用量の写しで失敗: %s", type(error).__name__)
+
+    @ai_usage.before_loop
+    async def _before_ai_usage(self):
         await self.bot.wait_until_ready()
 
     # ---- AI のモデルの切り替え(2026-11-21) ----

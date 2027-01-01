@@ -400,6 +400,34 @@ class MetaTests(Harness):
         self.assertNotIn("gemini", ids)
 
 
+class UsageTests(Harness):
+    """用途ごとの AI の使用量(契約 §13)。Bot の写しを、形を確かめて渡す。"""
+
+    ROW = {"date": "2027-01-01", "use": "/doc", "model": "m1", "calls": 2, "tokensIn": 30, "tokensOut": 4, "usd": 0.25}
+
+    def usage(self, raw: str | None, **request):
+        self.make_gateway()
+        if raw is not None:
+            self.store.set_meta("ai_usage", raw)
+        self.start(self.gateway)
+        return self.request("GET", self.jobs_path("usage"), **request)
+
+    def test_the_copy_is_relayed_without_what_the_app_does_not_know(self):
+        rows = [{**self.ROW, "user": "合成 花子"}, {**self.ROW, "usd": None}, {**self.ROW, "calls": True}, "x"]
+        reply = self.usage(json.dumps({"updatedAt": "2027-01-01T12:00:00+09:00", "usdJpy": 160.0, "secret": "x",
+                                       "sources": {"bot": "2026-07-13", "minutes": None}, "rows": rows}))
+        self.assertEqual(reply.json(), {"usage": {"updatedAt": "2027-01-01T12:00:00+09:00", "usdJpy": 160.0,
+                                                  "sources": {"bot": "2026-07-13", "minutes": None}, "rows": [self.ROW]}})
+
+    def test_absent_or_unreadable_is_null(self):
+        for raw in (None, "{not json", "[]", '{"rows": 1, "sources": {}}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.usage(raw).json(), {"usage": None})
+
+    def test_only_members_read_it(self):
+        self.assertEqual(self.usage(None, actor=OUTSIDER).status, 403)
+
+
 class AiModelTests(Harness):
     """AI のモデルの切り替え(2026-11-21)。連携口は依頼を書いて待つだけ。設定ファイルは Bot が書く。"""
 
