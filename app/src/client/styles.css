@@ -1375,6 +1375,11 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .detail-head { margin-bottom: 12px; }
 .detail-head .hint { margin: 4px 0 0; }
 .detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+/* リンクをコピー (2027-01-01) under the facts of what is open; where the browser does not copy, the address to copy by hand. */
+.detail-head > .actions, .decision-head > .actions, .bulletin-detail > header > .actions { margin-top: 10px; }
+.thread-detail > .line-naming + .actions { margin-top: 8px; }
+.copy-link-by-hand { flex: 1 1 100%; display: grid; gap: 4px; min-width: 0; }
+.copy-link-by-hand input { width: 100%; min-width: 0; }
 .thread-title { font-size: 1.35rem; line-height: 1.45; margin: 0; overflow-wrap: anywhere; letter-spacing: 0.01em; }
 .facts { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 10px 0 0; }
 .facts > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; }

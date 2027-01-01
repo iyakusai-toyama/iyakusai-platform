@@ -4,8 +4,10 @@ import type { LineConversationDetail, LineHistoryView, LineMessageView, OutboxVi
 import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay, todayInJapan } from './decisions/decisionLinks';
 import { api, fmtDate, toFailure } from '../api';
+import { lineConversationHref } from '../appLink';
 import { useLoader } from '../useLoader';
 import { isLater, laterOf, newestAt, readPlace, rememberedRead, rememberRead } from './lineLastRead';
+import { CopyLinkButton } from './CopyLinkButton';
 import { ConversationName, HistoryMerge } from './LineNaming';
 import { LineReplyPanel } from './LineReplyPanel';
 import { LoadStatus } from './LoadStatus';
@@ -285,12 +287,13 @@ export function LineConversation({
             <span className="mailbox-badge">{d.account.name}</span>
           </h2>
           <ConversationName detail={d} onChanged={onChanged} />
-          {/* A mock conversation shows synthetic text: it is not registered as a decision. */}
-          {d.sending !== 'mock' && (
-            <div className="actions">
-              <DecisionRegisterLink prefill={{ title: '', decidedOn: dayOfLastMessage(d), source: { kind: 'line', refId: conversationId, label: d.title || '公式LINE', link: `#/line/${encodeURIComponent(d.account.id)}?conv=${encodeURIComponent(conversationId)}` } }} />
-            </div>
-          )}
+          <div className="actions">
+            {/* A mock conversation shows synthetic text: it is not registered as a decision. */}
+            {d.sending !== 'mock' && (
+              <DecisionRegisterLink prefill={{ title: '', decidedOn: dayOfLastMessage(d), source: { kind: 'line', refId: conversationId, label: d.title || '公式LINE', link: lineConversationHref(d.account.id, conversationId) } }} />
+            )}
+            <CopyLinkButton href={lineConversationHref(d.account.id, conversationId)} />
+          </div>
           {d.sending === 'mock' ? (
             <p className="status info" data-testid="line-mock-notice">
               LINE は模擬モードです。表示は合成データで、返信は模擬送信だけです。実際の LINE への送信は接続されていません。

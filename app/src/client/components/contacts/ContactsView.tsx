@@ -21,7 +21,9 @@ import {
 } from '../../../shared/contacts';
 import { isMailAddress } from '../../../shared/mailbox';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
+import { contactHref } from '../../appLink';
 import { useLoader } from '../../useLoader';
+import { CopyLinkButton } from '../CopyLinkButton';
 import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { OrganizationsPanel } from '../organizations/OrganizationsPanel';
@@ -115,6 +117,15 @@ export function ContactsView(props: ContactsPeopleProps) {
     setSectionState(next);
     keepSectionInHash(next);
   };
+  // A link to an organization followed while this tab is open, or going back to one from its contact: the app's route
+  // does not carry the section.
+  useEffect(() => {
+    const follow = () => {
+      if (sectionFromHash() === 'organizations') setSectionState('organizations');
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
   return (
     <>
       <div className="contacts-switch" role="group" aria-label="連絡先の種類">
@@ -458,6 +469,9 @@ function ContactDetail({
           <p className="hint">{[c.name ? c.organization : '', c.section].filter(Boolean).join('　')}</p>
         ) : null}
         {c.nameKana && <p className="hint">{c.nameKana}</p>}
+        <div className="actions">
+          <CopyLinkButton href={contactHref(c.id)} />
+        </div>
       </div>
       {message && (
         <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'}>
