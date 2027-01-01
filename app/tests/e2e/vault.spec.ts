@@ -190,7 +190,7 @@ test('a member opens the tab after typing the password again, copies a password,
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
   expect(await page.evaluate((secret) => document.body.innerHTML.includes(secret), PASSWORD)).toBe(false);
   // The settings no longer list it.
-  await expect(page.getByRole('navigation', { name: '設定の項目' }).getByRole('link', { name: 'パスワード帳' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: '設定の項目' }).locator('a', { hasText: 'パスワード帳' })).toHaveCount(0);
   // Back: the list again, every value hidden.
   await openTab(page, 'vault');
   await expect(page).toHaveURL(/#\/vault$/);

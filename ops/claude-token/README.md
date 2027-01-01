@@ -1,6 +1,6 @@
 # Bot の AI（Claude）の長期トークンを画面で入れ替える道具（ops/claude-token）
 
-統合アプリの「設定 › 委員会の運営 › Bot の AI（Claude）」で、本番の Bot・タスク候補の抽出・議事録の要約が使う Claude の長期トークン（`claude setup-token` で作る）を入れ替えるための、ホスト側の道具です（2026-12-11・計画「AI の保守に頼らない基盤」v1 の 2-3）。アプリとは [docs/contracts/claude-token.md](../../docs/contracts/claude-token.md)（claude-token v1）のファイルだけでつながります。形は [ops/updater/](../updater/)（ボタンで更新する道具）にそろえています。
+統合アプリの「設定 › システム › Bot の AI（Claude）」で、本番の Bot・タスク候補の抽出・議事録の要約が使う Claude の長期トークン（`claude setup-token` で作る）を入れ替えるための、ホスト側の道具です（2026-12-11・計画「AI の保守に頼らない基盤」v1 の 2-3）。アプリとは [docs/contracts/claude-token.md](../../docs/contracts/claude-token.md)（claude-token v1）のファイルだけでつながります。形は [ops/updater/](../updater/)（ボタンで更新する道具）にそろえています。
 
 アプリは、貼られたトークンをこの道具の公開鍵で包んで `~/app/state/claude-token/request.json` に書きます。systemd の path ユニットがこの道具を起こし、道具は秘密鍵で開いて、今の設定を控えてから `~/.iyakusai/claude-bot/settings.json` の `env.CLAUDE_CODE_OAUTH_TOKEN` を替え、core の中で `claude -p` の試しの問い合わせをします。通らなければ前の設定へ戻します。結果は `status.json` に書き、アプリが画面と #システム課only に出します。
 

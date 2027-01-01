@@ -1,0 +1,44 @@
+/* The list of the settings with groups that fold and a search (SettingsNav.tsx, 2027-01-01): access administrators
+   only. The list's own rules (the links, the phone's rows) are in styles.css; the ? beside an item in help.css. */
+
+.settings-search { display: grid; gap: 4px; margin: 0 0 12px; }
+.settings-search label { font-size: 14px; font-weight: 700; color: var(--muted); }
+.settings-search input { width: 100%; min-width: 0; margin: 0; }
+.settings-search-none { margin: 0 0 12px; font-size: 14px; }
+
+/* A group's name opens and closes it: a row as tall as an item, the mark under the column of the ?. */
+.settings-nav.folding .settings-nav-heading { padding: 0; }
+.settings-nav-heading > button {
+  display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; justify-items: start; width: 100%; min-height: 40px;
+  padding: 6px 0 6px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 16px; font-weight: 700; text-align: left;
+}
+.settings-nav-heading > button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
+.settings-nav-chevron { grid-column: 2; grid-row: 1; justify-self: center; color: var(--muted); }
+.settings-nav-heading > button[aria-expanded='true'] .settings-nav-chevron { transform: rotate(180deg); }
+/* Closed with the part on the screen inside: the same bar and ground as the part's own row. */
+.settings-nav-heading > button.holds-current { background: var(--selected); box-shadow: inset 4px 0 0 var(--blue-fill); }
+.settings-nav-names { display: none; }
+/* Words found without a group to open: the headings of the results are as in a list that does not fold. */
+.settings-nav.folding .settings-nav-heading:not(:has(> button)) { padding: 0 12px; }
+
+@media (pointer: coarse) {
+  .settings-nav-heading > button { min-height: 44px; }
+}
+
+@media (min-width: 901px) {
+  .settings-nav.folding .settings-nav-group + .settings-nav-group { margin-top: 6px; }
+  .settings-nav.folding .settings-nav-heading:has(> button) { margin: 0; }
+  /* The items sit under their group's name. */
+  .settings-nav.folding .settings-nav-heading:has(> button) + ul a { padding-left: 24px; padding-right: 4px; }
+}
+@media (max-width: 900px) {
+  .settings-search { margin-bottom: 16px; }
+  .settings-nav.folding .settings-nav-group + .settings-nav-group { margin-top: 0; }
+  .settings-nav.folding .settings-nav-heading:has(> button) { margin: 0; border-bottom: 1px solid var(--line); }
+  .settings-nav.folding .settings-nav-heading:has(> button) + ul { border-top: 0; }
+  .settings-nav.folding .settings-nav-heading:has(> button) + ul a { padding-left: 16px; }
+  .settings-nav-heading > button { grid-template-columns: minmax(0, 1fr) 44px; min-height: 56px; padding: 8px 0 8px 4px; border-radius: 0; }
+  .settings-nav-names { display: block; grid-column: 1; font-size: 14px; font-weight: 400; line-height: 1.5; color: var(--muted); }
+  .settings-nav-chevron { grid-row: 1 / -1; }
+  .settings-nav.folding .settings-nav-heading:not(:has(> button)) { margin-top: 20px; padding: 0 4px; }
+}
