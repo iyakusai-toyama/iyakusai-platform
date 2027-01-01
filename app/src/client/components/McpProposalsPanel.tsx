@@ -6,13 +6,22 @@ import type { TxDetailResponse } from '../../shared/books-ledger-tx';
 import type { StatementCandidatesResponse, StatementLinesResponse } from '../../shared/books-statements';
 import type { MonthCloseView } from '../../shared/books-month-close';
 import type { MailApprovalDetail } from '../../shared/mailbox';
-import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpUnreceiveProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpInvoiceProposal, type McpLineProposal, type McpMailProposal, type McpMonthProposal, type McpNewInvoiceProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpUnreceiveProposal, type McpProposalView, type McpProposalsDismissed, type McpProposalsResponse } from '../../shared/mcpProposals';
 import type { OrgDetailResponse } from '../../shared/organizations';
 import type { InvoiceDetailResponse, OrgPaymentStatus } from '../../shared/payments';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { shownChange, shownClaim, shownClose, shownInvoice, shownLine, shownMail, shownNewInvoice, shownNotice, shownPayback, shownReopen, shownUnreceive, shownVoid, type LineFacts, type ShownProposal } from './mcpProposals';
+
+/** More than this many are one line with their kinds, until the member opens the list: the home screen has other parts. */
+const LISTED = 3;
+
+const kindsOf = (proposals: McpProposalView[]): string => {
+  const counts = new Map<string, number>();
+  for (const p of proposals) counts.set(PROPOSAL_KIND_LABELS[p.body.kind], (counts.get(PROPOSAL_KIND_LABELS[p.body.kind]) ?? 0) + 1);
+  return [...counts].map(([label, n]) => `${label} ${n} 件`).join('、');
+};
 
 /**
  * AI からの確認待ち (2027-01-01, ../../../docs/mcp.md §5.9): what the member's own AI prepared and only they may finish.
@@ -41,29 +50,66 @@ export function McpProposalsPanel({ refresh, onCount }: { refresh: number; onCou
     if (count !== undefined) onCount(count);
   }, [count, onCount]);
   const [last, setLast] = useState<string | null>(null);
+  // The member opened the list, or one on it: more that arrive do not fold it away under them.
+  const [kept, setKept] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const many = waiting !== null && waiting.length > LISTED;
+
+  const settled = (text: string) => {
+    setError(null);
+    setLast(text);
+    setAgain((n) => n + 1);
+  };
+
+  async function dismissAll(shown: McpProposalView[]) {
+    if (!window.confirm(`確認待ち ${shown.length} 件を、すべて取りやめますか？ 何も実行されません。\n元には戻せません。必要になったら、AI に用意し直すよう頼んでください。`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { dismissed } = await api<McpProposalsDismissed>('POST', '/api/mcp/proposals/dismiss', { ids: shown.map((p) => p.id) });
+      setKept(false);
+      settled(`${dismissed} 件を取りやめました。何も実行していません。`);
+    } catch (err) {
+      setError(toFailure(err).message);
+    }
+    setBusy(false);
+  }
 
   if (!last && (!waiting || waiting.length === 0)) return null;
   return (
-    <section className="panel" id="home-ai" tabIndex={-1} aria-labelledby="home-ai-title" data-testid="home-ai">
+    <section className="panel home-ai" id="home-ai" tabIndex={-1} aria-labelledby="home-ai-title" data-testid="home-ai">
       <div className="panel-head">
         <h2 id="home-ai-title">AI からの確認待ち{waiting && waiting.length > 0 && `（${waiting.length} 件）`}</h2>
       </div>
-      <p className="hint">あなたの AI が用意したものです。押すまで、何も起きません。24 時間で消えます。</p>
+      <p className="hint">あなたの AI が用意したものです。押すまで、何も起きません。24 時間たつか、対象が先に済んだり変わったりすると、自動で消えます。</p>
       {last && (
         <p className="status ok" role="status" data-testid="home-ai-last">
           {last}
         </p>
       )}
-      <ul className="rows">
+      {many && (
+        <>
+          <p data-testid="home-ai-kinds">{kindsOf(waiting)}</p>
+          <div className="actions">
+            <button type="button" className={kept ? 'secondary' : undefined} aria-expanded={kept} aria-controls="home-ai-list" onClick={() => setKept(!kept)} data-testid="home-ai-fold">
+              {kept ? '一覧を閉じる' : '一覧を開く'}
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void dismissAll(waiting)} data-testid="home-ai-dismiss-all">
+              {busy ? '取りやめています…' : 'すべて取りやめる'}
+            </button>
+          </div>
+          {error && (
+            <p className="status error" role="alert" data-testid="home-ai-error">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+      <ul className="rows home-ai-list" id="home-ai-list" hidden={many && !kept}>
         {(waiting ?? []).map((p) => (
           <li key={p.id}>
-            <Proposal
-              proposal={p}
-              onSettled={(text) => {
-                setLast(text);
-                setAgain((n) => n + 1);
-              }}
-            />
+            <Proposal proposal={p} onOpen={() => setKept(true)} onSettled={settled} />
           </li>
         ))}
       </ul>
@@ -97,7 +143,7 @@ const DONE: Record<McpProposalView['body']['kind'], string> = {
   line_unlink: '結び付けを解除して、行を未処理に戻しました。',
 };
 
-function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettled: (text: string) => void }) {
+function Proposal({ proposal, onOpen, onSettled }: { proposal: McpProposalView; onOpen: () => void; onSettled: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +190,14 @@ function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettle
         </span>
       </p>
       {!open ? (
-        <button type="button" onClick={() => setOpen(true)} data-testid="ai-proposal-open">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            onOpen();
+          }}
+          data-testid="ai-proposal-open"
+        >
           内容を確かめる
         </button>
       ) : (

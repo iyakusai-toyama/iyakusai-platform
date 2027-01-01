@@ -764,6 +764,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       readAs: (who, url) => api.readAs(who, url),
       writeAs: (who, method, url, body) => api.writeAs(who, method, url, body),
       books: () => committeeMail !== null,
+      versionOf: (of, id) => committeeMail?.versionOf(of, id),
       nameOf: (uid) => options.discord!.names.nameOf(uid),
       accountOf: (uid) => options.discord!.store.read((s) => s.accounts[uid]?.initialLoginId ?? null),
       clientKey: (request) => api.clientKey(request),
