@@ -2060,12 +2060,20 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .gas-sending { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 .gas-sending li { overflow-wrap: anywhere; }
 .gas-sending .hint { margin-left: 8px; }
-.gas-settings { display: grid; gap: 10px; max-width: 720px; }
-.gas-settings h4 { margin: 10px 0 0; }
+.gas-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 720px; }
+.gas-settings h4, .gas-settings h5 { margin: 10px 0 0; }
+.gas-settings h5 { font-size: 16px; }
+.gas-listeners { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.gas-listeners > h4 { padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.gas-listeners > .status, .gas-listeners > p, .gas-listeners .status p { margin: 0; }
+.gas-listeners .status.error { display: grid; gap: 6px; }
+.gas-events { display: grid; gap: 4px; min-width: 0; margin: 6px 0 0; padding: 0; border: 0; }
+.gas-events legend { padding: 0; font-size: 14px; font-weight: 700; }
+.gas-events .checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 400; }
 .gas-settings > .status, .gas-settings > p { margin: 0; }
 .gas-connections { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .gas-connections > li { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
-.gas-connections h5 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.gas-connections h6 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .gas-connections .facts, .gas-connections .status, .gas-connections .hint, .gas-connections .gas-ask { margin: 0; }
 .chip.gas-stopped { background: var(--amber-bg); color: var(--amber); }
 .gas-mode { display: grid; gap: 4px; justify-items: start; }

@@ -25,6 +25,8 @@ const APPROVAL_TITLE: Record<ApprovalNotice['kind'], string> = {
   connect_waiting: '連携からの依頼が、送信を待っています',
   connect_trouble: '連携からの送信に、確認が必要なことがあります',
   connect_stopped: '連携が停止しています',
+  events_trouble: 'GAS に知らせが届いていません',
+  events_stopped: 'GAS への知らせが停止しています',
 };
 
 /** … of a whole batch (差し込み送信, 2026-12-31). */

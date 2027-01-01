@@ -997,6 +997,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       const identity = rt.service.identityByLoginId(initialLoginId);
       return identity && !identity.temporaryStaff ? identity.discordUserId : null;
     },
+    /** Whether they are a member now, for work in their name while they are not here (service.memberStanding). */
+    memberStanding: (initialLoginId: string) => rt.service.memberStanding(initialLoginId),
     /** Accounts that can sign in now, for choosing people (grants); never for authorization. */
     listUsers: (): User[] => rt.service.listActiveIdentities().map(toUser),
     /** The accounts (login IDs, as `listUsers`) with a second factor, for telling an administrator who has none yet. */
