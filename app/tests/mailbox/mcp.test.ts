@@ -13,7 +13,7 @@ import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { DayOfStore } from '../../src/server/dayof/store.js';
 import { seedRentalDemo } from '../../src/server/rental/seed.js';
 import { RentalStore } from '../../src/server/rental/store.js';
-import { DEFAULT_MCP_SCOPES } from '../../src/shared/mcp.js';
+import { DEFAULT_MCP_SCOPES, MCP_SCOPES } from '../../src/shared/mcp.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { APP_UPDATE_FILES, AppUpdateService } from '../../src/server/ops/app-update.js';
@@ -1459,6 +1459,29 @@ describe('MCP: the tools, as the member', () => {
     await client.callTool({ name: 'books_report', arguments: {} });
     expect(demoBooks!.ledger.revision()).toBe(before);
     expect(runtime.calls.memory.filter((c) => c.tool.startsWith('books_')).length).toBeGreaterThan(8);
+  });
+
+  it('leaves out every part the member unticked, however many are ticked', async () => {
+    await build({ mcp: { scopes: [...MCP_SCOPES] } });
+    const { session } = await people();
+    const approve = async (scopes: unknown) => {
+      const { verifier, challenge } = pkce();
+      const { requestId, binding } = await openRequest({ challenge, scope: MCP_SCOPES.join(' ') });
+      expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual([...MCP_SCOPES]);
+      const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, scopes } });
+      if (approved.status !== 200) return approved.status;
+      const code = new URL(approved.json.redirect).searchParams.get('code')!;
+      const token = await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'authorization_code', client_id: CLIENT_ID, code, redirect_uri: REDIRECT, code_verifier: verifier, resource: `${world.origin}/mcp` } });
+      return (token.json.scope as string).split(' ');
+    };
+    // One part left out of all of them, and all of them.
+    for (const out of MCP_SCOPES) {
+      const kept = MCP_SCOPES.filter((s) => s !== out);
+      expect(await approve(kept)).toEqual(kept);
+    }
+    expect(await approve([...MCP_SCOPES])).toEqual([...MCP_SCOPES]);
+    // A choice that cannot be read allows nothing.
+    for (const unreadable of ['mail:read', null, { 0: 'mail:read' }, [1, null]]) expect(await approve(unreadable)).toBe(422);
   });
 
   it('offers 会計 only where mcp.json names it', async () => {

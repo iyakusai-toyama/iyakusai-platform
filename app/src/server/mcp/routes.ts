@@ -335,9 +335,13 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   };
   const bodyOf = (request: FastifyRequest) => {
     const body = request.body as { requestId?: unknown; scopes?: unknown } | null;
+    // `scopes` absent is the whole request (approve). Sent, it is the member's choice, whatever its length (2027-01-01:
+    // a list of more than 20 was taken for absent, so unticking one of 22 parts allowed all of them); what cannot be
+    // read allows nothing.
+    const chosen = body?.scopes;
     return {
       requestId: typeof body?.requestId === 'string' && body.requestId.length <= 64 ? body.requestId : '',
-      scopes: Array.isArray(body?.scopes) && body.scopes.length <= 20 && body.scopes.every((s) => typeof s === 'string') ? (body.scopes as string[]) : undefined,
+      scopes: chosen === undefined ? undefined : Array.isArray(chosen) ? chosen.filter((s): s is string => typeof s === 'string') : [],
     };
   };
 
