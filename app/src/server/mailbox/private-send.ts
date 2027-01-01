@@ -107,6 +107,8 @@ export function privateMemo(value: MailPrivateSend): string {
 /** Message-IDs as compose.ts makes them (newMessageId), wherever they stand in a mail. */
 const OWN_MESSAGE_ID = /(?:p\.)?[0-9a-z]{6,12}\.[0-9a-f]{24}@[a-z0-9.-]+[a-z0-9]/g;
 const NOTICE_SENDER = /^(mailer-daemon|postmaster)@/i;
+/** The same in a sender whose address could not be read (shared/mailAddress.ts). */
+const NOTICE_SENDER_WRITTEN = /(?:^|[\s<>()",:;'])(mailer-daemon|postmaster)@/i;
 /** Only a mail server's notice has these parts (RFC 3464). */
 const DELIVERY_STATUS = /^content-type:\s*(multipart\/report|message\/delivery-status)\b/im;
 
@@ -125,7 +127,8 @@ export const PRIVATE_NOTICE = '個人情報送信モードで送信したメー�
  */
 export function withoutTheMail(store: MailboxStore, raw: Buffer, parsed: ParsedMail): ParsedMail | null {
   const source = raw.toString('latin1');
-  if (!NOTICE_SENDER.test(parsed.from.address) && !DELIVERY_STATUS.test(source)) return null;
+  const fromServer = parsed.from.address === '' ? NOTICE_SENDER_WRITTEN.test(parsed.from.name ?? '') : NOTICE_SENDER.test(parsed.from.address);
+  if (!fromServer && !DELIVERY_STATUS.test(source)) return null;
   const ids = new Set([...(parsed.inReplyTo ? [parsed.inReplyTo] : []), ...parsed.references, ...(source.match(OWN_MESSAGE_ID) ?? []), ...(parsed.text.match(OWN_MESSAGE_ID) ?? [])]);
   for (const id of ids) {
     const found = privateSendOf(store, id);

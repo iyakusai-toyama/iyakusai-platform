@@ -400,6 +400,11 @@ describe('sending in the mode', () => {
     expect(text).not.toContain('The email account that you tried to reach');
     expectNothingKept();
 
+    // Nor of a notice without the machine-readable part whose sender's address could not be read (2027-01-01).
+    const plain = ['From: postmaster@mail.example <MAILER-DAEMON@mail.example>', `To: ${SPONSOR}`, 'Subject: failure notice', 'Date: Tue, 13 Oct 2026 10:00:00 +0900', `Message-ID: <${randomBytes(6).toString('hex')}@mail.example>`, '', `Message-ID: <${messageId!}>`, BODY, ''].join('\r\n');
+    expect((await put(Buffer.from(plain, 'latin1'))).json.status).toBe('stored');
+    expectNothingKept();
+
     // The notice of any other mail stays as it came.
     expect((await put(notice('mailer-daemon@mail.example', `other.${'0'.repeat(24)}@${DOMAIN}`))).json.status).toBe('stored');
     expect(everythingKept()).toContain(BODY);

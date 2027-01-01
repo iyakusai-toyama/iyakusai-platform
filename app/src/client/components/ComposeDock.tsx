@@ -7,7 +7,7 @@ import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../s
 import { api, ApiFailure, toFailure } from '../api';
 import { batchNoteText, MailCompose, MOCK_SENT_NOTE, newDraft, replyDraft, resubmitBatchDraft, resubmitDraft, resubmitTitle, scheduledNoteText, sentNoteText, submittedNoteText, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
-import { signatureTexts, withoutSignature } from './mailDrafts';
+import { savedReplyNotice, signatureTexts, withoutSignature } from './mailDrafts';
 
 // The compose window (2026-12-04, docs/ui-guidelines.md §12): new mail is written in a window at the bottom right, like
 // Gmail, so the mail being answered or looked up stays readable beside it; it stays open while the person opens other
@@ -153,6 +153,11 @@ function heldJson(snap: ComposeSnapshot, s: Session, token: string): string {
 function fromContent(options: MailSendOptions, c: MailDraftContent, answered: ReceiptView | null = null): Omit<Session, 'key'> {
   const allowed = options.from.some((f) => f.mailboxId === c.mailboxId);
   const again = c.reply && answered ? replyDraft(options, answered, c.reply.mode) : null;
+  const notice = [
+    ...(allowed ? [] : ['下書きを書いたときの差出人からは、今は送信できません。差出人を選び直してください。']),
+    // Who could not be read of the mail answered (2027-01-01).
+    ...(again?.unread ? [savedReplyNotice(again, c.to) ?? ''] : []),
+  ].join('');
   const initial: ComposeDraft = {
     mailboxId: allowed ? c.mailboxId : newDraft(options).mailboxId,
     to: c.to,
@@ -164,7 +169,8 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     replyToReceiptId: c.reply?.receiptId ?? null,
     ...(again?.quote ? { quote: again.quote } : {}),
     ...(again?.viaGroupAddress ? { viaGroupAddress: again.viaGroupAddress } : {}),
-    ...(allowed ? {} : { notice: '下書きを書いたときの差出人からは、今は送信できません。差出人を選び直してください。' }),
+    ...(again?.unread ? { unread: again.unread } : {}),
+    ...(notice ? { notice } : {}),
   };
   return {
     initial,

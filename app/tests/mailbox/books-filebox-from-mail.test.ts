@@ -171,6 +171,8 @@ describe('the words and the files', () => {
     expect(mailMemo({ subject: 'ご請求', from })).toBe('メール「ご請求」の添付');
     expect(mailMemo({ subject: 'ご請求', from: { name: "'合成 太郎' via 会計課", address: CONTACT }, originalFrom: { name: '合成 太郎', address: 'taro@partner.example' } })).toBe('メール「ご請求」（合成 太郎）の添付');
     expect(mailMemo({ subject: `${'長い件名'.repeat(60)}\n改行`, from: { name: '名前'.repeat(60), address: '' } })).toBe(`メール「${'長い件名'.repeat(60)} 改行」（${'名前'.repeat(60)}）の添付`);
+    // A sender whose address could not be read has it in its name: left out like any address.
+    expect(mailMemo({ subject: 'ご請求', from: { name: 'Tanaka@Sales <taro@partner.example>', address: '' } })).toBe('メール「ご請求」の添付');
     // Longer than any real subject: cut where it says so, and within what a memo may hold.
     const long = mailMemo({ subject: '長'.repeat(5_000), from: { name: '名'.repeat(500), address: '' } });
     expect(long).toMatch(/^メール「長+…」（名+…）の添付$/);

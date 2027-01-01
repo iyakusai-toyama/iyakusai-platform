@@ -82,13 +82,14 @@ export class MailEvents implements EventSource {
     const linked = new Set(this.store.links([row.id]).get(row.id) ?? []);
     // The one who wrote to a Google Group, where the group's address stands as the sender.
     const original = kind === 'mail.received' && this.addresses.isCommitteeAddress(row.from_address) ? (this.store.replyTargets(row.id)?.originalFrom ?? null) : null;
+    const author = original?.address ? original : { name: row.from_name, address: row.from_address };
     const people = (json: string) => (JSON.parse(json) as Address[]).map(({ name, address }) => ({ name: name ?? null, address }));
     return {
       at: row.received_at,
       url: this.link(`/#/all?thread=${encodeURIComponent(row.thread_id)}`),
       mail: {
         mailboxes: this.addresses.mailboxes.filter((m) => linked.has(m.id)).map((m) => m.name),
-        from: { name: original ? (original.name ?? null) : row.from_name, address: original?.address ?? row.from_address },
+        from: { name: author.name ?? null, address: author.address },
         to: people(row.to_json),
         cc: people(row.cc_json),
         subject: row.subject,

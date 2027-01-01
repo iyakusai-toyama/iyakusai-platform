@@ -178,6 +178,7 @@ export interface OpenDueRow {
   message_id: string;
   thread_id: string;
   subject: string;
+  from_name: string | null;
   from_address: string;
   text: string;
   status: string;
@@ -191,7 +192,7 @@ export function openDueRows(store: MailboxStore, mailboxIds: string[]): OpenDueR
   if (mailboxIds.length === 0) return [];
   return store.db
     .prepare(
-      `SELECT m.id AS message_id, m.thread_id, m.subject, m.from_address, m.text, m.status, d.response_due, d.reply_due, d.reply_since
+      `SELECT m.id AS message_id, m.thread_id, m.subject, m.from_name, m.from_address, m.text, m.status, d.response_due, d.reply_due, d.reply_since
        FROM message_due d JOIN messages m ON m.id = d.message_id
        WHERE (d.reply_since IS NOT NULL OR (d.response_due IS NOT NULL AND m.status NOT IN ('done','not_needed')))
          AND EXISTS (SELECT 1 FROM message_mailboxes mm WHERE mm.message_id = m.id AND mm.mailbox_id IN (${mailboxIds.map(() => '?').join(',')}))

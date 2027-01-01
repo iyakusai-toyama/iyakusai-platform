@@ -118,7 +118,7 @@ AI の名乗り方は 2 つ。身元の文書の URL で名乗る（§3.1。Clau
 | （いつも） | `whoami` | だれの接続か、使える範囲 |
 | `mail:read` | `mail_list_mailboxes` | 受信箱と件数 |
 | | `mail_search_threads` | スレッドを探す（語句・受信箱・対応状況・ラベル・返信待ち／期限切れ） |
-| | `mail_get_thread` | スレッドを読む（本文・対応状況・担当・ラベル・メモ。添付は名前と大きさだけ） |
+| | `mail_get_thread` | スレッドを読む（本文・対応状況・担当・ラベル・メモ。添付は名前と大きさだけ）。アドレスを読み取れない人は `unreadAddresses` に表記を入れる（[返信の宛先](mail-reply.md)） |
 | | `mail_list_sent`（2027-01-01） | 委員会が送ったメールの一覧（送り主・宛先・件名・届けられたか）。本文は `mail_get_thread` で読む。個人情報送信モードのメールは、送ったことだけ |
 | `mail:draft` | `mail_list_drafts` | AI が作った下書きと、書ける差出人 |
 | | `mail_get_draft` | 下書き 1 件の全文 |

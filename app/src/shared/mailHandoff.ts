@@ -1,5 +1,6 @@
 import type { ReceiptView } from './api.js';
 import { withoutGroupFooter } from './groupFooter.js';
+import { HIDDEN_ADDRESS, namesAddress, NO_SENDER } from './mailAddress.js';
 import { MAIL_LIMITS } from './mailDraft.js';
 import { withoutQuotedHistory } from './quotedHistory.js';
 
@@ -51,7 +52,7 @@ export function addresseeName(name: string | null | undefined): string {
   const via = /^(.+?)\s+via\s+\S.*$/i.exec(n);
   if (via) n = via[1]!;
   n = n.replace(/^['"‘’“”]+|['"‘’“”]+$/g, '').trim();
-  if (!n || n.includes('@')) return '';
+  if (!n || namesAddress(n) || n === NO_SENDER || n === HIDDEN_ADDRESS) return '';
   return HONORIFIC.test(n) ? n : `${n} 様`;
 }
 
