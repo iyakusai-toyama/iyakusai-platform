@@ -2055,10 +2055,10 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .gas-sending { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 .gas-sending li { overflow-wrap: anywhere; }
 .gas-sending .hint { margin-left: 8px; }
-.gas-settings { display: grid; gap: 10px; max-width: 720px; }
+.gas-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 720px; }
 .gas-settings h4, .gas-settings h5 { margin: 10px 0 0; }
 .gas-settings h5 { font-size: 16px; }
-.gas-listeners { display: grid; gap: 10px; min-width: 0; }
+.gas-listeners { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .gas-listeners > h4 { padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .gas-listeners > .status, .gas-listeners > p, .gas-listeners .status p { margin: 0; }
 .gas-listeners .status.error { display: grid; gap: 6px; }

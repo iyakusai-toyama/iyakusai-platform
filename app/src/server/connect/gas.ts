@@ -205,9 +205,9 @@ export class GasIntegrations implements BatchOrigin {
   /** Whether a request with this key would be taken; nothing is sent. */
   async check(kind: BatchKind, authorization: unknown): Promise<GasCheck> {
     const row = this.authorize(kind, authorization);
-    await this.deps.standing(row.owner_id);
+    const standing = await this.deps.standing(row.owner_id);
     const owner = this.owner(row);
-    if (!owner) throw refuse(STOPPED);
+    if (!owner || standing === 'gone') throw refuse(STOPPED);
     return { name: row.name, from: owner.account.name, mode: row.mode };
   }
 
@@ -218,7 +218,7 @@ export class GasIntegrations implements BatchOrigin {
     const earlier = this.data.byExternal(connection.id, externalId);
     if (earlier) return earlier.state === 'launching' ? this.launch(earlier) : this.answer(earlier);
     const owner = this.owner(connection);
-    if (!owner) {
+    if (!owner || standing === 'gone') {
       this.tell(connection, 'connect_stopped');
       throw refuse(STOPPED);
     }

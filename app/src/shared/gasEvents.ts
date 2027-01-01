@@ -52,6 +52,8 @@ export interface GasListenerEvent {
 
 export interface GasListener extends GasListenerInput {
   id: string;
+  /** Chosen, but not to be had from this server now (the official LINE is off): they wait, the others go on. */
+  unavailable: GasEventKind[];
   /** The mailbox's name, or null for all of them. */
   mailboxName: string | null;
   ownerName: string;

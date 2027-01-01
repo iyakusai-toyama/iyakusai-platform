@@ -19,12 +19,28 @@ export interface FoundEvent {
   title: string;
 }
 
+/** What is looked for. */
+export interface Look {
+  /** What was stored since then. */
+  at: string;
+  /** Nothing first stored before this; what is much older than it is no news either, whenever it was stored. */
+  from: string;
+  user: User;
+  mailboxId: string | null;
+  /** Whether it is of what was chosen and was not found before. */
+  wanted: (kind: GasEventKind, ref: string) => boolean;
+}
+
+/** A mail or a message may come to the app later than it was sent, but not by more than this (a restored file). */
+const LATE_MS = 24 * 60 * 60_000;
+const oldest = (from: string) => new Date(Date.parse(from) - LATE_MS).toISOString();
+
 export interface EventSource {
   readonly kinds: readonly GasEventKind[];
   /** Whether this person may read what the events are about, now. */
   mayRead(user: User): boolean;
-  /** What was stored since then, the oldest first. */
-  since(at: string, user: User, mailboxId: string | null): FoundEvent[];
+  /** What is new, the oldest first. */
+  since(look: Look): FoundEvent[];
   /** What the program is told; null: it is not there any more, or not to be passed on. */
   message(event: Pick<FoundEvent, 'kind' | 'ref'>, user: User, detail: GasEventDetail): Omit<GasEventMessage, 'id' | 'kind'> | null;
   /** Whether it belongs to the mailbox chosen now (null: any). */
@@ -49,8 +65,11 @@ export class MailEvents implements EventSource {
     private readonly link: Link,
   ) {}
 
-  since(at: string, _user: User, mailboxId: string | null): FoundEvent[] {
-    return this.store.storedSince(at, mailboxId).map((m) => ({ kind: m.from_here || (this.addresses.isCommitteeAddress(m.from_address) && !GROUP_REWRITE.test(m.from_name ?? '')) ? 'mail.sent' : 'mail.received', ref: m.id, at: m.received_at, title: m.subject || '（件名なし）' }));
+  since({ at, from, mailboxId, wanted }: Look): FoundEvent[] {
+    return this.store
+      .storedSince(at, from, oldest(from), mailboxId)
+      .map((m): FoundEvent => ({ kind: m.from_here || (this.addresses.isCommitteeAddress(m.from_address) && !GROUP_REWRITE.test(m.from_name ?? '')) ? 'mail.sent' : 'mail.received', ref: m.id, at: m.received_at, title: m.subject || '（件名なし）' }))
+      .filter((e) => wanted(e.kind, e.ref) && this.store.mayBeTold(e.ref));
   }
 
   within(ref: string, mailboxId: string | null): boolean {
@@ -104,7 +123,8 @@ export class LineEvents implements EventSource {
     return this.accounts(user).length > 0;
   }
 
-  since(at: string, user: User): FoundEvent[] {
+  since({ at, from, user, wanted }: Look): FoundEvent[] {
+    const sentFrom = oldest(from);
     const readable = new Set(this.accounts(user).map((a) => a.id));
     const titles = new Map(this.state.conversations.map((c) => [c.id, c]));
     const title = (id: string) => {
@@ -112,13 +132,13 @@ export class LineEvents implements EventSource {
       return conv ? shownTitle(this.state, conv) : '（見つからない会話）';
     };
     const received = this.state.messages
-      .filter((m) => m.direction === 'inbound' && m.provenance.source === 'event_feed' && m.importedAt >= at && readable.has(m.accountId))
+      .filter((m) => m.direction === 'inbound' && m.provenance.source === 'event_feed' && m.importedAt >= at && m.sentAt >= sentFrom && readable.has(m.accountId))
       .map((m): FoundEvent => ({ kind: 'line.received', ref: m.id, at: m.sentAt, title: title(m.conversationId) }));
     const sent = this.state.outbox.flatMap((o): FoundEvent[] => {
       const done = acceptedAt(o);
       return done && done >= at && readable.has(o.accountId) ? [{ kind: 'line.sent', ref: o.id, at: done, title: title(o.conversationId) }] : [];
     });
-    return [...received, ...sent].sort((a, b) => a.at.localeCompare(b.at));
+    return [...received, ...sent].filter((e) => wanted(e.kind, e.ref)).sort((a, b) => a.at.localeCompare(b.at));
   }
 
   /** Mailboxes are of the mail only. */

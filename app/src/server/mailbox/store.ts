@@ -178,11 +178,11 @@ CREATE TABLE IF NOT EXISTS messages(
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, received_at);
 CREATE INDEX IF NOT EXISTS messages_thread_key ON messages(thread_key);
 CREATE INDEX IF NOT EXISTS messages_received ON messages(received_at);
-CREATE INDEX IF NOT EXISTS messages_stored ON messages(stored_at);
 CREATE TABLE IF NOT EXISTS message_mailboxes(message_id TEXT NOT NULL, mailbox_id TEXT NOT NULL, PRIMARY KEY(message_id, mailbox_id));
 CREATE INDEX IF NOT EXISTS message_mailboxes_mailbox ON message_mailboxes(mailbox_id, message_id);
 CREATE TABLE IF NOT EXISTS sources(source TEXT NOT NULL, provider_id TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL, stored_at TEXT NOT NULL, PRIMARY KEY(source, provider_id));
 CREATE INDEX IF NOT EXISTS sources_message ON sources(message_id);
+CREATE INDEX IF NOT EXISTS sources_stored ON sources(stored_at);
 CREATE TABLE IF NOT EXISTS attachments(message_id TEXT NOT NULL, idx INTEGER NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, disposition TEXT, content_id TEXT, size INTEGER NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(message_id, idx));
 CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, message_id TEXT NOT NULL, author_id TEXT NOT NULL, created_at TEXT NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS notes_message ON notes(message_id, created_at);
@@ -405,19 +405,26 @@ export class MailboxStore {
   }
 
   /**
-   * Messages stored since then that the collector brought in or that were sent from here (`from_here`), the oldest
-   * first: no sign-in mail, no notice about a mail in 個人情報送信モード, nothing of a backfill (connect/event-sources.ts).
+   * Messages of which the collector brought in a copy, or that were sent from here (`from_here`), since then, the
+   * oldest first; nothing of a backfill, and none first stored before `from` or received before `receivedFrom`
+   * (connect/event-sources.ts). A later copy counts too: it may be what brings the message into the mailbox asked for.
    */
-  storedSince(at: string, mailboxId: string | null): (Pick<MessageRow, 'id' | 'subject' | 'from_name' | 'from_address' | 'received_at'> & { from_here: number })[] {
+  storedSince(at: string, from: string, receivedFrom: string, mailboxId: string | null): (Pick<MessageRow, 'id' | 'subject' | 'from_name' | 'from_address' | 'received_at'> & { from_here: number })[] {
+    // +source: by the time (sources_stored), not through every mail the collector ever brought in.
     return this.db
       .prepare(
         `SELECT id, subject, from_name, from_address, received_at, EXISTS (SELECT 1 FROM sources s WHERE s.message_id=m.id AND s.source='sent') AS from_here
-           FROM messages m WHERE stored_at>=?
-           AND EXISTS (SELECT 1 FROM sources s WHERE s.message_id=m.id AND s.source IN ('collector','sent'))
+           FROM messages m WHERE id IN (SELECT message_id FROM sources WHERE stored_at>=? AND +source IN ('collector','sent'))
+           AND stored_at>=? AND received_at>=?
            ${mailboxId === null ? '' : 'AND EXISTS (SELECT 1 FROM message_mailboxes b WHERE b.message_id=m.id AND b.mailbox_id=?)'}
-           AND substr(text,1,?)<>? AND sign_in_mail(subject, from_address, text)=0 ORDER BY stored_at, rowid`,
+           ORDER BY stored_at, rowid`,
       )
-      .all(at, ...(mailboxId === null ? [] : [mailboxId]), PRIVATE_NOTICE.length, PRIVATE_NOTICE) as unknown as (Pick<MessageRow, 'id' | 'subject' | 'from_name' | 'from_address' | 'received_at'> & { from_here: number })[];
+      .all(at, from, receivedFrom, ...(mailboxId === null ? [] : [mailboxId])) as unknown as (Pick<MessageRow, 'id' | 'subject' | 'from_name' | 'from_address' | 'received_at'> & { from_here: number })[];
+  }
+
+  /** Whether others than its readers may be told of it: no sign-in mail, and no notice about a mail in 個人情報送信モード. */
+  mayBeTold(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM messages WHERE id=? AND substr(text,1,?)<>? AND sign_in_mail(subject, from_address, text)=0').get(id, PRIVATE_NOTICE.length, PRIVATE_NOTICE) !== undefined;
   }
 
   /** When the collector (GAS) last brought a message in; a backfill does not count (設定 › 期限と見張り, 2026-12-11). */

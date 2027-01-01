@@ -2,7 +2,10 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MailEvents } from '../../src/server/connect/event-sources.js';
+import { GasEvents } from '../../src/server/connect/events.js';
 import { PRIVATE_NOTICE } from '../../src/server/mailbox/private-send.js';
+import { MailboxStore } from '../../src/server/mailbox/store.js';
 import type { GasEventMessage, GasListener, GasListenersResponse } from '../../src/shared/gasEvents.js';
 import { CHAIR, MEMBER, OTHER } from '../discord-auth/helpers.js';
 import { TEST_HOST } from '../helpers.js';
@@ -67,7 +70,10 @@ let troubles: (number | 'lost' | 'unreachable' | 'login' | 'elsewhere' | 'page')
 let requests: { url: string; method: string }[];
 /** Something to wait for before a web app answers. */
 let gate: Promise<void> | null;
-afterEach(() => h.end());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await h.end();
+});
 
 const open = async (options: ConstructorParameters<typeof Harness>[0] = {}) => {
   h = new Harness(options);
@@ -192,6 +198,59 @@ describe('a web app that is told of mail', () => {
     await eventually(() => expect(told()).toHaveLength(1));
     await looks();
     expect(subjects()).toEqual(['普通のメール']);
+  });
+
+  it('is told of a mail that comes into the chosen mailbox with a later copy', async () => {
+    await make(member, { mailboxId: 'sponsorship' });
+    await make(member, { url: URL_B });
+    const mail = { subject: '両方に届く', messageId: 'same@partner.example', to: 'contact@committee.example' };
+    await receive(mail);
+    await eventually(() => expect(subjects(URL_B)).toEqual(['両方に届く']));
+    for (let i = 0; i < 12; i += 1) {
+      h.ctx.clock.now += MINUTE;
+      await looks();
+    }
+    expect(told(URL_A)).toEqual([]);
+    await receive({ ...mail, listId: '<sponsorship.committee.example>' });
+    await eventually(() => expect(subjects(URL_A)).toEqual(['両方に届く']));
+    await looks();
+    expect(told(URL_A)).toHaveLength(1);
+    expect(told(URL_B)).toHaveLength(1);
+  });
+
+  it('is not told of mail from long before that is stored only now', async () => {
+    await make(member);
+    await receive({ subject: '取り込み直した昔のメール' }, { at: h.ctx.clock.now - 2 * 24 * 60 * MINUTE });
+    await receive({ subject: '遅れて届いたメール' }, { at: h.ctx.clock.now - 60 * MINUTE });
+    await eventually(() => expect(told()).toHaveLength(1));
+    await looks();
+    expect(subjects()).toEqual(['遅れて届いたメール']);
+  });
+
+  it('gets its mail though something goes wrong with another, or with one mail', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const since = MailboxStore.prototype.storedSince;
+    vi.spyOn(MailboxStore.prototype, 'storedSince').mockImplementation(function (this: MailboxStore, ...args) {
+      if (args[3] === 'contact') throw new Error('synthetic');
+      return since.apply(this, args);
+    });
+    const message = MailEvents.prototype.message;
+    vi.spyOn(MailEvents.prototype, 'message').mockImplementation(function (this: MailEvents, ...args) {
+      const made = message.apply(this, args);
+      if (made?.mail?.subject === '用意できないメール') throw new Error('synthetic');
+      return made;
+    });
+    await make(member, { url: URL_B, mailboxId: 'contact' });
+    const { id } = await make(member);
+    await receive({ subject: '用意できないメール' });
+    await eventually(async () => expect((await one(member, id)).trouble).toMatchObject({ reason: expect.stringContaining('知らせる内容を用意できませんでした') }));
+    await receive({ subject: 'その次' });
+    for (let i = 0; i < 3; i += 1) {
+      h.ctx.clock.now += 2 * MINUTE;
+      await looks();
+    }
+    await eventually(() => expect(subjects()).toEqual(['その次']));
+    expect(await one(member, id)).toMatchObject({ waiting: 1 });
   });
 
   it('is told again what it did not take, in turn, and once each even when only its answer was lost', async () => {
@@ -324,7 +383,7 @@ describe('a web app that is told of mail', () => {
     }
     // What does not get through keeps the others waiting for minutes, not for its two days.
     expect(subjects().filter((x) => x!.startsWith('普通'))).toHaveLength(8);
-    expect(h.notices).toHaveLength(1);
+    await eventually(() => expect(h.notices).toHaveLength(1));
   });
 
   it('gets what a Google Group passed on as mail that came in, from the one who wrote it', async () => {
@@ -476,6 +535,44 @@ describe('the settings', () => {
     expect(await one(member, id)).toMatchObject({ waiting: 0, trouble: null });
   });
 
+  it('lose nothing that came in just before a change', async () => {
+    const { id } = await make(member);
+    await receive({ subject: '前' });
+    await eventually(() => expect(subjects()).toEqual(['前']));
+    // Between two looks.
+    const paused = vi.spyOn(GasEvents.prototype, 'round').mockImplementation(() => {});
+    await receive({ subject: '合間に届いた' });
+    await receive({ subject: '合間に送信した', from: 'sponsorship@committee.example', to: 'shop@partner.example' });
+    h.ctx.clock.now += 2000;
+    expect((await act(member, id, { action: 'update', ...input({ events: ['mail.received', 'mail.sent'] }) })).status).toBe(200);
+    await receive({ subject: '変えたあと' });
+    // Less than before: nothing starts anew.
+    expect((await act(member, id, { action: 'update', ...input({ mailboxId: null }) })).status).toBe(200);
+    paused.mockRestore();
+    await eventually(() => expect(subjects()).toEqual(['前', '合間に届いた', '変えたあと']));
+    await looks();
+    expect(told()).toHaveLength(3);
+  });
+
+  it('go on at once with a new key, however long they had been waiting', async () => {
+    const { id } = await make(member);
+    apps[URL_A]!.busy = true;
+    await receive({ subject: '届かないメール' });
+    for (const minutes of [0, 2, 6, 16, 61]) {
+      h.ctx.clock.now += minutes * MINUTE;
+      await looks();
+    }
+    await h.signInAgain(member, '21000002');
+    expect(Date.parse((await one(member, id)).trouble!.nextAt) - h.ctx.clock.now).toBeGreaterThan(60 * MINUTE);
+    apps[URL_A]!.busy = false;
+    const paused = vi.spyOn(GasEvents.prototype, 'round').mockImplementation(() => {});
+    const { json } = await act(member, id, { action: 'rotate' });
+    expect(json.listener).toMatchObject({ waiting: 1, trouble: null });
+    apps[URL_A]!.key = json.key;
+    paused.mockRestore();
+    await eventually(() => expect(subjects()).toEqual(['届かないメール']));
+  });
+
   it('take back what waits and is not chosen any more', async () => {
     const { id } = await make(member, { events: ['mail.received', 'mail.sent'] });
     apps[URL_A]!.busy = true;
@@ -506,6 +603,28 @@ describe('the settings', () => {
     expect(h.notices).toHaveLength(1);
     await h.signInAgain(other, '21000003');
     expect((await settings(other)).listeners).toMatchObject([{ id, active: false, mayTakeOver: true }]);
+  });
+
+  it('stand still for who is no member though the account stands, and go on once they are one again', async () => {
+    const { id } = await make(member);
+    const standing = vi.spyOn(h.ctx.service, 'memberStanding').mockResolvedValue('gone');
+    await receive({ subject: 'いない間' });
+    await eventually(() => expect(h.notices.map((x) => x.text)).toEqual([expect.stringContaining('知らせを止めています')]));
+    expect((await settings(other)).listeners).toMatchObject([{ id, active: false, mayTakeOver: true }]);
+    await h.stop();
+    await h.start();
+    await receive({ subject: '起動し直したあと' });
+    await looks();
+    expect(h.notices).toHaveLength(1);
+    expect(told()).toEqual([]);
+    standing.mockResolvedValue('member');
+    h.ctx.clock.now += 11 * MINUTE;
+    await eventually(() => expect(subjects()).toEqual(['いない間', '起動し直したあと']));
+    expect(await one(member, id)).toMatchObject({ active: true, waiting: 0 });
+    // The next stop is another one.
+    standing.mockResolvedValue('gone');
+    await receive({ subject: 'またいない間' });
+    await eventually(() => expect(h.notices).toHaveLength(2));
   });
 
   it('wait while nobody can say whether the member is still there', async () => {
@@ -577,5 +696,34 @@ describe('a web app that is told of the official LINE', () => {
     await looks();
     expect(told()).toHaveLength(2);
     expect((await settings(chair)).listeners).toMatchObject([{ id, active: false, mayTakeOver: true }]);
+  });
+
+  it('gets its mail while there is no official LINE here, and the messages once it is back', async () => {
+    await open({ line: true });
+    const { chair, member } = await h.people('direct');
+    const { id } = await make(member, { events: ['mail.received', 'line.received'] });
+    apps[URL_A]!.busy = true;
+    h.ctx.clock.now += 1000;
+    h.linePeople(['合成商店']);
+    await eventually(async () => expect(await one(member, id)).toMatchObject({ waiting: 1, trouble: { reason: expect.any(String) }, unavailable: [] }));
+    await h.stop();
+    apps[URL_A]!.busy = false;
+    const { line } = h.config;
+    h.config.line = null;
+    h.ctx.clock.now += 2 * MINUTE;
+    await h.start();
+    await receive({ subject: '公式LINE の無い間のメール' });
+    await eventually(() => expect(subjects()).toEqual(['公式LINE の無い間のメール']));
+    expect(await one(member, id)).toMatchObject({ active: true, unavailable: ['line.received'], waiting: 1 });
+    expect(h.notices).toEqual([]);
+    // Nobody takes over what they cannot be shown.
+    expect(await one(chair, id)).toMatchObject({ mayTakeOver: false });
+    // What is not to be had here stays chosen, and cannot be chosen anew.
+    expect((await act(member, id, { action: 'update', ...input({ name: '新しい名前', events: ['mail.received', 'line.received'] }) })).json.listener).toMatchObject({ name: '新しい名前', events: ['mail.received', 'line.received'] });
+    expect((await act(member, id, { action: 'update', ...input({ events: ['mail.received', 'line.sent'] }) })).status).toBe(403);
+    await h.stop();
+    h.config.line = line;
+    await h.start();
+    await eventually(() => expect(told().map((e) => e.kind)).toEqual(['mail.received', 'line.received']));
   });
 });

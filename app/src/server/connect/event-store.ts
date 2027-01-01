@@ -134,13 +134,13 @@ export class EventStore {
     });
   }
 
-  /** The oldest first; one that did not get through twice lets the others go before it. */
-  due(listenerId: string, now: string): EventRow | null {
-    return (this.db.prepare("SELECT * FROM listener_events WHERE listener_id=? AND state='waiting' AND next_at<=? ORDER BY tries>1, rowid LIMIT 1").get(listenerId, now) as unknown as EventRow | undefined) ?? null;
+  /** Of these kinds, the oldest first; one that did not get through twice lets the others go before it. */
+  due(listenerId: string, kinds: readonly GasEventKind[], now: string): EventRow | null {
+    return (this.db.prepare(`SELECT * FROM listener_events WHERE listener_id=? AND state='waiting' AND next_at<=? AND kind IN (${kinds.map(() => '?').join(',')}) ORDER BY tries>1, rowid LIMIT 1`).get(listenerId, now, ...kinds) as unknown as EventRow | undefined) ?? null;
   }
 
-  nextDue(listenerId: string): string | null {
-    return (this.db.prepare("SELECT min(next_at) AS at FROM listener_events WHERE listener_id=? AND state='waiting'").get(listenerId) as { at: string | null }).at;
+  nextDue(listenerId: string, kinds: readonly GasEventKind[]): string | null {
+    return (this.db.prepare(`SELECT min(next_at) AS at FROM listener_events WHERE listener_id=? AND state='waiting' AND kind IN (${kinds.map(() => '?').join(',')})`).get(listenerId, ...kinds) as { at: string | null }).at;
   }
 
   settle(id: string, change: Partial<Pick<EventRow, 'title' | 'state' | 'tries' | 'next_at' | 'reason' | 'done_at'>>): void {

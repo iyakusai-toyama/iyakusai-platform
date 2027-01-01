@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import SCRIPT from '../../../../deploy/unified/gas/iyakusai_receive.gs?raw';
-import { GAS_DETAIL_LABELS, GAS_EVENT_LABELS, GAS_EVENT_STATE_LABELS, GAS_LISTENER_NAME_MAX, isMailEvent, webAppProblem, type GasEventDetail, type GasListener, type GasListenerEvent, type GasListenerInput, type GasListenerSaved, type GasListenersResponse } from '../../../shared/gasEvents';
+import { GAS_DETAIL_LABELS, GAS_EVENT_KINDS, GAS_EVENT_LABELS, GAS_EVENT_STATE_LABELS, GAS_LISTENER_NAME_MAX, isMailEvent, webAppProblem, type GasEventDetail, type GasListener, type GasListenerEvent, type GasListenerInput, type GasListenerSaved, type GasListenersResponse } from '../../../shared/gasEvents';
 import { REAUTH_REQUIRED } from '../../../shared/mailbox';
 import { api, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -106,10 +106,11 @@ function ListenerForm({ settings, start, busy, submit, onSubmit, onCancel, testi
       </p>
       <fieldset className="gas-events" aria-describedby={described('events')}>
         <legend>知らせるとき</legend>
-        {settings.events.map((kind) => (
+        {GAS_EVENT_KINDS.filter((k) => settings.events.includes(k) || start.events.includes(k)).map((kind) => (
           <label className="checkbox" key={kind}>
             <input type="checkbox" checked={input.events.includes(kind)} onChange={(e) => change({ events: e.target.checked ? [...input.events, kind] : input.events.filter((k) => k !== kind) })} data-testid={`listener-event-${kind}`} />
             {GAS_EVENT_LABELS[kind]}
+            {!settings.events.includes(kind) && '（いまは知らせられません）'}
           </label>
         ))}
         {error('events')}
@@ -207,7 +208,13 @@ function Listener({ item, settings, busy, testing, onAct, onStep, onChange }: Li
       />
       {!item.active && (
         <p className="status warning">
-          担当者が、知らせるメールか公式LINE を見られなくなったため、知らせを止めています。{item.mayTakeOver ? '担当を引き継ぐと、止まっていた間の分から再開します。' : '見られる人が、担当を引き継げます。'}
+          担当者が、知らせるメールか公式LINE を見られなくなったため、知らせを止めています。
+          {item.mayTakeOver ? '担当を引き継ぐと、止まっていた間の分から再開します。' : item.mine ? '［変更］で「いまは知らせられません」のチェックを外すと、残りの知らせを再開します。見られる人が、担当を引き継ぐこともできます。' : '見られる人が、担当を引き継げます。'}
+        </p>
+      )}
+      {item.active && item.unavailable.length > 0 && (
+        <p className="status warning" data-testid="listener-unavailable">
+          アプリの公式LINE の機能が止まっているため、公式LINE の知らせを待っています。{item.events.length > item.unavailable.length && 'メールの知らせは続けています。'}
         </p>
       )}
       {item.trouble && (
@@ -254,16 +261,18 @@ function Listener({ item, settings, busy, testing, onAct, onStep, onChange }: Li
           onStep={onStep}
           prefix="listener"
         >
-          {mine && (
+          {item.mine && (
             <>
-              {item.failedCount > 0 && (
+              {mine && item.failedCount > 0 && (
                 <button type="button" disabled={busy} onClick={() => onAct('resend')} data-testid="listener-resend">
                   もう一度知らせる
                 </button>
               )}
-              <button type="button" className="secondary" disabled={busy} onClick={() => onAct('test')} data-testid="listener-test">
-                {testing ? '確認中…' : '試しに知らせる'}
-              </button>
+              {mine && (
+                <button type="button" className="secondary" disabled={busy} onClick={() => onAct('test')} data-testid="listener-test">
+                  {testing ? '確認中…' : '試しに知らせる'}
+                </button>
+              )}
               <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)} data-testid="listener-change">
                 変更
               </button>
@@ -287,7 +296,7 @@ export function GasListeners({ onAvailable }: { onAvailable: (ok: boolean) => vo
 
   useEffect(() => {
     if (data) onAvailable(data.events.length > 0 || data.listeners.length > 0);
-    else if (error && error.body?.error !== REAUTH_REQUIRED) onAvailable(false);
+    else if (error && [401, 403, 404].includes(error.status) && error.body?.error !== REAUTH_REQUIRED) onAvailable(false);
   }, [data, error, onAvailable]);
 
   async function ask(on: string, path: string, body: object): Promise<GasListenerSaved | string> {
