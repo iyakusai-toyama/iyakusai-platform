@@ -178,6 +178,10 @@ describe('a reply deadline on a sent mail', () => {
     expect((await put(rawMail({ messageId: 'old-1@partner.example', from: OUTSIDE, to: SPONSOR, inReplyTo: id, subject: 'Re: 協賛のお願い' }), { id: 'n-old', source: 'backfill', at: T0 - 86_400_000 })).json.status).toBe('stored');
     expect((await firstThread(member, '?due=awaiting')).length).toBe(1);
 
+    // Nor does one whose sender could not be read, as long as a committee address is written in it (2027-01-01).
+    expect((await put(rawMail({ messageId: 'in-3@committee.example', from: `Taro@Office <${PERSONAL}>`, to: SPONSOR, inReplyTo: id, subject: 'Re: 協賛のお願い' }), { id: 'g-own-2', at: T0 + 5_400_000 })).json.status).toBe('stored');
+    expect((await firstThread(member, '?due=awaiting')).length).toBe(1);
+
     // The partner's reply clears the wait, and the history says it was cleared automatically.
     expect((await put(rawMail({ messageId: 'in-2@partner.example', from: OUTSIDE, to: SPONSOR, inReplyTo: id, subject: 'Re: 協賛のお願い' }), { id: 'g-reply', at: T0 + 7_200_000 })).json.status).toBe('stored');
     expect((await firstThread(member, '?due=awaiting'))).toHaveLength(0);

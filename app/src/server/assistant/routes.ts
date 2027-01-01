@@ -22,6 +22,7 @@ import {
   type AssistantJob,
   type AssistantJobResult,
 } from '../../shared/assistant.js';
+import { AI_USAGE_DAYS, AI_USAGE_DEFAULT_DAYS, aiUsage } from '../../shared/ai-usage.js';
 import { TASK_LIMITS, type TaskView } from '../../shared/tasks.js';
 import { todayInTimeZone } from '../../task-service/shared/dates.js';
 import { DomainError, type User } from '../domain/types.js';
@@ -267,6 +268,15 @@ export function browserScreening(value: unknown): AssistantScreeningStatus | nul
   return parsed.success ? parsed.data : null;
 }
 
+const usageAmount = z.number().nonnegative();
+const usageCopy = z.object({
+  updatedAt: z.iso.datetime({ offset: true }),
+  usdJpy: usageAmount,
+  sources: z.record(z.string(), z.iso.date().nullable()),
+  rows: z.array(z.object({ date: z.iso.date(), use: z.string(), model: z.string(), calls: usageAmount, tokensIn: usageAmount, tokensOut: usageAmount, usd: usageAmount })),
+});
+const usageQuery = z.strictObject({ days: z.coerce.number().pipe(z.literal(AI_USAGE_DAYS)).default(AI_USAGE_DEFAULT_DAYS) });
+
 /** Content-Disposition for a download (the shared helper, kept here for the existing imports). */
 export { attachmentDisposition };
 
@@ -292,6 +302,15 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const { actor, rt } = actorOf(request);
     const meta = await rt.client.meta(actor).catch(toHttp);
     return ctx.mailDraftBcc ? { ...meta, mailBcc: ctx.mailDraftBcc } : meta;
+  });
+
+  // 事務 › AI の使用量 (2027-01-01, contract §13). A Bot host before this screen answers 404: no figures yet.
+  app.get('/api/assistant/usage', async (request) => {
+    const { actor, rt } = actorOf(request);
+    const { days } = parse(usageQuery, request.query);
+    const answer = await rt.client.usage(actor).catch((err: unknown) => (err instanceof AssistantServiceError && err.status === 404 ? null : toHttp(err)));
+    const copy = usageCopy.safeParse(answer);
+    return aiUsage(copy.success ? copy.data : null, days, new Date());
   });
 
   // Switching the Bot's AI model (2026-11-21, contract §10). Only officers (Manage Server on Discord): the Bot host

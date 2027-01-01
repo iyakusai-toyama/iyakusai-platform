@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import {
   AI_MODEL_ID,
@@ -22,6 +22,7 @@ import {
   type TaskDraftItem,
   type TaskDraftPerson,
 } from '../../shared/assistant.js';
+import type { AiUsageCopy, AiUsageRow } from '../../shared/ai-usage.js';
 import { composeMailRequest, parseMailRequest } from '../../shared/mailDraft.js';
 import { TASK_LIMITS } from '../../shared/tasks.js';
 import { ASSISTANT_API_PREFIX, AssistantServiceClient } from '../assistant/client.js';
@@ -137,6 +138,32 @@ class Refusal extends Error {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+/** 用途ごとの、1 回あたりの読んだ量・書いた量・額（ドル）、1 日の回数の上限と、使うモデル（実在の名前は出さない）。 */
+const DEMO_USES: readonly (readonly [use: string, tokensIn: number, tokensOut: number, usd: number, most: number, model: string])[] = [
+  ['/ask', 42_000, 900, 0.06, 5, 'デモのモデル（大）'],
+  ['/doc', 30_000, 2_400, 0.14, 3, 'デモのモデル（大）'],
+  ['/mail', 12_000, 700, 0.03, 2, 'デモのモデル（大）'],
+  ['news', 9_000, 800, 0.04, 2, 'デモのモデル（大）'],
+  ['board', 24_000, 1_100, 0.05, 2, 'デモのモデル（小）'],
+  ['screening', 38_000, 1_500, 0.11, 3, 'デモのモデル（大）'],
+  ['minutes', 55_000, 3_200, 0.2, 1, 'デモのモデル（大）'],
+  ['catalog.summary', 7_000, 500, 0.008, 30, 'デモのモデル（小）'],
+];
+
+/** AI の使用量（2027-01-01）。日付から決まる合成の数なので、同じ日はいつも同じになる。議事録は途中から数え始めた形にする。 */
+function demoUsage(now: number): AiUsageCopy {
+  const minutesFrom = jstDay(now - 20 * DAY);
+  const rows = Array.from({ length: 90 }, (_, i) => jstDay(now - (89 - i) * DAY)).flatMap((date) =>
+    DEMO_USES.flatMap(([use, tokensIn, tokensOut, usd, most, model]): AiUsageRow[] => {
+      const calls = createHash('sha256').update(`ai-usage|${date}|${use}`).digest()[0]! % (most + 1);
+      if (calls === 0 || (use === 'minutes' && date < minutesFrom)) return [];
+      return [{ date, use, model, calls, tokensIn: calls * tokensIn, tokensOut: calls * tokensOut, usd: calls * usd }];
+    }),
+  );
+  const since = jstDay(now - 120 * DAY);
+  return { updatedAt: jstIso(now - 2 * MINUTE), usdJpy: 160, sources: { bot: since, screening: since, minutes: minutesFrom, catalog: since }, rows };
+}
+
 export interface DemoBotHostOptions {
   /** この起動の時刻（ISO 8601）。最初から入れるデータの日付はこれからの相対。 */
   now: string;
@@ -150,7 +177,7 @@ export interface DemoBotHostOptions {
 
 /**
  * 模擬の Bot ホスト。`fetch` を AssistantServiceClient の fetchImpl に渡す。
- * 答える道：meta・summary・members・jobs（作る・読む・一覧・取り消す）・similar・files・reminders（一覧・登録・完了・削除）・
+ * 答える道：meta・summary・usage・members・jobs（作る・読む・一覧・取り消す）・similar・files・reminders（一覧・登録・完了・削除）・
  * notices・candidates（一覧・操作）・screening/run・ai-model。ほかは 404。
  */
 export class DemoBotHost {
@@ -214,6 +241,7 @@ export class DemoBotHost {
     if (method === 'GET') {
       if (path === '/meta') return json(200, this.meta(me, now));
       if (path === '/summary') return json(200, this.summary(me, now));
+      if (path === '/usage') return json(200, { usage: demoUsage(now) });
       if (path === '/members') return json(200, { members: people.map(({ id, name }) => ({ id, name })) });
       if (path === '/jobs') return json(200, this.listJobs(me, query, now, people));
       if (path === '/similar') return json(200, this.similar(String(query.get('q') ?? ''), now, people));

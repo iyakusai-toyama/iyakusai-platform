@@ -4,7 +4,7 @@ import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 
 // Where the modules sit (src/client/navLayout.ts, 2026-12-05): a row of tabs, on one line at every width.
 // Narrower screens close the gaps, then drop the icons, then (900px and narrower) put the label under its icon and
-// let the row scroll sideways. Every tab is a plain link; nothing opens or closes. Ten screens share the tab 事務, and a
+// let the row scroll sideways. Every tab is a plain link; nothing opens or closes. Eleven screens share the tab 事務, and a
 // row under the tabs moves between them (2026-12-28). The password book's, the chat logs' and the site's answers are
 // stand-ins, so the rows hold all twelve and all ten.
 // Where the row is wider than the nav, ‹ and › buttons at its ends move it about a screen (2026-12-20, 記帳テストの再試験
@@ -19,8 +19,8 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await loginAs(page, 'u-editor-a');
 }
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
-const OFFICE = ['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', 'Bot', '事務', '設定'];
+const OFFICE = ['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'AI の使用量', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳'];
 /** The links of the row of 事務 by their names (without their counts). */
 const officeRow = (page: Page) => page.locator('.office-nav a').evaluateAll((els) => els.map((el) => el.firstChild!.textContent));
 
@@ -120,7 +120,7 @@ test('by keyboard: the tabs in their order, each opened with Enter, the focus dr
   await start(page);
   await page.goto('/#/home');
   await page.getByTestId('nav-inbox').focus();
-  for (const key of ['line', 'contacts', 'site', 'books', 'rental', 'office', 'bot', 'settings']) {
+  for (const key of ['line', 'contacts', 'site', 'books', 'rental', 'bot', 'office', 'settings']) {
     await page.keyboard.press('Tab');
     await expect(page.getByTestId(`nav-${key}`)).toBeFocused();
   }
@@ -242,13 +242,14 @@ const SCREENS = [
   ['pass', 'pass', '白パス'],
   ['bot', 'logs', 'Bot の依頼'],
   ['updates', 'logs/updates', 'システムの更新'],
+  ['ai', 'logs/ai', 'AI の使用量'],
   ['site', 'logs/site', 'Webサイトの閲覧数'],
   ['gchat', 'logs/gchat', 'Google Chat'],
   ['vault', 'vault', 'パスワード帳'],
   ['board', 'board', 'お知らせ'],
 ] as const;
 for (const width of [1440, 1024, 920, 375, 320]) {
-  test(`事務 on a screen ${width}px wide: its ten screens in one row under the tabs, each at its own address`, async ({ page }) => {
+  test(`事務 on a screen ${width}px wide: its eleven screens in one row under the tabs, each at its own address`, async ({ page }) => {
     const fits = width >= 1024;
     await page.setViewportSize({ width, height: 800 });
     await start(page);
@@ -329,8 +330,8 @@ test('事務: the screens not everyone has come together, last, once the server 
   await page.goto('/#/board');
   await expect(page.getByTestId('bulletin-list-current')).toBeVisible();
   await page.waitForTimeout(500);
-  expect(await officeRow(page)).toEqual(OFFICE.slice(0, 7));
-  const at = () => page.locator('.office-nav a').evaluateAll((els) => els.slice(0, 7).map((el) => el.getBoundingClientRect().left));
+  expect(await officeRow(page)).toEqual(OFFICE.slice(0, 8));
+  const at = () => page.locator('.office-nav a').evaluateAll((els) => els.slice(0, 8).map((el) => el.getBoundingClientRect().left));
   const before = await at();
   answer();
   await expect.poll(() => officeRow(page)).toEqual(OFFICE);
@@ -367,7 +368,7 @@ test('事務 by keyboard: after the tabs, in its order, with the focus drawn ins
   await page.goto('/#/board');
   await expect(page.getByTestId('office-vault')).toBeVisible();
   await page.getByTestId('nav-settings').focus();
-  for (const key of ['board', 'candidates', 'news', 'print', 'pass', 'bot', 'updates', 'site', 'gchat', 'vault']) {
+  for (const key of ['board', 'candidates', 'news', 'print', 'pass', 'bot', 'updates', 'ai', 'site', 'gchat', 'vault']) {
     await page.keyboard.press('Tab');
     await expect(page.getByTestId(`office-${key}`)).toBeFocused();
   }
@@ -385,7 +386,7 @@ test('rental stopped and no password book: their links go and the rest keep thei
   await page.route('**/api/rental/me', (route) => route.fulfill({ json: { enabled: false, permissions: [] } }));
   await loginAs(page, 'u-editor-a');
   await page.goto('/#/home');
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '事務', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', 'Bot', '事務', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
   await page.getByTestId('nav-office').click();
   // The demo's member reads no chat logs either.

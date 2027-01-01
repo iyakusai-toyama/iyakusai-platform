@@ -1,5 +1,6 @@
 import { LIMITS, STATUS_LABELS, type Address, type AssigneeCandidate, type AttachmentView, type HandlingStatus, type LabelFacet, type MailboxSummary, type NoteView, type ReceiptImagesView, type ReceiptView, type ThreadDetailResponse, type ThreadListResponse, type ThreadStatusResponse, type TriageView } from '../../shared/api.js';
 import { departmentsOfLabel, isMailAddress, TEMPORARY_STAFF_DEPARTMENT, type MailAccessResponse, type MailApprovalMark, type MailApprovalMarkSkip, type MailApprovalMarksResponse, type MailSentResponse } from '../../shared/mailbox.js';
+import { senderLabel } from '../../shared/mailAddress.js';
 import { MAIL_LABEL_MESSAGES_MAX, sortLabelCounts, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { sanitizeMailHtml } from '../domain/sanitize.js';
 import { normalizeLabels } from '../domain/triage.js';
@@ -21,6 +22,9 @@ import { normalizeForSearch, type AttachmentRow, type ListFilter, type MailboxSt
 // mail (restricted.ts, 2026-10-30): only access administrators see its subject, text and attachments.
 
 /** Names of people for display and the accounts that can be granted (never used to authorize). */
+/** Whether someone is a member of the committee now; 'unknown': that cannot be asked at the moment. */
+export type Standing = (userId: string) => Promise<'member' | 'gone' | 'unknown'>;
+
 export interface People {
   lookup(userId: string): User | undefined;
   list(): User[];
@@ -80,7 +84,7 @@ export class MailboxService {
   }
 
   /** Sign-in mail this person may not read. */
-  private hidden(user: User, row: Pick<MessageRow, 'subject' | 'from_address' | 'text'>): boolean {
+  private hidden(user: User, row: Pick<MessageRow, 'subject' | 'from_name' | 'from_address' | 'text'>): boolean {
     return !user.canManageAccess && this.store.isSignInMail(row);
   }
 
@@ -197,7 +201,7 @@ export class MailboxService {
         receiptCount: messages.length,
         matchCount: hits.length,
         snippet: this.hidden(user, latestMatch) ? '' : snippetOf(latestMatch.text, f.terms),
-        senders: unique(messages.map((m) => m.from_name ?? m.from_address)),
+        senders: unique(messages.map((m) => senderLabel({ name: m.from_name, address: m.from_address }))),
         statuses: unique(messages.map((m) => m.status)),
         labels: unique(messages.flatMap((m) => JSON.parse(m.labels_json) as string[])).sort(),
         assignees: unique(messages.flatMap((m) => (m.assignee_id ? [this.name(m.assignee_id)] : []))),

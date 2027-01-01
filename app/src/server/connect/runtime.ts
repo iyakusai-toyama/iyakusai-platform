@@ -5,10 +5,14 @@ import type { User } from '../domain/types.js';
 import type { CommitteeAddresses } from '../mailbox/addresses.js';
 import type { ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { BATCH_TOKEN_PREFIX, type MailSender } from '../mailbox/send.js';
-import type { MailboxService, People } from '../mailbox/service.js';
+import type { MailboxService, People, Standing } from '../mailbox/service.js';
 import type { MailboxStore } from '../mailbox/store.js';
 import { Batches } from './batches.js';
 import type { ConnectConfig } from './config.js';
+import type { Fetch } from './event-post.js';
+import { registerEventRoutes } from './event-routes.js';
+import type { EventSource } from './event-sources.js';
+import { GasEvents } from './events.js';
 import { registerGasRoutes } from './gas-routes.js';
 import { GasIntegrations } from './gas.js';
 import { CommitteeMailPort } from './mail-port.js';
@@ -26,6 +30,9 @@ export interface ConnectParts extends Pick<ConnectRouteDeps, 'reader' | 'maySend
   /** Null: no mail is sent on this server. */
   mail: { store: MailboxStore; addresses: CommitteeAddresses; service: MailboxService; sender: MailSender; maxAttachmentBytes: number; gapMs?: number } | null;
   notifier: ApprovalNotifier | null;
+  standing: Standing;
+  /** What Google Apps Script can be told of, and the way there; null: nothing is told from this server. */
+  events: { sources: EventSource[]; mailboxes: readonly { id: string; name: string }[]; fetch: Fetch | null } | null;
 }
 
 export interface ConnectRuntime {
@@ -35,6 +42,7 @@ export interface ConnectRuntime {
   /** After register(). */
   batches: Batches | null;
   gas: GasIntegrations | null;
+  events: GasEvents | null;
   register: (app: FastifyInstance, parts: ConnectParts) => void;
   /** 「連携：〈名前〉」 of a mail that a connection asked for (the 送信箱). */
   integrationLabel: (sendToken: string) => string | null;
@@ -55,14 +63,19 @@ export function openConnect(dataDir: string, config: ConnectConfig, options: { s
     ports,
     batches: null,
     gas: null,
+    events: null,
     register(app, parts) {
-      const { mail, people, notifier, ...routes } = parts;
+      const { mail, people, notifier, standing, events, ...routes } = parts;
       if (mail) ports.mail = new CommitteeMailPort(mail.store, mail.addresses, people, mail.service, mail.sender, mail.gapMs);
-      const asked = new GasIntegrations({ store, people, ports, notifier, batches: () => rt.batches!, now: options.now });
+      const asked = new GasIntegrations({ store, people, standing, ports, notifier, batches: () => rt.batches!, now: options.now });
       rt.gas = asked;
       rt.batches = new Batches({ store, people, ports, notifier, now: options.now, origin: asked });
       registerConnectRoutes(app, { ...routes, batches: rt.batches, sheets, line: ports.line, maxAttachmentBytes: mail?.maxAttachmentBytes ?? null });
       registerGasRoutes(app, asked, routes);
+      if (events) {
+        rt.events = new GasEvents({ store, people, standing, notifier, now: options.now, ...events });
+        registerEventRoutes(app, rt.events, routes);
+      }
     },
     integrationLabel: (token) => {
       const submitToken = token.startsWith(BATCH_TOKEN_PREFIX) ? store.submitTokenOf(token) : null;
@@ -71,6 +84,7 @@ export function openConnect(dataDir: string, config: ConnectConfig, options: { s
     askedCount: (user, kind) => rt.gas?.openCount(user, kind) ?? 0,
     wipe: () => {
       rt.gas?.wipe();
+      rt.events?.wipe();
       store.wipe();
     },
     close: () => store.close(),

@@ -9,7 +9,7 @@ import { useLoader } from '../useLoader';
 //   from bytes it checked (the mail's own images, and those on other servers when the reader asks);
 // - no-referrer and the page-wide CSP inherited by srcdoc documents.
 // Links are inert text spans; their URL is shown as text via CSS, never followed.
-const FRAME_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; media-src 'none'; form-action 'none'; base-uri 'none'";
+export const FRAME_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; media-src 'none'; form-action 'none'; base-uri 'none'";
 
 const FRAME_STYLE = `
 body { font-family: system-ui, sans-serif; font-size: 14px; line-height: 1.6; color: #1f2933; margin: 8px; overflow-wrap: anywhere; }

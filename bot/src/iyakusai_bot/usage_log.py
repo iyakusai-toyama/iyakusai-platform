@@ -3,16 +3,27 @@
 
 利用枠全体の残量は API/CLI から取得できないため、
 「Bot が消費した分」を data/ai_usage.jsonl に記帳し /usage で集計表示する。
+
+Bot の外で AI を呼ぶ処理(SHARED_SOURCES)は、ai_usage_dir の <名前>.jsonl に同じ形で 1 回 1 行ずつ残す。
+usage_snapshot が両方を合わせ、統合アプリの「AI の使用量」に渡す(docs/contracts/bot-front.md §13)。
 """
 
 from __future__ import annotations
 
 import json
+import logging
+import math
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+log = logging.getLogger("iyakusai.usage")
+
 JST = ZoneInfo("Asia/Tokyo")
+
+# Bot の外で AI を呼ぶ処理。タスク候補の抽出(screening_run)・議事録の処理役・目録の更新
+SHARED_SOURCES = ("screening", "minutes", "catalog")
+SNAPSHOT_DAYS = 90   # アプリが出すいちばん長い期間
 
 
 def fmt_tokens(n: int) -> str:
@@ -21,6 +32,84 @@ def fmt_tokens(n: int) -> str:
     if n >= 1_000:
         return f"{n / 1_000:.1f}k"
     return str(n)
+
+
+def record_cli_call(path: Path, use: str, model: str, answer: dict) -> None:
+    """`claude -p --output-format json` の答え 1 回分を、ai_usage.jsonl と同じ形で path に足す。
+
+    答えが失敗でも、使った量が書かれていれば残す。書けなくても呼び出し側の処理は止めない。
+    """
+    usage = answer.get("usage") if isinstance(answer.get("usage"), dict) else {}
+    entry = {
+        "ts": datetime.now(JST).isoformat(timespec="seconds"), "command": use, "model": model,
+        "in": _amount(usage.get("input_tokens")), "cache_w": _amount(usage.get("cache_creation_input_tokens")),
+        "cache_r": _amount(usage.get("cache_read_input_tokens")), "out": _amount(usage.get("output_tokens")),
+        "cost_usd": round(_amount(answer.get("total_cost_usd")), 6), "dur_ms": _amount(answer.get("duration_ms")),
+    }
+    if not any(entry[key] for key in ("in", "cache_w", "cache_r", "out", "cost_usd")):
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as e:
+        log.warning("AI の使用量を残せませんでした: %s", type(e).__name__)
+
+
+def _amount(value) -> int | float:
+    """0 以上の数だけを通す(手編集や古い行の null・文字列は 0)。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return 0
+    return value
+
+
+def _read_entries(path: Path) -> list[dict]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
+
+
+def usage_snapshot(own: "UsageLog", shared_dir: Path, usd_jpy: float, now: datetime | None = None) -> dict:
+    """直近 SNAPSHOT_DAYS 日の使用量を、日(JST)・用途・モデルごとにまとめる。利用者の名前は入れない。
+
+    sources は処理ごとの最初の記録の日(記録が無ければ None)。アプリが「その前は数えていない」と示すのに使う。
+    共有ドライブが外れて読めないときは OSError(呼び出し側は前の写しを残す)。
+    """
+    if not own.path.parent.is_dir():
+        raise FileNotFoundError("data_dir")
+    now = now or datetime.now(JST)
+    since = (now.astimezone(JST) - timedelta(days=SNAPSHOT_DAYS - 1)).date().isoformat()
+    sources: dict[str, str | None] = {}
+    rows: dict[tuple[str, str, str], dict] = {}
+    for name, path in (("bot", own.path), *((name, shared_dir / f"{name}.jsonl") for name in SHARED_SOURCES)):
+        sources[name] = None
+        for entry in _read_entries(path):
+            at = UsageLog._ts(entry)
+            if at is None:
+                continue
+            day = at.astimezone(JST).date().isoformat()
+            sources[name] = min(sources[name] or day, day)
+            if day < since:
+                continue
+            use, model = str(entry.get("command") or "?"), str(entry.get("model") or "?")
+            row = rows.setdefault((day, use, model), {"date": day, "use": use, "model": model, "calls": 0,
+                                                      "tokensIn": 0, "tokensOut": 0, "usd": 0.0})
+            row["calls"] += 1
+            row["tokensIn"] += int(sum(_amount(entry.get(key)) for key in ("in", "cache_w", "cache_r")))
+            row["tokensOut"] += int(_amount(entry.get("out")))
+            row["usd"] = round(row["usd"] + _amount(entry.get("cost_usd")), 6)
+    return {"updatedAt": now.isoformat(timespec="seconds"), "usdJpy": usd_jpy, "sources": sources,
+            "rows": [rows[key] for key in sorted(rows)]}
 
 
 class UsageLog:
@@ -55,17 +144,7 @@ class UsageLog:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def _entries(self) -> list[dict]:
-        try:
-            out = []
-            for line in self.path.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    try:
-                        out.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-            return out
-        except FileNotFoundError:
-            return []
+        return _read_entries(self.path)
 
     @staticmethod
     def _ts(e: dict) -> datetime | None:

@@ -108,7 +108,8 @@ test('it asks again every 10 seconds only while it is the part shown', async ({ 
   // The settings' PC layout without the header's badge (it starts at 1024px), so only the part asks.
   await page.setViewportSize({ width: 1000, height: 900 });
   const calls = await open(page, '/#/settings/account');
-  // Every part is mounted: this one asked once to know whether to list itself, and is listed.
+  // Every part is mounted: this one asked once to know whether to list itself, and is listed (in a group still closed).
+  await page.getByTestId('settings-group-system').click();
   await expect(nav(page).getByRole('link', { name: 'サーバーの状態' })).toBeVisible();
   await expect.poll(() => calls.length).toBe(1);
   await page.clock.fastForward(35_000);
@@ -235,8 +236,8 @@ test('a phone header has no badge and does not ask', async ({ page }) => {
 test('a server from before it does not list it, and its address opens the account', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, '/#/settings/system', { status: () => ({ status: 404, json: { error: 'not_found' } }) });
-  await expect(nav(page).getByRole('link', { name: 'ログインの記録' })).toBeVisible();
-  await expect(nav(page).getByRole('link', { name: 'サーバーの状態' })).toHaveCount(0);
+  await expect(page.getByTestId('settings-section-login')).toHaveCount(1); // listed, in a group that is closed
+  await expect(page.getByTestId('settings-section-system')).toHaveCount(0);
   await expect(nav(page).getByRole('link', { name: 'アカウント' })).toHaveAttribute('aria-current', 'page');
 });
 

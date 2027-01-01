@@ -308,7 +308,7 @@ test('a connection is made, its key is shown once, and what the program asks for
   const key = (await shown.textContent())!;
   await settings.getByTestId('gas-key').getByRole('button', { name: '閉じる' }).click();
   await expect(shown).toHaveCount(0);
-  await settings.getByText('GAS に貼り付けるコード', { exact: true }).click();
+  await settings.getByText('GAS に貼り付けるコード（送信を依頼する）', { exact: true }).click();
   await expect(settings.getByTestId('gas-script')).toContainText(`const IYAKUSAI_APP = '${new URL(page.url()).origin}';`);
   for (const id of ['first', 'second', 'third']) expect((await askedMail(page, key, id)).status()).toBe(202);
   expect((await askedMail(page, `${key.slice(0, -4)}AAAA`, 'wrong')).status()).toBe(401);
@@ -338,6 +338,39 @@ test('a connection is made, its key is shown once, and what the program asks for
   await expect(page.getByTestId('gas-told')).toContainText('破棄しました');
 });
 
+// GAS に知らせる (2027-01-01): the web app behind the address is a stand-in of the demo, nothing leaves it.
+test('a web app is told of mail once it is made, tried and changed, and its key is shown once', async ({ page }) => {
+  await loginAs(page, 'u-full');
+  await page.goto('/#/settings/connect');
+  const listeners = page.getByTestId('listeners');
+  await listeners.getByTestId('listener-create-yes').click();
+  await expect(listeners.getByTestId('listener-create')).toContainText('知らせるものを 1 つ以上選んでください。');
+  await listeners.getByTestId('listener-name').fill('合成の記録');
+  await listeners.getByTestId('listener-url').fill('https://script.google.com/macros/s/AKfycbSYNTHETIC-0001/exec');
+  await listeners.getByTestId('listener-event-mail.sent').check();
+  await listeners.getByTestId('listener-detail').selectOption('body');
+  await expect(listeners.getByTestId('listener-create')).toContainText('だれでも読めるようになります');
+  await listeners.getByTestId('listener-create-yes').click();
+  const shown = listeners.getByTestId('listener-key-value');
+  await expect(shown).toBeInViewport();
+  await listeners.getByTestId('listener-key').getByRole('button', { name: '閉じる' }).click();
+  await expect(shown).toHaveCount(0);
+  const mine = listeners.getByTestId('listener').filter({ hasText: '合成の記録' });
+  await mine.getByTestId('listener-test').click();
+  await expect(listeners.getByTestId('listener-message')).toHaveText('「合成の記録」に届きました。');
+  await mine.getByTestId('listener-change').click();
+  await mine.getByTestId('listener-detail').selectOption('headers');
+  await mine.getByTestId('listener-edit-yes').click();
+  await expect(mine).toContainText('件名と相手だけ');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await listeners.getByText('GAS に貼り付けるコード（知らせを受け取る）', { exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: '.tmp/connect-listeners-375.png' });
+  await mine.getByTestId('listener-delete').click();
+  await mine.getByTestId('listener-step-yes').click();
+  await expect(mine).toHaveCount(0);
+});
+
 test('at 375 pixels the settings and the list of 外部との連携 fit the screen', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await loginAs(page, 'u-full');
@@ -347,7 +380,7 @@ test('at 375 pixels the settings and the list of 外部との連携 fit the scre
   await page.getByTestId('gas-rotate').click();
   await page.getByTestId('gas-step-yes').click();
   await expect(page.getByTestId('gas-key-value')).toBeVisible();
-  await page.getByText('GAS に貼り付けるコード', { exact: true }).click();
+  await page.getByText('GAS に貼り付けるコード（送信を依頼する）', { exact: true }).click();
   await fits();
   await page.goto('/#/all?approval=list');
   await expect(page.getByTestId('gas-waiting')).toHaveCount(2);

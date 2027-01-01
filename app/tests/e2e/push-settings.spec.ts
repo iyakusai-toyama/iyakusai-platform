@@ -121,7 +121,7 @@ test('a browser that blocks the app’s notifications says how to allow them, wi
 test('a server without notifications does not list 通知, and its address opens the account', async ({ page }) => {
   await open(page, { ...META, enabled: false, publicKey: null, kinds: [], devices: [] });
   await expect(nav(page).getByRole('link', { name: 'アカウント' })).toBeVisible();
-  await expect(nav(page).getByRole('link', { name: '通知' })).toHaveCount(0);
+  await expect(page.getByTestId('settings-section-notifications')).toHaveCount(0);
   await expect(page.getByTestId('push-settings')).toHaveCount(0);
 });
 

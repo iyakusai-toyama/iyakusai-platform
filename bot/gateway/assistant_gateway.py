@@ -89,6 +89,7 @@ ROUTES = (
     ("POST", r"/candidates/([^/]*)/([^/]*)", "candidate_action"),
     ("POST", r"/screening/run", "screening_run"),
     ("POST", r"/ai-model", "ai_model"),
+    ("GET", r"/usage", "usage"),
 )
 
 
@@ -279,6 +280,27 @@ class AssistantGateway:
                 "ok": value.get("ok") is True, "stale": value.get("stale") is True, "error": text(value.get("error"), 40),
                 "fetchedAt": text(value.get("fetchedAt"), 40), "windows": windows, "choices": choices[:12],
                 "lastChange": last_change}
+
+    def _ai_usage(self) -> dict | None:
+        """Bot が写す、用途ごとの AI の使用量(契約 §13)。形を確かめて必要な項目だけ渡す。写しが無い・読めないときは None。"""
+        try:
+            value = json.loads(self.store.get_meta("ai_usage") or "null")
+        except ValueError:
+            return None
+
+        def amount(v) -> bool:
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
+
+        if not (isinstance(value, dict) and isinstance(value.get("rows"), list) and isinstance(value.get("sources"), dict)
+                and amount(value.get("usdJpy"))):
+            return None
+        texts, amounts = ("date", "use", "model"), ("calls", "tokensIn", "tokensOut", "usd")
+        rows = [{key: row[key] for key in texts + amounts} for row in value["rows"]
+                if isinstance(row, dict) and all(isinstance(row.get(key), str) for key in texts)
+                and all(amount(row.get(key)) for key in amounts)]
+        sources = {str(name): day if isinstance(day, str) else None for name, day in value["sources"].items()}
+        return {"updatedAt": _text(value.get("updatedAt")), "usdJpy": value["usdJpy"],
+                "sources": sources, "rows": rows}
 
     @staticmethod
     def _features(caps: dict) -> dict:
@@ -673,6 +695,11 @@ class AssistantGateway:
             "bot": {"alive": self._alive(heartbeat), "lastSeenAt": heartbeat},
             "ai": ai,
         }
+
+    def _route_usage(self, context, raw, payload):
+        """用途ごとの AI の使用量(統合アプリの「AI の使用量」・2027-01-01)。"""
+        self._params(raw, set())
+        return 200, {"usage": self._ai_usage()}
 
     def _route_ai_model(self, context, raw, payload):
         """AI のモデルの切り替え(2026-11-21・契約 §10)。依頼を写しに書き、Bot が当てるのを最大 wait_sec 待つ。

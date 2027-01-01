@@ -3,6 +3,7 @@
 // (connector keys, provider IDs, raw headers) is deliberately absent.
 
 import type { SessionConfirm } from './confirm.js';
+import type { SessionLiveView } from './live-view.js';
 import type { MailSentItem } from './mailbox.js';
 import type { MessageDueView, ThreadDueView } from './mailDue.js';
 
@@ -59,6 +60,8 @@ export interface SessionUser {
 export interface DemoSessionResponse {
   demoAuthentication: true;
   user: SessionUser | null;
+  /** As the Discord login's (the browser tests only). */
+  liveView?: SessionLiveView;
 }
 
 /** Identity verified by an allowlisted reverse proxy. Data is still synthetic mock data. */
@@ -107,6 +110,8 @@ export interface DiscordSessionResponse {
   emailLogin?: boolean;
   /** What the first screens may start with (2026-12-18, #314). Absent: signed out, temporary staff, or an older server. */
   startup?: SessionStartup;
+  /** 設定 › みんなの画面 (2027-01-01): this page takes part. Absent: signed out, temporary staff, or an older server. */
+  liveView?: SessionLiveView;
 }
 
 /**
@@ -206,7 +211,9 @@ export type LoginEventKind =
   // Connections of AI assistants (MCP, 2026-12-18).
   | 'mcp_connected'
   | 'mcp_refused'
-  | 'mcp_revoked';
+  | 'mcp_revoked'
+  // 設定 › みんなの画面 (2027-01-01): a master administrator looked at a member's screen (`target`).
+  | 'screen_viewed';
 
 export interface LoginActivityEvent {
   at: string;
@@ -219,6 +226,8 @@ export interface LoginActivityEvent {
   reason: string | null;
   /** The site signed in to through this app (2026-12-12), its client ID; absent from older servers. */
   site?: string | null;
+  /** Whose screen was looked at (screen_viewed, 2027-01-01): the login ID, and the name with it. */
+  target?: { account: string; name: string | null } | null;
 }
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */

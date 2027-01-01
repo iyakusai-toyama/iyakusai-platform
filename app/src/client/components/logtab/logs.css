@@ -112,6 +112,8 @@
 .site-stats-tick { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .site-stats-line { fill: none; stroke: var(--site-stats-mark); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .site-stats-dot { fill: var(--site-stats-mark); stroke: var(--paper); stroke-width: 2; }
+.site-stats-column { fill: var(--site-stats-mark); }
+.site-stats-column.is-aside { opacity: .45; }
 .site-stats-tip { position: absolute; top: 0; display: grid; gap: 2px; padding: 6px 10px; font-size: 13px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 12px var(--shadow-soft); pointer-events: none; }
 .site-stats-tip-day { color: var(--muted); }
 
@@ -124,7 +126,7 @@
 .site-stats-ranks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: end; padding: 6px 0; }
 .site-stats-name { overflow-wrap: anywhere; }
 .site-stats-name a { display: inline-flex; align-items: center; min-height: 24px; }
-.site-stats-path { display: block; font-size: 13px; color: var(--muted); }
+.site-stats-path { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .site-stats-figure { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .site-stats-bar { grid-column: 1 / -1; display: block; height: 8px; }
 .site-stats-bar > span { display: block; height: 100%; min-width: 2px; background: var(--site-stats-mark); border-radius: 0 4px 4px 0; }
@@ -133,4 +135,9 @@
 @media (max-width: 640px) {
   .site-stats-totals, .site-stats-pair { grid-template-columns: minmax(0, 1fr); }
   .site-stats-name a { min-height: 44px; }
+  /* Three short figures: side by side, so that what the AI was used for starts on the first screen of a phone. */
+  .ai-usage-totals { grid-template-columns: repeat(3, auto); gap: 12px; }
+  .ai-usage-totals dt { font-size: 13px; }
+  .ai-usage-totals .site-stats-number { font-size: 19px; white-space: nowrap; }
+  .ai-usage-totals .site-stats-number small, .ai-usage-totals .site-stats-compare { font-size: 13px; }
 }

@@ -107,12 +107,17 @@ export function privateMemo(value: MailPrivateSend): string {
 /** Message-IDs as compose.ts makes them (newMessageId), wherever they stand in a mail. */
 const OWN_MESSAGE_ID = /(?:p\.)?[0-9a-z]{6,12}\.[0-9a-f]{24}@[a-z0-9.-]+[a-z0-9]/g;
 const NOTICE_SENDER = /^(mailer-daemon|postmaster)@/i;
+/** The same in a sender whose address could not be read (shared/mailAddress.ts). */
+const NOTICE_SENDER_WRITTEN = /(?:^|[\s<>()",:;'])(mailer-daemon|postmaster)@/i;
 /** Only a mail server's notice has these parts (RFC 3464). */
 const DELIVERY_STATUS = /^content-type:\s*(multipart\/report|message\/delivery-status)\b/im;
 
 /** Whom the notice is about, in its machine-readable part. */
 const NOTICE_RECIPIENT = /^(?:Final|Original)-Recipient:[^;\r\n]*;[ \t]*<?([^\s<>;]+@[^\s<>;]+)>?/gim;
 const DELIVERY_CODE = /^Status:[ \t]*([245]\.\d{1,3}\.\d{1,3})[ \t]*\r?$/gim;
+
+/** How the text begins that stands in place of such a notice's own. */
+export const PRIVATE_NOTICE = '個人情報送信モードで送信したメールについて、メールサーバーから届いた通知です';
 
 /**
  * A mail server's notice about a mail sent in this mode, without the mail: such a notice carries the original again
@@ -122,7 +127,8 @@ const DELIVERY_CODE = /^Status:[ \t]*([245]\.\d{1,3}\.\d{1,3})[ \t]*\r?$/gim;
  */
 export function withoutTheMail(store: MailboxStore, raw: Buffer, parsed: ParsedMail): ParsedMail | null {
   const source = raw.toString('latin1');
-  if (!NOTICE_SENDER.test(parsed.from.address) && !DELIVERY_STATUS.test(source)) return null;
+  const fromServer = parsed.from.address === '' ? NOTICE_SENDER_WRITTEN.test(parsed.from.name ?? '') : NOTICE_SENDER.test(parsed.from.address);
+  if (!fromServer && !DELIVERY_STATUS.test(source)) return null;
   const ids = new Set([...(parsed.inReplyTo ? [parsed.inReplyTo] : []), ...parsed.references, ...(source.match(OWN_MESSAGE_ID) ?? []), ...(parsed.text.match(OWN_MESSAGE_ID) ?? [])]);
   for (const id of ids) {
     const found = privateSendOf(store, id);
@@ -132,7 +138,7 @@ export function withoutTheMail(store: MailboxStore, raw: Buffer, parsed: ParsedM
     const undelivered = recipients.filter((address) => named.has(address.toLowerCase()));
     const codes = [...new Set([...source.matchAll(DELIVERY_CODE)].map((m) => m[1]))];
     const lines = [
-      '個人情報送信モードで送信したメールについて、メールサーバーから届いた通知です（届かなかった、または遅れているという知らせ）。',
+      `${PRIVATE_NOTICE}（届かなかった、または遅れているという知らせ）。`,
       '通知に元のメールの本文や添付が含まれていることがあるため、ここには内容を残していません。',
       '',
       `件名：${found.facts.subject}`,

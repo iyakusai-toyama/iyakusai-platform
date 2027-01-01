@@ -67,6 +67,12 @@ describe('the Bot tab in the demo with its full data', () => {
       expect(meta.json()).not.toHaveProperty('ai');
       expect((await call(runtime, EDITOR_A, 'GET', '/api/assistant/meta')).json()).toMatchObject({ mock: true, isAdmin: false });
 
+      // AI の使用量 (2027-01-01): synthetic figures, no real model's name, and one job counted from midway.
+      const usage = (await call(runtime, EDITOR_A, 'GET', '/api/assistant/usage')).json().usage;
+      expect(usage.uses.length).toBeGreaterThan(5);
+      expect(usage.models.every((m: { key: string }) => m.key.startsWith('デモのモデル'))).toBe(true);
+      expect(usage.partial.map((p: { key: string }) => p.key)).toEqual(['minutes']);
+
       // Everyone bound in the task map is a member, with a Discord-shaped ID (a reminder's target must be one).
       const members = (await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/members')).json().members as { id: string; name: string }[];
       expect(members.map((m) => m.name).sort()).toEqual(['全権限デモ', '委員D', '編集担当A', '編集担当C'].sort());

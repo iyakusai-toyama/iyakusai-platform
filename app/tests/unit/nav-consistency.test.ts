@@ -59,14 +59,14 @@ function rentalShape(path: string): LinkShape[] {
 const markupOf = (item: NavLayoutItem) => (item.labelBreaks ? item.labelBreaks.join('<wbr>') : item.label);
 const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.label, href: RENTAL_HREF[item.key], markup: markupOf(item) }));
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', 'Bot', '事務', '設定'];
 
 describe('module tabs on every screen', () => {
-  it('the ways to reach people and the running of the committee are each side by side, and ten screens share 事務 (2026-12-28)', () => {
+  it('the ways to reach people and the running of the committee are each side by side, and eleven screens share 事務 (2026-12-28)', () => {
     expect(NAV_LAYOUT.map((item) => item.label)).toEqual(ALL);
-    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳']);
+    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'AI の使用量', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳']);
     // Those that appear only once the server says so come last, so that they move none of the others.
-    expect(OFFICE_LAYOUT.map((item) => !!item.late)).toEqual([false, false, false, false, false, false, false, true, true, true]);
+    expect(OFFICE_LAYOUT.map((item) => !!item.late)).toEqual([false, false, false, false, false, false, false, false, true, true, true]);
     // Every module appears once.
     const keys = NAV_LAYOUT.map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);

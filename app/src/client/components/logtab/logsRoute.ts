@@ -3,7 +3,7 @@ import type { ArchivesMeta } from '../../../shared/archives';
 // The addresses of the records under 事務 (`#/logs…`, 2026-12-18, #315): apart from their screens, so the app's routes read
 // them without loading the screens' code.
 
-export type LogsSection = 'bot' | 'gchat' | 'updates' | 'site';
+export type LogsSection = 'bot' | 'gchat' | 'updates' | 'ai' | 'site';
 
 export interface LogsRoute {
   section: LogsSection;
@@ -28,6 +28,7 @@ export const DEFAULT_LOGS_ROUTE: LogsRoute = { section: 'bot', space: null, at: 
 
 export function parseLogsRoute(part: string | undefined, params: URLSearchParams): LogsRoute {
   if (part === 'updates') return { ...DEFAULT_LOGS_ROUTE, section: 'updates' };
+  if (part === 'ai') return { ...DEFAULT_LOGS_ROUTE, section: 'ai' };
   if (part === 'site') return { ...DEFAULT_LOGS_ROUTE, section: 'site' };
   if (part !== 'gchat') return DEFAULT_LOGS_ROUTE;
   const space = params.get('space');
@@ -44,6 +45,7 @@ export function parseLogsRoute(part: string | undefined, params: URLSearchParams
 export function logsHash(route: LogsRoute | null): string {
   if (!route || route.section === 'bot') return '#/logs';
   if (route.section === 'updates') return '#/logs/updates';
+  if (route.section === 'ai') return '#/logs/ai';
   if (route.section === 'site') return '#/logs/site';
   const p = new URLSearchParams();
   if (route.q) p.set('q', route.q);

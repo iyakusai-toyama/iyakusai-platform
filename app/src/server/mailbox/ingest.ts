@@ -4,6 +4,7 @@ import { verifyBytesSignature } from '../tasks/signing.js';
 import type { CommitteeAddresses } from './addresses.js';
 import type { MailboxConfig, MailboxDefinition } from './config.js';
 import { answerReplyWaits } from './due.js';
+import { addressesOf } from '../../shared/mailAddress.js';
 import { MAX_RAW_BYTES, MailParseError, parseRawMail, type ParsedMail } from './parse.js';
 import { privateSendOf, withoutTheMail } from './private-send.js';
 import type { MailboxStore, MailSource } from './store.js';
@@ -32,7 +33,8 @@ const MAX_RECEIVING = 4;
 const RECEIVE_MS = 60_000;
 
 export function routeMailboxes(addresses: CommitteeAddresses, config: MailboxConfig, source: MailSource, p: ParsedMail): MailboxDefinition[] {
-  const named = [p.from.address, ...p.to.map((a) => a.address), ...p.cc.map((a) => a.address)];
+  // An entry whose address could not be read still brings the message to the mailboxes written in it.
+  const named = [p.from, ...p.to, ...p.cc].flatMap(addressesOf);
   if (source === 'collector') {
     // Delivered-To names the collector account itself for every message, so it never decides alone.
     const delivered = p.deliveredTo.filter((a) => addresses.ofAddress(a)?.id !== addresses.catchAll.id);
@@ -150,8 +152,9 @@ export function attachMailIngest(app: FastifyInstance, rt: IngestRuntime): void 
       const nowIso = new Date(now()).toISOString();
       const outcome = rt.store.store({ source, providerId, receivedAt, parsed, mailboxIds: mailboxes.map((m) => m.id), now: nowIso });
       // A new message from outside the committee answers the reply waits of its thread (2026-11-03). The
-      // waits are kept if this fails: the message itself is stored and the answer is still "stored".
-      if (outcome.status === 'stored' && !rt.addresses.isCommitteeAddress(parsed.from.address)) {
+      // waits are kept if this fails: the message itself is stored and the answer is still "stored". A sender whose
+      // address could not be read is from outside only when no committee address is written in it.
+      if (outcome.status === 'stored' && !addressesOf(parsed.from).some((a) => rt.addresses.isCommitteeAddress(a))) {
         const threadId = rt.store.message(outcome.id)?.thread_id;
         try {
           if (threadId) answerReplyWaits(rt.store, threadId, receivedAt, nowIso);

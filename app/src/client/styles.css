@@ -476,6 +476,11 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .admin table { border-collapse: collapse; margin: 6px 0; background: var(--surface); }
 .admin th, .admin td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; font-size: 14px; }
 .login-activity th { white-space: nowrap; }
+/* A table header that sorts by its column; the arrow's room is kept, so the columns do not move when it is pressed. */
+.th-sort { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; white-space: nowrap; }
+.th-sort:hover:not(:disabled) { background: transparent; border: 0; color: var(--ink); text-decoration: underline; }
+.th-sort > span { display: inline-block; width: 1.2em; text-align: center; }
+@media (pointer: coarse) { .th-sort { min-height: 44px; } }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .admin-actions label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
 .audit { font-size: 14px; }
@@ -551,7 +556,7 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
    (../docs/ui-guidelines.md §6). The current part: bold, a bar on its left and a ground (not by colour alone). */
 .main.settings { width: 100%; max-width: 1200px; margin: 0 auto; }
 .settings > h2 { margin: 0 0 16px; }
-.settings-body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 32px; align-items: start; }
+.settings-body { display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 32px; align-items: start; }
 .settings-nav { position: sticky; top: calc(var(--tabs-h) + 16px); }
 .settings-nav-group + .settings-nav-group { margin-top: 18px; }
 .settings-nav-heading { margin: 0 0 4px; padding: 0 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
@@ -690,8 +695,8 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
   .global-nav > ul > li > a { padding: 0 10px; }
 }
 /* 事務 (2026-12-28): the row of its screens under the tabs (OfficeNav), on one line at every width. Lower than the tabs and
-   on a sunken ground, so the two levels read apart. Ten screens need about 1060px as drawn here and 980px with the
-   gaps closed (1080px and narrower); where the nav is narrower still the row scrolls sideways with the same ‹ › as the tabs. It scrolls away with the page: what sticks at --tabs-h is not moved.
+   on a sunken ground, so the two levels read apart. Eleven screens need about 1170px as drawn here, 1081px with the
+   gaps closed (1190px and narrower) and 993px on the computers of 1000–1099px; where the nav is narrower still the row scrolls sideways with the same ‹ › as the tabs. It scrolls away with the page: what sticks at --tabs-h is not moved.
    45px with its line. */
 .office-nav { background: var(--surface-sunken); border-bottom: 1px solid var(--line); }
 .office-nav > ul { list-style: none; max-width: 1680px; margin: 0 auto; padding: 0 12px; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: none; }
@@ -709,10 +714,13 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 @media (min-width: 901px) {
   .office-nav + .layout { min-height: calc(100dvh - 60px - var(--tabs-h) - 45px); }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1190px) {
   .office-nav > ul { padding: 0; gap: 0; }
   .office-nav a { padding-inline: 12px; }
   .office-nav .count-badge { left: calc(100% - 12px); }
+}
+@media (min-width: 1000px) and (max-width: 1099px) {
+  .office-nav a { padding-inline: 8px; }
 }
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }
@@ -1528,6 +1536,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .receipt-from .hint { margin: 0; overflow-wrap: anywhere; }
 .receipt-date { margin-left: auto; font-size: 14px; color: var(--muted); white-space: nowrap; }
 .receipt-subject { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.receipt-unread { margin: 2px 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); font-size: 14px; }
 .receipt-addresses { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: 14px; }
 .receipt-addresses dt { color: var(--muted); }
 .receipt-addresses dd { margin: 0; overflow-wrap: anywhere; }
@@ -1953,6 +1962,14 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 /* The official LINE send forms, shaped like the mail form (2026-11-09): a fixed From / target line, the 宛先
    chips with the people picked, everyone in one tick, and the whole list folded below. */
 .compose-form > .compose-label { font-size: 14px; font-weight: 700; margin-top: 6px; }
+/* Entries of the mail answered whose address could not be read: as written, with a button for each address in them. */
+.unread-addresses { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.unread-addresses > li { display: grid; gap: 4px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.unread-label { font-size: 14px; color: var(--muted); }
+.unread-written { overflow-wrap: anywhere; }
+.unread-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.unread-choices > button { min-height: 44px; overflow-wrap: anywhere; text-align: left; }
+.unread-choices > button.secondary[aria-disabled='true'] { border-color: var(--line); background: var(--surface); color: var(--muted); cursor: default; }
 .compose-form > .compose-static { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .line-compose .compose-head h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .line-compose .counter { justify-self: end; margin: 0; }
@@ -2055,12 +2072,20 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .gas-sending { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 .gas-sending li { overflow-wrap: anywhere; }
 .gas-sending .hint { margin-left: 8px; }
-.gas-settings { display: grid; gap: 10px; max-width: 720px; }
-.gas-settings h4 { margin: 10px 0 0; }
+.gas-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 720px; }
+.gas-settings h4, .gas-settings h5 { margin: 10px 0 0; }
+.gas-settings h5 { font-size: 16px; }
+.gas-listeners { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.gas-listeners > h4 { padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.gas-listeners > .status, .gas-listeners > p, .gas-listeners .status p { margin: 0; }
+.gas-listeners .status.error { display: grid; gap: 6px; }
+.gas-events { display: grid; gap: 4px; min-width: 0; margin: 6px 0 0; padding: 0; border: 0; }
+.gas-events legend { padding: 0; font-size: 14px; font-weight: 700; }
+.gas-events .checkbox { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 400; }
 .gas-settings > .status, .gas-settings > p { margin: 0; }
 .gas-connections { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .gas-connections > li { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
-.gas-connections h5 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.gas-connections h6 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .gas-connections .facts, .gas-connections .status, .gas-connections .hint, .gas-connections .gas-ask { margin: 0; }
 .chip.gas-stopped { background: var(--amber-bg); color: var(--amber); }
 .gas-mode { display: grid; gap: 4px; justify-items: start; }

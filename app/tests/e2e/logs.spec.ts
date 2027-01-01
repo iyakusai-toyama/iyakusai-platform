@@ -1,3 +1,5 @@
+import { aiUsage } from '../../src/shared/ai-usage.js';
+import { addDays, jstDate } from '../../src/shared/calendar.js';
 import { expect, loginAs, resetSample, test } from './fixtures.js';
 
 // The records under 事務 (2026-12-08; each a screen of its row since 2026-12-28): the Bot's requests for everyone, the past chat logs for their readers only (the demo's synthetic
@@ -107,6 +109,47 @@ test('a member reads the website’s views: the periods, the chart by the keyboa
   await expect(page.getByTestId('site-stats-device-list')).toContainText('スマートフォン');
   await page.reload();
   await expect(page.getByTestId('site-stats')).toBeVisible();
+});
+
+test('a member reads what the AI was used for: the largest use first, the periods, a day by the keyboard, and its table', async ({ page }) => {
+  // AI の使用量 (2027-01-01): the Bot is off in this demo, so its answer is given here (synthetic).
+  await resetSample(page);
+  await loginAs(page, 'u-editor-a');
+  await page.goto('/#/logs/ai');
+  await expect(page.getByTestId('office-ai')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('logs-bot-off')).toContainText('Bot 機能は有効になっていません');
+
+  const asked: string[] = [];
+  await page.route('**/api/assistant/meta', (route) => route.fulfill({ json: {} }));
+  await page.route('**/api/assistant/usage?*', (route) => {
+    const days = Number(new URL(route.request().url()).searchParams.get('days')) as 7 | 28 | 90;
+    asked.push(String(days));
+    const now = new Date();
+    const row = (ago: number, use: string, calls: number, usd: number) => ({ date: addDays(jstDate(now), -ago), use, model: 'm1', calls, tokensIn: 120_000, tokensOut: 3_000, usd });
+    const rows = [row(0, '/ask', 3, 0.25), row(0, 'screening', 1, 0.5), row(1, 'news', 2, 0.001), row(20, '/doc', 4, 2)];
+    return route.fulfill({ json: aiUsage({ updatedAt: now.toISOString(), usdJpy: 160, sources: { bot: '2026-07-13', minutes: null }, rows }, days, now) });
+  });
+  await page.reload();
+  const uses = page.getByTestId('ai-usage-use-list').getByRole('listitem');
+  await expect(uses.first()).toContainText('文書の下書き');
+  await expect(uses.first()).toContainText('約 320 円（73%）・4 回');
+  await expect(page.getByTestId('ai-usage-total-cost')).toContainText('約 440 円');
+  await expect(page.getByTestId('ai-usage-total-calls')).toContainText('うち今日：4 回');
+  await expect(page.getByTestId('ai-usage-partial')).toContainText('議事録（まだ記録がありません）');
+
+  await page.getByTestId('ai-usage-days-7').click();
+  await expect(uses.first()).toContainText('タスクの候補');
+  expect(new Set(asked)).toEqual(new Set(['28', '7']));
+  await page.getByText('表で見る').click();
+  const days = page.locator('.site-stats-table tbody tr');
+  await expect(days).toHaveCount(7);
+  await page.getByTestId('ai-usage-chart').focus();
+  const tip = page.getByTestId('ai-usage-tip');
+  await expect(tip).toContainText('約 120 円・4 回');
+  await expect(tip).toContainText('質問への回答 約 40 円');
+  await page.keyboard.press('ArrowLeft');
+  await expect(tip).toContainText('News の記事 1 円未満');
+  await expect(days.nth(1)).toContainText('1 円未満');
 });
 
 test('a member who may not read the chat logs has no Google Chat in the row, and sees the requests to the Bot at the chat address', async ({ page }) => {

@@ -35,6 +35,7 @@ export const NEWS_LINKS = [
   { href: '#/bot', label: 'Bot' },
   { href: '#/bot/minutes', label: '議事録' },
   { href: '#/logs', label: 'Bot の依頼' },
+  { href: '#/logs/ai', label: 'AI の使用量' },
   { href: '#/settings', label: '設定' },
   { href: '/rental', label: '物品貸出' },
 ] as const;

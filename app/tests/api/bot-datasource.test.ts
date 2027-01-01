@@ -315,6 +315,9 @@ describe('the response', () => {
     mail.db.prepare('UPDATE messages SET from_name = ? WHERE id = ?').run(`${NAME_IS_ADDRESS} 広報`, messages.first);
     const again = await post();
     expect(again.json.mailbox.messages[2].fromName).toBeNull();
+    // Nor is the text of a sender whose address could not be read (2027-01-01), however it is spaced.
+    mail.db.prepare("UPDATE messages SET from_name = ?, from_address = '' WHERE id = ?").run('営業 @本社 <a @partner.example>', messages.first);
+    expect((await post()).json.mailbox.messages[2].fromName).toBeNull();
     expect(again.text).not.toContain('@');
   });
 
