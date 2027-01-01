@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { LoginActivityEventsResponse, LoginActivityResponse, LoginEventKind } from '../../shared/api';
 import { api, fmtDate } from '../api';
 import { useLoader } from '../useLoader';
@@ -76,6 +76,33 @@ const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string
 
 const FAILURE_KINDS = new Set<LoginEventKind>(['login_failed', 'login_blocked', 'password_failed', 'register_failed', 'register_blocked', 'email_code_failed', 'mfa_failed']);
 
+type Account = LoginActivityResponse['accounts'][number];
+
+// The accounts are listed by ログインID, as the server sends them, until a header is pressed (2027-01-01: who used the app
+// last, 最後のアクセス). The times start with the newest; pressed again, the other way round (as 会計 › 帳簿, TxTable.tsx).
+type SortKey = 'id' | 'login' | 'access';
+interface Sort {
+  key: SortKey;
+  dir: 'asc' | 'desc';
+}
+const SORT_LABEL: Record<SortKey, string> = { id: 'ログインID', login: '最後のログイン', access: '最後のアクセス' };
+const FIRST_DIR: Record<SortKey, Sort['dir']> = { id: 'asc', login: 'desc', access: 'desc' };
+
+function sortAccounts(accounts: Account[], { key, dir }: Sort): Account[] {
+  if (key === 'id') return dir === 'asc' ? accounts : [...accounts].reverse();
+  const of = (a: Account) => {
+    const at = key === 'login' ? a.lastLoginAt : a.lastAccessAt;
+    return at === null ? null : Date.parse(at);
+  };
+  // Those without a time stay last either way; equal ones keep the order of ログインID (the sort is stable).
+  return [...accounts].sort((a, b) => {
+    const x = of(a);
+    const y = of(b);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    return dir === 'asc' ? x - y : y - x;
+  });
+}
+
 /** Access administrators: each account's sign-in record and the sign-in log, to look into failed sign-ins. */
 export function LoginActivityPanel() {
   const [refresh, setRefresh] = useState(0);
@@ -88,7 +115,22 @@ export function LoginActivityPanel() {
   );
   const activity = useLoader(load);
   const [failuresOnly, setFailuresOnly] = useState(true);
+  const [sort, setSort] = useState<Sort>({ key: 'id', dir: FIRST_DIR.id });
   const data = activity.data;
+  const accounts = useMemo(() => sortAccounts(data?.accounts ?? [], sort), [data, sort]);
+  const sortHead = (key: SortKey) => (
+    <th scope="col" aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button
+        type="button"
+        className="th-sort"
+        onClick={() => setSort((s) => ({ key, dir: s.key !== key ? FIRST_DIR[key] : s.dir === 'asc' ? 'desc' : 'asc' }))}
+        data-testid={`login-activity-sort-${key}`}
+      >
+        {SORT_LABEL[key]}
+        <span aria-hidden="true">{sort.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</span>
+      </button>
+    </th>
+  );
   const sinceOf = (read: LoginActivityEventsResponse[]) => (read.length > 1 ? (read.at(-1)!.events.at(-1)?.at ?? null) : (data?.eventsSince ?? null));
   const paged = usePages<LoginActivityEventsResponse>(data, (read) => {
     const before = sinceOf(read);
@@ -107,7 +149,7 @@ export function LoginActivityPanel() {
             制限: 1 アカウントあたり 10 分に {data.limits.accountTriesPer10Min} 回・24 時間にパスワードの誤り {data.limits.accountFailuresPerDay} 回まで。
             同じ接続元からの失敗は {data.limits.clientWindowMinutes} 分に {data.limits.clientFailures} 回まで。
           </p>
-          <p className="hint">最後のアクセスは、アプリを最後に使った時刻です（5 分ほどずれることがあります）。</p>
+          <p className="hint">最後のアクセスは、アプリを最後に使った時刻です（5 分ほどずれることがあります）。ログインID・最後のログイン・最後のアクセスは、表の見出しを押すとその順に並びます（もう一度押すと逆の順）。</p>
           <button type="button" className="secondary" onClick={() => setRefresh((n) => n + 1)}>
             更新
           </button>
@@ -117,17 +159,17 @@ export function LoginActivityPanel() {
               <thead>
                 <tr>
                   <th>名前</th>
-                  <th>ログインID</th>
+                  {sortHead('id')}
                   <th>状態</th>
-                  <th>最後のログイン</th>
-                  <th>最後のアクセス</th>
+                  {sortHead('login')}
+                  {sortHead('access')}
                   <th>その後の失敗</th>
                   <th>24 時間の失敗</th>
                   <th>登録コード</th>
                 </tr>
               </thead>
               <tbody>
-                {data.accounts.map((a) => (
+                {accounts.map((a) => (
                   <tr key={a.initialLoginId} data-account={a.initialLoginId}>
                     <td>{a.name ?? '（名簿になし）'}</td>
                     <td>
