@@ -75,10 +75,10 @@ node scripts/oidc-keys.mjs client <フォルダ> <クライアントの ID>   # 
 ```
 
 - 署名の鍵の方式は `--alg ML-DSA-87`（省いたとき）・`--alg ES384`・`--alg ES256` で選ぶ（`init` と `add-key`）。ES256 の鍵で動いている配置は、何も変えなくてもそのまま動く。
-- ML-DSA-87 の鍵を作る・読むには Node 26 が要る（アプリのイメージは 26）。機械に無ければ、アプリのイメージで流せる（ファイルはアプリと同じ利用者の持ち物になる。この形での実行はまだ試していない）：
+- ML-DSA-87 の鍵を作る・読むには Node 26 が要る（アプリのイメージは 26）。機械に無ければ、アプリのイメージで流せる（2027-01-01 に本番でこの形で `add-key`・`activate`・`remove-key` を流した。`--user` は、アプリのコンテナを動かしている利用者に合わせる）：
 
   ```sh
-  docker run --rm --network none -v <リポジトリ>/app/scripts/oidc-keys.mjs:/oidc-keys.mjs:ro -v <フォルダ>:/oidc <アプリのイメージ> node /oidc-keys.mjs add-key /oidc
+  docker run --rm --network none --user <UID>:<GID> --entrypoint node -v <リポジトリ>/app/scripts/oidc-keys.mjs:/oidc-keys.mjs:ro -v <フォルダ>:/oidc <アプリのイメージ> /oidc-keys.mjs add-key /oidc
   ```
 - クライアントの秘密のファイルは、クライアント側の秘密の置き場へそのまま写す（中身を設定ファイルに書かない）。秘密は要求のたびに読むので、あとから足したクライアントに再起動は要らない。
 - 署名の鍵と `subject.key` は起動のときに読む。使えない鍵があると起動しない。
