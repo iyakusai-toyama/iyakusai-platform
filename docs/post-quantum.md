@@ -22,7 +22,7 @@
 | AI の接続（`app/src/server/mcp/client-auth.ts`） | AI の名乗りの署名の検証 | ML-DSA-87・-65、ES384、PS256、RS256、ES256 | AI の側が対応すれば、はい | 方式は AI の側が選ぶ（ChatGPT は RS256） |
 | プッシュ通知（`app/src/server/push/`） | 本文の暗号化と、サーバーの名乗りの署名 | P-256（ECDH・ES256） | いいえ | 規格（RFC 8291・8292）が P-256 だけを決めている。規格とブラウザが変わるまで替えられない。そのため件名は載せず、種類と番号だけを送る（2027-01-01）。件名は、端末がアプリから TLS で取る |
 | Claude のトークンの受け口（`ops/claude-token/`・`app/src/server/ops/claude-token.ts`） | トークンを包む | RSA-3072（OAEP・SHA-256） | いいえ | **2028 年末まで**はそのまま使える。それまでに ML-KEM へ移す |
-| Google の API（`app/src/server/google/service-account.ts`・`books/sheets.ts`） | サービスアカウントの署名 | RS256（RSA-2048。鍵は Google が作る） | いいえ | Google が決めている。Google の対応を待つ |
+| Google の API（`app/src/server/google/service-account.ts`・`books/sheets.ts`） | サービスアカウントの署名 | RS256。Google に作らせた鍵は RSA-2048、自分で作って公開鍵を登録した鍵は RSA-4096（宛先のシートを読む鍵。2027-01-01） | いいえ | 方式は Google が RSA だけに決めている。Google の対応を待つ |
 | 公開ホストの TLS（前段のプロキシ） | 鍵の交換 | X25519MLKEM768（2026-12-31 に実測） | はい | — |
 | 公開ホストの証明書（前段のプロキシ） | サーバーの証明 | Caddy の既定は P-256 | いいえ | 公開の認証局に ML-DSA の証明書はまだ無い。P-384 にはできる（下） |
 | アプリから外への TLS | 鍵の交換 | Node 26（同梱の OpenSSL 3.5）の既定が X25519MLKEM768 | 相手が対応すれば、はい | — |
