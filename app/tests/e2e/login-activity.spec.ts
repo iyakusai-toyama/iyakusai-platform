@@ -41,6 +41,8 @@ async function serve(page: Page) {
           accounts: [
             account(1, { name: '合成 花子', lastLoginAt: '2026-11-20T01:00:00.000Z', lastAccessAt: '2026-12-05T09:30:00.000Z' }),
             account(2, { name: '合成 太郎', lastLoginAt: null, lastAccessAt: null }),
+            account(3, { name: '合成 次郎', lastLoginAt: '2026-12-01T00:00:00.000Z', lastAccessAt: '2026-12-01T00:05:00.000Z' }),
+            account(4, { name: '合成 三郎', lastLoginAt: '2026-10-10T00:00:00.000Z', lastAccessAt: '2026-12-05T10:00:00.000Z' }),
           ],
           events: [event('2026-12-05T09:00:00.000Z', '21000001')],
           eventsSince: '2026-11-21T09:30:00.000Z',
@@ -86,4 +88,42 @@ test('the last access is shown next to the last sign-in', async ({ page }) => {
   await expect(table.locator('tbody tr[data-account="iy-00000001"] td').nth(column - 1)).toHaveText('2026/11/20 10:00');
   await expect(cell(2)).toHaveText('—');
   await expect(page.getByTestId('login-activity')).toContainText('最後のアクセスは');
+});
+
+test('the accounts are sorted by the header pressed, the last access newest first (2027-01-01)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await serve(page);
+  await page.goto('/#/settings/login');
+  const table = page.getByTestId('login-activity-accounts');
+  await expect(table).toBeVisible();
+  const order = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((r) => Number(r.getAttribute('data-account')!.slice(-1))));
+  const head = (name: string) => table.getByRole('columnheader', { name });
+  const press = (name: string) => table.getByRole('button', { name }).click();
+
+  // As before until a header is pressed.
+  expect(await order()).toEqual([1, 2, 3, 4]);
+  await expect(head('ログインID')).toHaveAttribute('aria-sort', 'ascending');
+
+  await press('最後のアクセス');
+  await expect(head('最後のアクセス')).toHaveAttribute('aria-sort', 'descending');
+  expect(await head('ログインID').getAttribute('aria-sort')).toBeNull();
+  expect(await order()).toEqual([4, 1, 3, 2]);
+  // Read again, the order stays.
+  const again = page.waitForResponse('**/api/auth/admin/activity');
+  await page.getByRole('button', { name: '更新', exact: true }).click();
+  await again;
+  await expect(page.getByTestId('login-activity').getByText('読み込み中')).toHaveCount(0);
+  expect(await order()).toEqual([4, 1, 3, 2]);
+
+  // The other way round; the one who never used it stays last.
+  await press('最後のアクセス');
+  await expect(head('最後のアクセス')).toHaveAttribute('aria-sort', 'ascending');
+  expect(await order()).toEqual([3, 1, 4, 2]);
+
+  await press('最後のログイン');
+  expect(await order()).toEqual([3, 1, 4, 2]);
+  await expect(head('最後のログイン')).toHaveAttribute('aria-sort', 'descending');
+
+  await press('ログインID');
+  expect(await order()).toEqual([1, 2, 3, 4]);
 });
