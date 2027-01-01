@@ -620,16 +620,41 @@ def record_usage(use: str, model: str, answer: dict) -> None:
         log.warning("AI の使用量を残せませんでした: %s", type(e).__name__)
 
 
+def plain_answer(raw: str) -> str:
+    """`--verbose` を足した json の答え（出来事の配列）から result だけを取り出す。途中にある契約の 1 週間の枠は、AI_USAGE_FILE の
+    隣の week.json に控える（形は Bot の usage_log.keep_week と同じ。docs/contracts/bot-front.md §13）。配列でなければそのまま返す。"""
+    try:
+        events = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(events, list):
+        return raw
+    events = [e for e in events if isinstance(e, dict)]
+    try:
+        week = next((e["rate_limit_info"]["unifiedWindows"]["seven_day"] for e in reversed(events) if e.get("type") == "rate_limit_event"), None)
+        if week:
+            jst = timezone(timedelta(hours=9))
+            path = Path(os.environ["AI_USAGE_FILE"]).with_name("week.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_name(f"{path.name}.{os.getpid()}.part")
+            part.write_text(json.dumps({"at": datetime.now(jst).isoformat(timespec="seconds"), "used": float(week["utilization"]),
+                                        "resetsAt": datetime.fromtimestamp(week["resetsAt"], jst).isoformat()}), encoding="utf-8")
+            os.replace(part, path)
+    except Exception as e:  # noqa: BLE001  控えのために議事録を止めない
+        log.warning("AI の利用枠を控えられませんでした: %s", type(e).__name__)
+    return next((json.dumps(e, ensure_ascii=False) for e in reversed(events) if e.get("type") == "result"), "")
+
+
 def ask_claude(prompt: str, use: str = "minutes") -> str:
     exe = shutil.which(os.environ.get("CLAUDE_COMMAND", "claude"))
     if not exe:
         raise RuntimeError("Claude Code CLI が見つかりません")
     args = [exe, "-p", "--model", os.environ.get("CLAUDE_MODEL", "opus"), "--output-format", "json", "--disallowedTools", DENIED_TOOLS,
-            *os.environ.get("CLAUDE_EXTRA_ARGS", DEFAULT_EXTRA_ARGS).split()]
+            *os.environ.get("CLAUDE_EXTRA_ARGS", DEFAULT_EXTRA_ARGS).split(), *(["--verbose"] if os.environ.get("AI_USAGE_FILE") else [])]
     # 空の作業ディレクトリで動かす（CLAUDE.md などを読み込ませない）
     with tempfile.TemporaryDirectory(prefix="iyk-minutes-ai-") as cwd:
         proc = subprocess.run(args, input=prompt.encode("utf-8"), capture_output=True, cwd=cwd, timeout=int(os.environ.get("CLAUDE_TIMEOUT_SEC", "1500")))
-    raw = proc.stdout.decode("utf-8", "replace").strip()
+    raw = plain_answer(proc.stdout.decode("utf-8", "replace").strip())
     if proc.returncode != 0:
         raise RuntimeError(f"Claude CLI が異常終了しました（code={proc.returncode}）: {raw[:200] or proc.stderr[:200]!r}")
     try:

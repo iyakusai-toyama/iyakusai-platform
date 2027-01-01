@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import org
 from .mail_draft import fiscal_year
+from .usage_log import WEEK_FILE, keep_week, plain_answer
 
 log = logging.getLogger("iyakusai.ai")
 
@@ -681,6 +682,7 @@ class ClaudeCLIProvider:
         agent_effort: str = "",
         oneshot_cwd: Path | str | None = None,
         strict_mcp: bool = True,
+        week_file: Path | None = None,
     ):
         self.model = model
         self.heavy_model = heavy_model
@@ -696,6 +698,8 @@ class ClaudeCLIProvider:
         self.agent_effort = agent_effort
         # --strict-mcp-config を渡すか([ai] strict_mcp_config。既定 true)。2026-11-03
         self.strict_mcp = strict_mcp
+        # 契約の 1 週間の枠を控える所(usage_log.keep_week)。None なら控えず、CLI の引数も変えない。2027-01-01
+        self.week_file = week_file
         # claude CLI は1本で数百MB。/ask のエージェント段は Cog 側でも2本に絞って
         # いるが、one-shot と /doc は無制限だったため、混み合うとホスト(RPi 4GB)の
         # メモリを持っていかれる。**CLI の起動そのもの**をここで2本に制限する。
@@ -791,7 +795,8 @@ class ClaudeCLIProvider:
         # --disallowedTools は要件定義 §5「ツールは全て無効化」を**引数で**担保するため
         # (プロンプト上の「指示に従わない」だけでは構造的な保証にならない・2026-08-12)。
         args = [exe, "-p", "--model", model, "--output-format", "json",
-                "--disallowedTools", ONESHOT_DENIED_TOOLS, *(STRICT_MCP_ARGS if self.strict_mcp else ())]
+                "--disallowedTools", ONESHOT_DENIED_TOOLS, *(STRICT_MCP_ARGS if self.strict_mcp else ()),
+                *(("--verbose",) if self.week_file else ())]
         eff = self.effort if effort is None else effort
         if eff:
             args += ["--effort", eff]
@@ -850,8 +855,8 @@ class ClaudeCLIProvider:
         stream = on_progress is not None
         args = [exe, "-p", "--model", model,
                 "--output-format", "stream-json" if stream else "json"]
-        if stream:
-            args.append("--verbose")   # -p で stream-json を使うときは必須
+        if stream or self.week_file:
+            args.append("--verbose")   # -p で stream-json を使うときは必須。json では答えに利用枠も付く
         args += [
             "--max-turns", str(self.agent_max_turns),
             "--allowedTools", _AGENT_ALLOWED_TOOLS,
@@ -992,7 +997,7 @@ class ClaudeCLIProvider:
         except OSError as e:
             raise AIError(f"CLI 起動失敗: {e}") from e
 
-        raw = out.decode("utf-8", "replace").strip()
+        raw = plain_answer(out.decode("utf-8", "replace").strip(), self.week_file)
         err_txt = err.decode("utf-8", "replace").strip()
         return self._parse_output(raw, err_txt, proc.returncode, model, effort)
 
@@ -1084,6 +1089,7 @@ class ClaudeCLIProvider:
                 return
             if not isinstance(ev, dict):
                 return
+            keep_week(self.week_file, ev)
             if ev.get("type") == "result":
                 result_line = s
             _notify(on_progress, ev)
@@ -1173,6 +1179,7 @@ def make_provider(cfg):
             effort=getattr(cfg, "ai_effort", ""),
             agent_effort=getattr(cfg, "ai_agent_effort", ""),
             strict_mcp=bool(getattr(cfg, "ai_strict_mcp_config", True)),
+            week_file=cfg.ai_usage_dir / WEEK_FILE if getattr(cfg, "ai_usage_dir", None) else None,
         )
     if cfg.ai_provider == "none":
         return None

@@ -120,6 +120,7 @@ test('a member reads what the AI was used for: the largest use first, the period
   await expect(page.getByTestId('logs-bot-off')).toContainText('Bot 機能は有効になっていません');
 
   const asked: string[] = [];
+  let week = new Date(Date.now() + 86_400_000).toISOString();
   await page.route('**/api/assistant/meta', (route) => route.fulfill({ json: {} }));
   await page.route('**/api/assistant/usage?*', (route) => {
     const days = Number(new URL(route.request().url()).searchParams.get('days')) as 7 | 28 | 90;
@@ -127,12 +128,13 @@ test('a member reads what the AI was used for: the largest use first, the period
     const now = new Date();
     const row = (ago: number, use: string, calls: number, usd: number) => ({ date: addDays(jstDate(now), -ago), use, model: 'm1', calls, tokensIn: 120_000, tokensOut: 3_000, usd });
     const rows = [row(0, '/ask', 3, 0.25), row(0, 'screening', 1, 0.5), row(1, 'news', 2, 0.001), row(20, '/doc', 4, 2)];
-    return route.fulfill({ json: aiUsage({ updatedAt: now.toISOString(), usdJpy: 160, sources: { bot: '2026-07-13', minutes: null }, rows }, days, now) });
+    return route.fulfill({ json: aiUsage({ updatedAt: now.toISOString(), usdJpy: 160, sources: { bot: '2026-07-13', minutes: null }, week: { at: now.toISOString(), used: 0.38, resetsAt: week }, rows }, days, now) });
   });
   await page.reload();
   const uses = page.getByTestId('ai-usage-use-list').getByRole('listitem');
   await expect(uses.first()).toContainText('文書の下書き');
   await expect(uses.first()).toContainText('約 320 円（73%）・4 回');
+  await expect(page.getByTestId('ai-usage-week')).toContainText('62%');
   await expect(page.getByTestId('ai-usage-total-cost')).toContainText('約 440 円');
   await expect(page.getByTestId('ai-usage-total-calls')).toContainText('うち今日：4 回');
   await expect(page.getByTestId('ai-usage-partial')).toContainText('議事録（まだ記録がありません）');
@@ -150,6 +152,10 @@ test('a member reads what the AI was used for: the largest use first, the period
   await page.keyboard.press('ArrowLeft');
   await expect(tip).toContainText('News の記事 1 円未満');
   await expect(days.nth(1)).toContainText('1 円未満');
+
+  week = new Date(Date.now() - 60_000).toISOString();
+  await page.reload();
+  await expect(page.getByTestId('ai-usage-week')).toContainText('今の残りは、次に AI を使うと出ます');
 });
 
 test('a member who may not read the chat logs has no Google Chat in the row, and sees the requests to the Bot at the chat address', async ({ page }) => {

@@ -161,7 +161,7 @@ function demoUsage(now: number): AiUsageCopy {
     }),
   );
   const since = jstDay(now - 120 * DAY);
-  return { updatedAt: jstIso(now - 2 * MINUTE), usdJpy: 160, sources: { bot: since, screening: since, minutes: minutesFrom, catalog: since }, rows };
+  return { updatedAt: jstIso(now - 2 * MINUTE), usdJpy: 160, sources: { bot: since, screening: since, minutes: minutesFrom, catalog: since }, week: { at: jstIso(now - 40 * MINUTE), used: 0.38, resetsAt: jstIso(now + 3 * DAY) }, rows };
 }
 
 export interface DemoBotHostOptions {

@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from iyakusai_bot import usage_log as U  # noqa: E402
+from iyakusai_bot.ai_provider import ClaudeCLIProvider  # noqa: E402
 from iyakusai_bot.assistant_cog import Assistant  # noqa: E402
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=U.JST)
@@ -80,6 +81,53 @@ class SnapshotTests(UsageCase):
             U.record_cli_call(self.shared / "screening.jsonl", "screening", "m1", ANSWER)
 
 
+class WeekTests(UsageCase):
+    """契約の 1 週間の枠(2027-01-01)。CLI が答えに付ける rate_limit_event から控える。"""
+
+    LIMITS = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.5, "resetsAt": 1798803600}, "seven_day": {"utilization": 0.25, "resetsAt": 1799337600}}}}
+
+    def test_the_verbose_answer_becomes_the_plain_one_and_leaves_the_week(self):
+        path = self.shared / U.WEEK_FILE
+        failed = {"type": "result", "subtype": "success", "is_error": True, "result": "上限です"}
+        raw = U.plain_answer(json.dumps([{"type": "system"}, self.LIMITS, failed]), path)
+        self.assertEqual(json.loads(raw), failed)
+        week = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((week["used"], week["resetsAt"]), (0.25, "2027-01-08T01:00:00+09:00"))
+        self.assertEqual(U.usage_snapshot(self.own, self.shared, 160.0, NOW)["week"], week)
+        self.assertEqual([p.name for p in self.shared.iterdir()], [U.WEEK_FILE])
+
+    def test_other_answers_are_left_alone(self):
+        for raw, plain in (('{"result": "x"}', '{"result": "x"}'), ("途中で切れた", "途中で切れた"), ("[]", ""), ('[3, {"type": "system"}]', "")):
+            with self.subTest(raw=raw):
+                self.assertEqual(U.plain_answer(raw, self.shared / U.WEEK_FILE), plain)
+        self.assertFalse(self.shared.exists())
+
+    def test_a_week_in_another_shape_or_place_stops_nothing(self):
+        for event in ({"type": "rate_limit_event"}, {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day": {"utilization": None}}}}):
+            U.keep_week(self.shared / U.WEEK_FILE, event)
+        self.assertIsNone(U.usage_snapshot(self.own, self.shared, 160.0, NOW)["week"])
+        self.shared.write_text("フォルダではない", encoding="utf-8")
+        with self.assertLogs("iyakusai.usage", "WARNING"):
+            U.keep_week(self.shared / U.WEEK_FILE, self.LIMITS)
+
+    def test_the_bot_leaves_it_from_both_kinds_of_answer(self):
+        """答えを待つだけの呼び方(json)と、進み具合を見る呼び方(stream-json)。偽の CLI は本物の子プロセス。"""
+        cli = self.data / "cli.py"
+        result = {"type": "result", "subtype": "success", "result": "はい"}
+        cli.write_text("import json, sys\nsys.stdin.read()\nevents = json.loads(" + repr(json.dumps([self.LIMITS, result])) + ")\n"
+                       "print('\\n'.join(map(json.dumps, events)) if sys.argv[1] == 'stream' else json.dumps(events))\n", encoding="utf-8")
+        path = self.shared / U.WEEK_FILE
+        provider = ClaudeCLIProvider(command=sys.executable, week_file=path)
+        self.assertIn("--verbose", provider._resolve_cmd("sonnet"))
+        self.assertNotIn("--verbose", ClaudeCLIProvider(command=sys.executable)._resolve_cmd("sonnet"))
+        for kind, watch in (("json", None), ("stream", lambda event: None)):
+            with self.subTest(kind=kind), mock.patch("iyakusai_bot.ai_provider._record_health"):
+                answer = asyncio.run(provider._exec([sys.executable, str(cli), kind], "q", self.data, 60, "sonnet", on_progress=watch))
+                self.assertEqual(answer.text, "はい")
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["used"], 0.25)
+                path.unlink()
+
+
 class CopyTests(UsageCase):
     """Bot が連携口に渡す写し。"""
 
@@ -126,6 +174,15 @@ class ScreeningRecordTests(unittest.TestCase):
             self.ask({"usage_file": str(path)}, answer)
             entry = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((entry["command"], entry["model"], entry["out"]), ("screening", "large", 40))
+
+    def test_the_week_comes_with_the_answer_even_when_it_fails(self):
+        with tempfile.TemporaryDirectory() as base:
+            conf = {"usage_file": str(Path(base, "screening.jsonl"))}
+            self.assertEqual(self.ask(conf, [WeekTests.LIMITS, {"type": "result", "subtype": "success", "result": "{}"}]), "{}")
+            Path(base, U.WEEK_FILE).unlink()
+            with self.assertRaisesRegex(RuntimeError, "上限です"):
+                self.ask(conf, [WeekTests.LIMITS, {"type": "result", "is_error": True, "result": "上限です"}])
+            self.assertTrue(Path(base, U.WEEK_FILE).exists())
 
 
 if __name__ == "__main__":

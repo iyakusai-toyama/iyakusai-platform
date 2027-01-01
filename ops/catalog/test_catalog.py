@@ -58,7 +58,9 @@ if "無言" in body:
 amount = "9,999円" if "がんこ" in body or ("うっかり" in body and not again) else "1,200円"
 answer = f"**【種別】**\\n会計（見積書）\\n\\n【要約】\\n机を借りる。費用は{amount}。\\n連絡先は 090-1234-5678 と a@example.com、office@example.org。\\n" \
          f"【キーワード】\\n- 青木\\n- 机\\n- {amount}\\n【一覧】\\n机: {amount}\\n机: {amount}"
-print(json.dumps({"result": "要約できません" if "だんまり" in body else answer, "usage": {"input_tokens": 100, "output_tokens": 20}}))
+answer = {"type": "result", "result": "要約できません" if "だんまり" in body else answer, "usage": {"input_tokens": 100, "output_tokens": 20}}
+limits = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day": {"utilization": 0.25, "resetsAt": 1799337600}}}}
+print(json.dumps([{"type": "system"}, limits, answer] if "--verbose" in sys.argv else answer))
 """
 
 
@@ -396,6 +398,8 @@ class DailyUpdate(unittest.TestCase):
         lines = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(line["command"], line["model"], line["in"], line["out"]) for line in lines], [("catalog.summary", "fake-1", 100, 20)] * 3)
         self.assertRegex(lines[0]["ts"], r"\+09:00$")
+        week = json.loads(usage.with_name("week.json").read_text(encoding="utf-8"))
+        self.assertEqual((week["used"], week["resetsAt"]), (0.25, "2027-01-08T01:00:00+09:00"))
 
     def test_usage_that_cannot_be_recorded_does_not_stop_the_summaries(self):
         self.to_summarize(見積="")

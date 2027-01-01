@@ -273,6 +273,8 @@ const usageCopy = z.object({
   updatedAt: z.iso.datetime({ offset: true }),
   usdJpy: usageAmount,
   sources: z.record(z.string(), z.iso.date().nullable()),
+  // Its shape is Claude's: one not known here leaves the week out, not the figures.
+  week: z.object({ at: z.iso.datetime({ offset: true }), used: usageAmount, resetsAt: z.iso.datetime({ offset: true }) }).nullish().catch(null),
   rows: z.array(z.object({ date: z.iso.date(), use: z.string(), model: z.string(), calls: usageAmount, tokensIn: usageAmount, tokensOut: usageAmount, usd: usageAmount })),
 });
 const usageQuery = z.strictObject({ days: z.coerce.number().pipe(z.literal(AI_USAGE_DAYS)).default(AI_USAGE_DEFAULT_DAYS) });

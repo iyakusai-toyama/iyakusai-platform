@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """AI消費の記帳と集計。
 
-利用枠全体の残量は API/CLI から取得できないため、
 「Bot が消費した分」を data/ai_usage.jsonl に記帳し /usage で集計表示する。
 
 Bot の外で AI を呼ぶ処理(SHARED_SOURCES)は、ai_usage_dir の <名前>.jsonl に同じ形で 1 回 1 行ずつ残す。
 usage_snapshot が両方を合わせ、統合アプリの「AI の使用量」に渡す(docs/contracts/bot-front.md §13)。
+
+契約の 1 週間の枠をどれだけ使ったかは、CLI の答えに付いてくる(rate_limit_event)。AI を呼ぶたびに ai_usage_dir の
+WEEK_FILE に控え、同じ写しで渡す(2027-01-01。この値のための問い合わせはしない)。
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,6 +27,7 @@ JST = ZoneInfo("Asia/Tokyo")
 # Bot の外で AI を呼ぶ処理。タスク候補の抽出(screening_run)・議事録の処理役・目録の更新
 SHARED_SOURCES = ("screening", "minutes", "catalog")
 SNAPSHOT_DAYS = 90   # アプリが出すいちばん長い期間
+WEEK_FILE = "week.json"   # 1 週間の枠の控え。AI を呼ぶ処理がどれも上書きし、最後の値だけが残る
 
 
 def fmt_tokens(n: int) -> str:
@@ -54,6 +58,53 @@ def record_cli_call(path: Path, use: str, model: str, answer: dict) -> None:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as e:
         log.warning("AI の使用量を残せませんでした: %s", type(e).__name__)
+
+
+def plain_answer(raw: str, week_file: Path | None) -> str:
+    """`--output-format json --verbose` の答え(出来事の配列)から result だけを取り出し、--verbose なしと同じ形にする。
+
+    途中にある 1 週間の枠の値は week_file に控える。配列でない答えはそのまま返し、result の無い配列は空にする。
+    """
+    try:
+        events = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(events, list):
+        return raw
+    result = ""
+    for event in events:
+        if isinstance(event, dict):
+            keep_week(week_file, event)
+            if event.get("type") == "result":
+                result = json.dumps(event, ensure_ascii=False)
+    return result
+
+
+def keep_week(week_file: Path | None, event: dict) -> None:
+    """CLI の出来事が利用枠の知らせなら、1 週間の枠の使った割合(0〜1)と戻る時刻を控える。控えられなくても何も止めない。"""
+    if week_file is None or event.get("type") != "rate_limit_event":
+        return
+    try:
+        week = event["rate_limit_info"]["unifiedWindows"]["seven_day"]
+        body = {"at": datetime.now(JST).isoformat(timespec="seconds"), "used": float(week["utilization"]),
+                "resetsAt": datetime.fromtimestamp(week["resetsAt"], JST).isoformat()}
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return   # 枠の無い契約や、知らない形
+    try:
+        week_file.parent.mkdir(parents=True, exist_ok=True)
+        part = week_file.with_name(f"{week_file.name}.{os.getpid()}.part")
+        part.write_text(json.dumps(body), encoding="utf-8")
+        os.replace(part, week_file)
+    except OSError as e:
+        log.warning("AI の利用枠を控えられませんでした: %s", type(e).__name__)
+
+
+def _read_week(path: Path) -> dict | None:
+    try:
+        week = json.loads(path.read_text(encoding="utf-8"))
+        return {"at": str(week["at"]), "used": _amount(week["used"]), "resetsAt": str(week["resetsAt"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _amount(value) -> int | float:
@@ -109,7 +160,7 @@ def usage_snapshot(own: "UsageLog", shared_dir: Path, usd_jpy: float, now: datet
             row["tokensOut"] += int(_amount(entry.get("out")))
             row["usd"] = round(row["usd"] + _amount(entry.get("cost_usd")), 6)
     return {"updatedAt": now.isoformat(timespec="seconds"), "usdJpy": usd_jpy, "sources": sources,
-            "rows": [rows[key] for key in sorted(rows)]}
+            "week": _read_week(shared_dir / WEEK_FILE), "rows": [rows[key] for key in sorted(rows)]}
 
 
 class UsageLog:

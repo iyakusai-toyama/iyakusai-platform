@@ -141,6 +141,15 @@ describe('what the AI was used for (contract §13)', () => {
     };
   };
 
+  it('tells what is left of the week, and leaves out only the week when its shape is not known', async () => {
+    const week = { at: new Date().toISOString(), used: 0.25, resetsAt: new Date(Date.now() + 86_400_000).toISOString() };
+    for (const [given, left] of [[week, 75], [{ ...week, used: '25%' }, undefined], [undefined, undefined]] as const) {
+      fake.usage = { ...copy(), week: given };
+      const { usage } = (await call(EDITOR_A, 'GET', '/api/assistant/usage')).json;
+      expect([usage.week?.left, usage.totals.calls]).toEqual([left, 2]);
+    }
+  });
+
   it('answers the figures of the period asked for, 28 days when none is, as the bound actor', async () => {
     fake.usage = copy();
     const res = await call(EDITOR_A, 'GET', '/api/assistant/usage');

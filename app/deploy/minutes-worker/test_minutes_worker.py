@@ -60,6 +60,17 @@ class UsageRecord(unittest.TestCase):
         self.assertRegex(lines[0].pop("ts"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+09:00$")
         self.assertEqual(lines[0], {"command": "minutes", "model": "large", "in": 1, "cache_w": 0, "cache_r": 20, "out": 3, "cost_usd": 0.5, "dur_ms": 900})
 
+    def test_the_week_of_the_plan_is_kept_beside_it(self):
+        limits = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.5, "resetsAt": 1798803600}, "seven_day": {"utilization": 0.25, "resetsAt": 1799337600}}}}
+        with tempfile.TemporaryDirectory() as base:
+            path = Path(base, "minutes.jsonl")
+            self.assertEqual(self.ask([{"type": "system"}, limits, {"type": "result", **self.ANSWER}], AI_USAGE_FILE=str(path)), "{}")
+            week = json.loads(Path(base, "week.json").read_text(encoding="utf-8"))
+            self.assertEqual((week["used"], week["resetsAt"]), (0.25, "2027-01-08T01:00:00+09:00"))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["model"], "large")
+            self.assertEqual(sorted(p.name for p in Path(base).iterdir()), ["minutes.jsonl", "week.json"])
+            self.assertEqual(self.ask([{"type": "rate_limit_event"}, {"type": "result", **self.ANSWER}], AI_USAGE_FILE=str(path)), "{}")
+
     def test_without_the_setting_or_when_it_cannot_be_written_the_answer_still_comes(self):
         with tempfile.TemporaryDirectory() as base:
             blocked = Path(base, "file")
